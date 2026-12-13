@@ -1,0 +1,67 @@
+# Datastores
+
+zbar stores relationships and schema versions through the `datastore.Datastore` interface. Every backend passes the suite in `datastore/conformance` unchanged:
+
+```go
+func TestConformance(t *testing.T) {
+	conformance.Run(t, conformance.Backend{
+		Open:   func(t *testing.T) datastore.Datastore { return openTestStore(t) },
+		Expire: func(t *testing.T, ds datastore.Datastore) { dropHistoryBeforeHead(ds) },
+		Reopen: func(t *testing.T, ds datastore.Datastore) datastore.Datastore { return secondHandleOnSameStorage(ds) },
+	})
+}
+```
+
+`Reopen` is for backends that several processes or server instances share. The suite then runs the owner race and the revision-order check with writers split across two handles, checks that a watch on one handle sees writes made through the other, and checks that data survives closing the store.
+
+## The contract
+
+- **Atomic.** A write applies completely or not at all: its updates, its preconditions (checked against the state before it) and its postconditions (checked against the state it produces).
+- **Serializable.** Concurrent writes behave as if they ran one at a time. Two requests that each remove a different owner of a two-owner account, each requiring an owner to remain, can't both succeed. On a database, bump one revision row at the start of every write transaction.
+- **Revisions in commit order.** Every write that changes something gets the next revision. A reader that sees revision N sees every write below N. A write that changes nothing (touching what exists, deleting what's gone) returns the head and creates no revision.
+- **Pinned reads.** `At(rev)` reads exactly the state at `rev`. A revision newer than the head or older than the history window fails with `ErrRevisionUnavailable`.
+- **Watch.** `Watch(after)` yields every revision after `after`, in order, then waits for more. When `after` is outside the history it fails with `ErrRevisionUnavailable`. It never skips silently.
+- **Filters.** An empty filter is an error. Reading everything needs `Filter{All: true}`, and Delete refuses `All`. In a subject filter, `ID: ""` matches any id including `*`, `ID: "*"` matches only the wildcard, `NonWildcard` excludes it, `Relation: nil` matches any subject relation, and `Relation: new("")` matches subjects without one.
+- **Order.** Queries return relationships in key order (the canonical string) and page with `Page{After, Limit}`.
+- **Deletes.** A delete by filter with `Limit` fails with `ErrTooMany` and deletes nothing when more match, unless `AllowPartial` is set. `DryRun` gives the same result and errors and writes nothing.
+- **Schemas.** `WriteSchema` stores a version at the next revision if `IfSchema` names the current schema's revision (0 for none). A relationship write with a non-zero `IfSchema` fails with `ErrSchemaChanged` if the schema moved.
+- **Errors.** Malformed requests wrap `ErrInvalid`. Failed conditions are `*ConditionError`, which wraps `ErrPrecondition`. `Create` of an existing relationship wraps `ErrAlreadyExists`.
+
+## Backends
+
+| Backend | Notes |
+| :-- | :-- |
+| memory | MVCC versions per relationship, forward and reverse indexes, a retention window (default one hour). One process only. |
+| SQLite | One file in WAL mode, pure-Go driver. Writers use `BEGIN IMMEDIATE` on a single-connection pool, so writes serialise across processes too; readers use their own pool. Watch polls every 100ms for other processes' writes; writes through the same Store wake it at once. |
+| PostgreSQL | Writers lock the head row (`SELECT ... FOR UPDATE`) first, so they run one at a time. Reads are short REPEATABLE READ transactions. Keys use `COLLATE "C"`, so order is byte order whatever the database's collation. NOTIFY wakes watchers early; correctness comes from polling (default 1s), and the listener polls again after every reconnect, since notifications sent while it was down are lost. |
+| MongoDB | Needs a replica set (one node is enough). One document per version, with `_id` = the relationship's key, a space and the creating revision in 16 hex digits: a space sorts below every key character, so the versions of a relationship are one contiguous `_id` range and an exact lookup is an `_id` index scan. Writes are transactions that first increment the head document, so writers conflict and the driver retries all but one. Each read is one aggregation at snapshot read concern that also returns the head document (`$unionWith`), so a page and its range check come from one snapshot. Commit times come from the server's clock. A change stream on the revisions collection wakes watchers; polling (default 1s) is what makes Watch correct. Compaction advances the oldest readable revision before it deletes anything. |
+| Redis | Tested on Valkey 9.2; uses only commands Redis 7.2 also has; not tested on Redis itself. Every operation is one Lua script, so writes are atomic and serialised, and a read checks its revision in the same script that returns its rows. `v:<key>` holds a relationship's versions, so an exact lookup reads one key. The indexes are sorted sets of keys read by lexical range: one per resource relation, per subject, per resource type and per subject type, each scanned by prefix and never filtered in full. One stream entry per revision feeds Watch; compaction trims it, so a watch from before the history fails rather than skipping. Commit times come from the server's `TIME`. A script blocks the whole server while it runs, so one Delete removes at most 10,000 relationships: more fails with ErrTooMany unless AllowPartial is set, which deletes 10,000 and reports More. Reads look at no more than 2,000 keys per script call. |
+
+SQLite and PostgreSQL share `datastore/internal/sqlstore`: each row carries the revisions that created and deleted it, reads at a revision filter on them, a filter that names one relationship is a primary-key lookup, long reads run as batches of 1000, one statement each, Watch rebuilds changes from the version columns, and compaction runs in the background.
+
+Every backend's exact-relationship lookup must hit its primary key: the Postgres primary key, the MongoDB `_id` index, the Redis key. A single-batch read is one statement and one round trip: the head row LEFT JOINed with the batch, so the history check and the rows come from one snapshot, and an empty batch still reports whether its revision was in range. Read statements are prepared once per query shape. `conformance.Bench` measures reads on a store where one document has 20,000 viewers and one viewer holds 20,000 grants:
+
+| Backend | exact hit | exact miss | subject sets |
+| :-- | --: | --: | --: |
+| memory | 0.4µs | 0.25µs | 0.4µs |
+| SQLite (file, WAL) | 8.7µs | 6.8µs | 11µs |
+| PostgreSQL 18 (unix socket) | 38µs | 36µs | 49µs |
+| MongoDB 9.0 (single-node replica set, loopback) | 150µs | 141µs | 161µs |
+| Valkey 9.2 (loopback) | 60µs | 56µs | 61µs |
+
+## Testing against real databases
+
+`make dbs-start` starts throwaway servers, and `make dbs-stop` stops them:
+
+- PostgreSQL in `$TMPDIR/zbar-pg-icu`: port 54329, socket in the data dir, no TCP listener, and an ICU `en-US` collation, so a missing `COLLATE "C"` fails the tests.
+- MongoDB in `$TMPDIR/zbar-mongo`: a single-node replica set on 127.0.0.1:27317.
+- Redis (or Valkey) in `$TMPDIR/zbar-redis`: 127.0.0.1:6389, with AOF and fsync on every write.
+
+None of them runs as a system service. `make check` and `make test-all` start them and set `ZBAR_TEST_POSTGRES`, `ZBAR_TEST_MONGO` and `ZBAR_TEST_REDIS`. A backend's tests skip only when its variable is unset, and fail when it is set but the server doesn't answer. `scripts/mutants.sh` starts them too, so no mutant survives by skipping.
+
+## Durability
+
+- **memory**: none; the data lives in the process.
+- **SQLite**: `synchronous=FULL` in WAL mode, so a committed write survives a crash.
+- **PostgreSQL and MongoDB**: as the server is configured. MongoDB writes use majority write concern.
+- **Redis**: as the server is configured, and zbar logs the setting when it opens the store. With `appendonly yes` and `appendfsync always`, no acknowledged write is lost, and a test kills the server and checks that. With `appendfsync everysec`, a crash may lose up to a second of acknowledged writes. With AOF off, a crash loses everything since the last snapshot.

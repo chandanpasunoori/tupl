@@ -1,0 +1,8 @@
+schemaFile: docs.zed
+relationships: |-
+  document:readme#viewer@user:alice
+assertions:
+  assertTrue:
+    - document:readme#view@user:alice
+  assertFalse:
+    - document:readme#view@user:bob

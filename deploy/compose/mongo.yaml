@@ -1,0 +1,19 @@
+# MongoDB must run as a replica set; one node is enough. The healthcheck
+# initiates it on first start.
+services:
+  mongo:
+    image: mongo:8
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes: ["mongo-data:/data/db"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}).ok }"]
+      interval: 2s
+  zbar:
+    build: ../..
+    command: ["--datastore", "mongo:mongodb://mongo:27017/?replicaSet=rs0", "--keys-file", "/keys/keys", "--listen", ":8080", "--admin-listen", ":9090"]
+    volumes: ["./keys:/keys/keys:ro"]
+    ports: ["8080:8080", "9090:9090"]
+    depends_on:
+      mongo: {condition: service_healthy}
+volumes:
+  mongo-data: {}

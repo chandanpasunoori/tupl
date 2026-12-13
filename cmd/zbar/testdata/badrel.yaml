@@ -1,0 +1,12 @@
+schema: |-
+  definition user {}
+  definition document {
+    relation viewer: user
+    permission view = viewer
+  }
+relationships: |-
+  document:readme#viewer@user:alice
+  document:readme#viewer@user:*
+  document:readme#view@user:bob
+  document:readme#viewer@user:alice
+  document:readme#viewer@user:carol[ip_allowed]

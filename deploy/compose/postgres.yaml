@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: zbar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: zbar
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "zbar"]
+      interval: 2s
+  zbar:
+    build: ../..
+    command: ["--datastore", "postgres:host=postgres user=zbar dbname=zbar sslmode=disable", "--keys-file", "/keys/keys", "--listen", ":8080", "--admin-listen", ":9090"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: ["./keys:/keys/keys:ro"]
+    ports: ["8080:8080", "9090:9090"]
+    depends_on:
+      postgres: {condition: service_healthy}
+volumes:
+  pg-data: {}

@@ -1,0 +1,131 @@
+# zbar
+
+zbar is relationship-based access control (ReBAC) in the style of Zanzibar and SpiceDB, built for applications with a few thousand users and plenty of traffic. You can embed it as a Go library or, from milestone 2, run it as a server.
+
+You describe your types, relations and permissions in a schema, store relationships such as "alice is an editor of the readme", and ask questions such as "can alice edit the readme?".
+
+Status: milestone 3. Done: the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); and the `zbar` CLI, locally and against a server. The SDKs and the playground come next.
+
+## Quick start
+
+```go
+ctx := context.Background()
+z := zbar.New(memory.New())
+
+_, err := z.WriteSchema(ctx, `
+	definition user {}
+
+	definition folder {
+		relation viewer: user
+		permission view = viewer
+	}
+
+	definition document {
+		relation parent: folder
+		relation editor: user
+		relation banned: user
+		permission edit = editor
+		permission view = (edit + parent->view) - banned
+	}`)
+
+err = z.Grant(ctx,
+	zbar.User("alice").As("editor").On("document", "readme"),
+	zbar.User("bob").As("viewer").On("folder", "docs"),
+	zbar.Object("folder", "docs").As("parent").On("document", "readme"),
+)
+
+ok, err := z.Check(ctx, zbar.User("bob").Can("view").On("document", "readme")) // true
+_, why, err := z.Explain(ctx, zbar.User("bob").Can("view").On("document", "readme"))
+fmt.Print(why)
+```
+
+```
+✓ document:readme#view = (edit + parent->view) - banned
+  ✓ (edit + parent->view) - banned
+    ✓ edit + parent->view
+      ✓ parent->view
+        ✓ document:readme#parent@folder:docs
+          ✓ folder:docs#view = viewer
+            ✓ folder:docs#viewer
+              ✓ folder:docs#viewer@user:bob
+    ✗ document:readme#banned (no relationship grants user:bob)
+```
+
+Writes are atomic. A write can carry conditions checked before it or against the state it produces. To move a document and keep its account's last owner in one transaction:
+
+```go
+_, err = z.Write(ctx,
+	zbar.Delete(zbar.Object("folder", "old").As("parent").On("document", "readme")),
+	zbar.Touch(zbar.Object("folder", "new").As("parent").On("document", "readme")),
+)
+_, err = z.Write(ctx,
+	zbar.Delete(zbar.User("alice").As("owner").On("account", "acme")),
+	zbar.Ensure(zbar.Match("account", "acme", "owner")), // fails if no owner would remain
+)
+```
+
+## Server
+
+```
+go install ./cmd/zbar   # from a checkout
+
+zbar key new --scope admin --name ops   # prints a key once, and the line for the keys file
+zbar serve --datastore sqlite:zbar.db --keys-file keys
+
+curl -s localhost:8080/zbar.v1.PermissionsService/Check -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $KEY" \
+  -d '{"resource":{"type":"document","id":"readme"},"permission":"view","subject":{"type":"user","id":"bob"}}'
+```
+
+See [docs/server.md](docs/server.md) for consistency, scopes, limits, metrics and configuration.
+
+## CLI
+
+Local files:
+
+```
+zbar validate tests.yaml               # schema, relationships, assertions and expected relations, in SpiceDB's format
+zbar schema validate --strict s.zed    # type-check; --strict fails on warnings
+zbar schema fmt -w s.zed               # format in place; --check for CI
+```
+
+Against a server (`ZBAR_SERVER` and `ZBAR_KEY`, or `--server` and `--key`):
+
+```
+zbar schema write s.zed                # refuses to orphan relationships; --dry-run, --force
+zbar schema diff s.zed                 # what would change, and what would be orphaned
+zbar rel write document:readme#viewer@user:alice
+zbar rel import relationships.txt      # one relationship per line, in batches
+zbar check document:readme view user:alice --explain   # exit 0 allowed, 1 denied
+zbar lookup resources document view user:alice
+zbar lookup subjects document:readme view user
+zbar expand document:readme view
+zbar rel read document:readme          # or --subject user:alice
+zbar rel delete --where document --subject user:alice --dry-run
+zbar rel export > backup.txt
+```
+
+## Running it in containers
+
+`Dockerfile` builds the server image, and `deploy/compose/` has a docker-compose file for each datastore. They are written but not yet tested: the machine they were written on had no working Docker daemon.
+
+## Docs
+
+- [Schema language](docs/schema.md): syntax, type checking, ids, evaluation semantics, schema changes, and every known difference from SpiceDB.
+- [Server](docs/server.md): the API over HTTP/JSON and gRPC, consistency, API keys, limits, metrics, decision logs, configuration.
+- [Datastores](docs/datastore.md): the backend contract, the backends, benchmarks, and testing against PostgreSQL.
+
+## Development
+
+```
+make check                                        # tidy, fmt, vet, lint, buf lint, generated code, go test -race with PostgreSQL
+make fuzz                                         # fuzz the schema parser and the relationship parser
+go test ./eval -run TestMatchesReference -v -cases=5000 -seed=7   # property tests against the naive reference
+make mutants                                      # plant each bug in scripts/mutants.txt; every one must be caught
+```
+
+New datastore backends run the shared suite in `datastore/conformance` unchanged.
+
+## License
+
+Apache-2.0, as a placeholder until the owner decides. The module path `example.com/zbar` is also a placeholder.

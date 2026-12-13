@@ -1,0 +1,207 @@
+# Schema language
+
+A zbar schema defines object types, the relations between them, and the permissions computed from those relations. The language follows SpiceDB's, so many SpiceDB schemas load unchanged. The differences are listed at the end.
+
+```
+definition user {}
+
+definition team {
+	relation member: user | team#member
+}
+
+definition folder {
+	relation parent: folder
+	relation owner: user
+	relation viewer: user | user:* | team#member
+	permission view = viewer + owner + parent->view
+	permission edit = owner + parent->edit
+}
+
+definition document {
+	relation parent: folder
+	relation owner: user
+	relation editor: user | team#member
+	relation viewer: user | team#member
+	relation banned: user
+	permission edit = owner + editor + parent->edit
+	permission view = (viewer + edit + parent->view) - banned
+}
+```
+
+## Definitions
+
+`definition name { ... }` declares an object type. A name may carry prefixes, as in `acme/document`. A definition holds relations and permissions in any order. They share one namespace, so a relation and a permission can't have the same name.
+
+## Relations
+
+`relation viewer: user | user:* | team#member` declares a relation and the subjects it accepts:
+
+| Form | Accepts |
+| :-- | :-- |
+| `user` | an object of that type, such as `user:alice` |
+| `user:*` | the wildcard `user:*`, which stands for every user, including users added later |
+| `team#member` | a subject set: whoever has `member` on a team, such as `team:eng#member` |
+
+A subject set may name a relation or a permission of its type. `user#...` is accepted and means `user`.
+
+## Permissions
+
+`permission view = ...` computes a set of subjects:
+
+| Operator | Meaning |
+| :-- | :-- |
+| `a + b` | union: in `a` or in `b` |
+| `a & b` | intersection: in both |
+| `a - b` | exclusion: in `a` and not in `b` |
+| `rel->perm` | arrow: `perm` on every object that `rel` points to |
+| `nil` | nobody |
+| `( ... )` | grouping |
+
+Precedence, from tightest to loosest: `->`, then `+`, then `&`, then `-`. Every operator is left-associative. So `viewer + editor - banned` means `(viewer + editor) - banned`, and `a - b + c` means `a - (b + c)`. This is SpiceDB's precedence, but it isn't the order most people expect, so the formatter writes parentheses wherever operators mix, and the type checker warns when a permission mixes them without parentheses.
+
+## Comments and formatting
+
+`// line` and `/* block */` comments are allowed anywhere whitespace is. `zbar schema fmt` keeps them. A comment inside an expression moves above its relation or permission. The formatter indents with tabs, writes one member per line and one blank line between definitions, and keeps a single blank line between members where you had one or more. Formatting is idempotent, and formatting never changes what a schema means.
+
+## Names
+
+Type, relation and permission names start with a lowercase letter, then lowercase letters, digits and underscores, up to 64 characters. A prefixed type name such as `acme/doc` may be up to 128 characters. These are reserved words: `definition`, `relation`, `permission`, `nil`, `caveat`, `with`, `use`, `import`, `partial`.
+
+## Type checking
+
+`zbar schema validate` and every schema write check that:
+
+- definition names are unique, and member names are unique within a definition;
+- every type a relation lists exists, and every subject set `type#rel` names a relation or permission of that type;
+- no relation lists the same type twice;
+- a permission refers only to members of its own definition;
+- the left side of an arrow is a relation, not a permission;
+- the left side of an arrow doesn't allow a wildcard, directly or through the subject sets it allows (a relation whose subject sets reach `user:*`);
+- the right side of an arrow exists on at least one type the left side allows;
+- no permission refers to itself through members of the same object (`permission a = b`, `permission b = a + x`). Cycles through arrows and subject sets are fine and are handled at evaluation time.
+
+All errors are reported at once, each with `line:column`.
+
+These cases are reported as warnings, and `--strict` turns them into failures:
+
+- a permission that mixes operators without parentheses;
+- an arrow over a relation that allows subject sets: the arrow goes to the object and ignores the subject relation;
+- an arrow whose right side is missing on some of the left side's types: the arrow grants nothing through those types;
+- a permission that can depend on itself through the right side of `-`, across objects (`permission effective = member - excluded` with `relation excluded: group#effective`): if relationships form that cycle, Check returns an error (see below).
+
+## Relationships and ids
+
+A relationship is written `type:id#relation@type:id`, or `type:id#relation@type:id#relation` for a subject set. That string is also its key, so writing the same relationship twice is idempotent.
+
+Ids use the characters `A-Z a-z 0-9 _ - . @ + = / | : ~ %` and are 1 to 1024 bytes long. `*` on its own is the wildcard subject and can't be a resource id. Ids are ASCII and case-sensitive: `Alice@example.com` and `alice@example.com` are different users, so normalise them in your app if you need to. To store other characters, percent-encode them.
+
+Parsing splits at the first `:` (type), then the first `#` (resource id), then the first `@` (relation), then the first `:` (subject type) and the first `#` (subject id). Names never contain these characters, and ids never contain `#`. So ids may contain `@` and `:`, such as emails and URNs, with no escaping, and two different relationships never share a key. A subject relation of `...` is accepted and means no relation.
+
+Only relations can be written, not permissions. A written relationship must match a type the relation lists:
+
+- a plain type for an object;
+- `type:*` for the wildcard;
+- `type#rel` for a subject set.
+
+The conditions on a write (`Require`, `Forbid`, `Ensure`, `EnsureNone`) may name only types, relations and subject relations the schema has, so a misspelled condition is an error instead of a condition that never matches. Reads and deletes by filter aren't checked against the schema, so relationships stranded by a forced schema change can still be found and removed.
+
+## Evaluation
+
+- Subjects are typed everywhere. `service:alice` never matches `user:alice`.
+- A wildcard matches every subject of its type that has no relation. `user:*` matches `user:alice`, and `team:*` doesn't match `team:eng#member`.
+- Check reads only stored relationships that the current schema allows. A `user:*` relationship under a relation that doesn't list `user:*` grants nothing, however it got into the store. The same goes for relationships stranded by a forced schema change.
+- The subject of a check may be a subject set (`team:eng#member`), but not a wildcard. A subject set has every relation it names: `team:eng#member` has `member` on `team:eng`.
+- Check accepts relations as well as permissions.
+- An arrow over a subject set, `relation parent: group#member` with `parent->view`, evaluates `view` on the group and ignores `#member`.
+- Cycles in the data, such as folders that are each other's parents or groups that include each other, are allowed. A cycle never grants access by itself: each answer is the least fixpoint, the smallest set of grants the relationships support.
+- With exclusion, an answer can be undefined, for example a group whose effective members are its members minus its own effective members. Precisely, each answer is the relation's value in the well-founded model of the schema and relationships. The answer doesn't depend on evaluation order: `a + (b - c)` with `a` true is allowed even if `b - c` is undefined. When the answer is undefined, Check returns an error saying so, never a guess. A cycle wholly inside the subtracted side, such as nested groups under `banned`, is ordinary data and evaluates normally.
+- A check fails with an error, not a denial, when it goes deeper than 50 relations or visits more than 100,000 (object, relation) pairs. Both limits are configurable.
+- If the datastore fails, Check returns the error. It never answers "allowed".
+- Explain returns the path that granted access: one granting branch of each union and every branch of an intersection. For a denial it shows where each path stopped. Operands are visited in schema order and relationships in key order, so the output doesn't depend on write order. Expand returns the full tree of a relation or permission.
+
+## Changing a schema
+
+A schema write is refused if it would strand stored relationships:
+
+- a removed type, used as a resource or as a subject;
+- a removed relation, or a relation that became a permission;
+- a removed member still used in subject sets (`team#member`);
+- a subject type, wildcard or subject set that a relation no longer lists, including a subject set changed from `team#member` to `team#admin`.
+
+The error lists each kind with a count and a few examples. With Force the schema is written anyway and the result lists the same. The stranded relationships stay stored and grant nothing. DryRun reports what a write would do without writing.
+
+## Validation files
+
+`zbar validate file.yaml` runs a SpiceDB-style validation file:
+
+```yaml
+schema: |-
+  definition user {}
+  definition document {
+    relation viewer: user
+    permission view = viewer
+  }
+relationships: |-
+  // comments and blank lines are allowed
+  document:readme#viewer@user:alice
+assertions:
+  assertTrue:
+    - document:readme#view@user:alice
+  assertFalse:
+    - document:readme#view@user:bob
+```
+
+`schemaFile: path` may replace `schema`. Errors point at lines of the YAML file. A failed assertion prints its explanation. The command exits non-zero on any failure.
+
+The `validation` section lists, for a resource and permission, every subject expected to have it, and the stored relations through which each one does:
+
+```yaml
+validation:
+  document:readme#view:
+    - "[team:all#member] is <document:readme#viewer>"
+    - "[team:eng#member] is <team:all#member>"
+    - "[user:alice] is <team:eng#member>"
+  document:public#view:
+    - "[user:* - {user:mallory}] is <document:public#viewer>"
+```
+
+zbar walks the expansion of the permission, expanding every subject set it meets, and collects each subject named by a stored relation along the way: users, other objects, subject sets and wildcards. It keeps the ones a check allows, each with the relations that named it. A wildcard is kept when it grants the permission, with the known subjects that still lack it, here a banned user, listed after ` - `. The list in the file must match exactly: the same subjects, each through the same relations. Order doesn't matter.
+
+## Not supported yet
+
+Each of these gives a "not supported yet" error, not a generic parse failure:
+
+- caveats (`caveat`, `with name`), and caveat context in assertions;
+- relationship expiration (`use expiration`, `with expiration`);
+- arrow functions (`.any()`, `.all()`);
+- nested arrows (`a->b->c`);
+- composable schemas (`import`, `partial`);
+- caveated subjects (`[user:tom[...]]`) in expected relations.
+
+## Differences from SpiceDB
+
+"Verified" means checked against SpiceDB's documentation or source (authzed.com/docs/spicedb/concepts/schema, pkg/schemadsl/parser). "Unverified" means it is believed but not confirmed; treat those rows as claims to check.
+
+| Topic | zbar | SpiceDB | Status |
+| :-- | :-- | :-- | :-- |
+| Operator precedence | `->`, `+`, `&`, `-`, left-associative | the same | verified |
+| Mixed operators | warning; fmt adds parentheses | silent | verified (precedence) |
+| Name length | 1 to 64 characters | 3 to 64 | verified |
+| Nested arrows | "not supported yet" error | "nested arrows not yet supported" error | verified |
+| Wildcard on an arrow's left side, direct or through subject sets | error | error | verified |
+| Subject set on an arrow's left side | accepted, with a warning; the relation is ignored | accepted; the relation is ignored | verified |
+| Arrow's right side missing on every type | error | accepted | unverified |
+| Arrow's right side missing on some types | warning | accepted silently; the arrow yields nothing through those types | verified |
+| Permission referring to itself on the same object | error | unverified | unverified |
+| Cycles in the data | least fixpoint; an error only when the answer is undefined | no cycle detection: a cycle runs to the depth limit and fails | verified |
+| Check on a wildcard subject | error | error ("cannot perform check on wildcard subject") | verified |
+| Same relationship twice in one write, under any operations | error | error | verified |
+| Delete of a missing relationship | no-op | no-op | unverified |
+| Create of an existing relationship | error | error (AlreadyExists) | unverified |
+| Ids | adds `@ . : ~ %` to SpiceDB's set | `[a-zA-Z0-9/_\|\-=+]` | unverified |
+| Relationships the schema doesn't allow | ignored by Check | refused at write; unverified whether stored ones are read | unverified |
+| Schema change that strands relationships | refused unless forced; force keeps them stored and inert | refused, with no force option | unverified |
+| Postconditions | checked against the state the write produces | only preconditions | unverified |
+| `user#...` in a relation's types | accepted, means `user` | accepted | unverified |
+| Expected relations: entry syntax `[subject] is <object#relation>/...`, `[...]` caveat marker, ` - {...}` wildcard exclusions | the same | the same | verified (pkg/validationfile/blocks/expectedrelations.go) |
+| Expected relations: comparison (exact set of subjects, subject sets listed with their members, the relations each was found through) | as described above | not found in the docs or the parsing code | unverified |

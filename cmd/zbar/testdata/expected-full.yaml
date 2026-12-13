@@ -1,0 +1,29 @@
+schema: |-
+  definition user {}
+  definition team {
+    relation member: user | team#member
+  }
+  definition document {
+    relation viewer: user | user:* | team#member
+    relation banned: user
+    permission view = viewer - banned
+  }
+relationships: |-
+  team:eng#member@user:alice
+  team:all#member@team:eng#member
+  document:readme#viewer@team:all#member
+  document:readme#viewer@user:bob
+  document:readme#banned@user:bob
+  document:public#viewer@user:*
+  document:public#banned@user:mallory
+  document:other#viewer@user:mallory
+validation:
+  document:readme#view:
+    - "[team:all#member] is <document:readme#viewer>"
+    - "[team:eng#member] is <team:all#member>"
+    - "[user:alice] is <team:eng#member>"
+  document:public#view:
+    - "[user:* - {user:mallory}] is <document:public#viewer>"
+  team:all#member:
+    - "[team:eng#member] is <team:all#member>"
+    - "[user:alice] is <team:eng#member>"

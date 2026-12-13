@@ -1,0 +1,183 @@
+# name @@ file @@ packages @@ text to replace (must occur once) @@ replacement
+
+id allows # @@ tuple/tuple.go @@ ./tuple @@ case '_', '-', '.', '@', '+' @@ case '#', '_', '-', '.', '@', '+'
+id allows * @@ tuple/tuple.go @@ ./tuple @@ case '_', '-', '.', '@', '+' @@ case '*', '_', '-', '.', '@', '+'
+subject set accepts any relation @@ schema/check.go @@ ./schema @@ if sub.Relation == t.Relation { @@ if sub.Relation != "" {
+plain type accepts wildcard @@ schema/check.go @@ ./schema @@ if sub.Relation == "" && sub.ID != tuple.Wildcard { @@ if sub.Relation == "" {
+exclusion binds tighter than union @@ schema/parse.go @@ ./schema @@ sub, err := p.intersect() @@ sub, err := p.arrow()
+format drops comments @@ schema/format.go @@ ./schema @@ b.WriteString(indent + c + "\n") @@ _ = indent
+format drops parentheses @@ schema/format.go @@ ./schema @@ writeOperand(b, e.Sub, isBinary(e.Sub)) @@ writeOperand(b, e.Sub, false)
+arrow over wildcard allowed @@ schema/check.go @@ ./schema @@ c.errorf(a.Pos, "%s->%s walks relation %q, which allows the wildcard @@ c.warnf(a.Pos, "%s->%s walks relation %q, which allows the wildcard
+
+memory ignores postconditions @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov); err != nil {<NL><TAB><TAB>return 0, err @@ error(nil); err != nil {<NL><TAB><TAB>return 0, err
+memory postconditions see the old state @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov); err != nil {<NL><TAB><TAB>return 0 @@ s.checkConditions(req.Postconditions, true, nil); err != nil {<NL><TAB><TAB>return 0
+memory delete ignores postconditions @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov); err != nil {<NL><TAB><TAB>return datastore.DeleteResult{} @@ error(nil); err != nil {<NL><TAB><TAB>return datastore.DeleteResult{}
+memory touch of an existing tuple is a change @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists {<NL><TAB><TAB><TAB><TAB>ov.created @@ if true {<NL><TAB><TAB><TAB><TAB>ov.created
+memory create of an existing tuple succeeds @@ datastore/memory/memory.go @@ ./datastore/memory @@ if exists {<NL><TAB><TAB><TAB><TAB>return 0, fmt.Errorf @@ if exists && false {<NL><TAB><TAB><TAB><TAB>return 0, fmt.Errorf
+memory deleted tuples stay visible @@ datastore/memory/memory.go @@ ./datastore/memory @@ if v.from <= r && r < v.to { @@ if v.from <= r {
+memory watch skips expired history @@ datastore/memory/memory.go @@ ./datastore/memory @@ if after < s.oldest || after > s.head { @@ if after > s.head {
+memory reads past head @@ datastore/memory/memory.go @@ ./datastore/memory @@ if rev > s.head || rev < s.oldest { @@ if rev < s.oldest {
+memory delete ignores limit @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !req.AllowPartial { @@ if false {
+memory dry run writes @@ datastore/memory/memory.go @@ ./datastore/memory @@ if req.DryRun || len(keys) == 0 { @@ if len(keys) == 0 {
+memory paging ignores after @@ datastore/memory/memory.go @@ ./datastore/memory @@ if k <= after && after != "" { @@ if false {
+memory schema CAS ignored @@ datastore/memory/memory.go @@ ./datastore/memory @@ if cur := s.schemaRev(); req.IfSchema != cur { @@ if cur := s.schemaRev(); false && req.IfSchema != cur {
+memory write ignores IfSchema @@ datastore/memory/memory.go @@ ./datastore/memory @@ if req.IfSchema != 0 && req.IfSchema != s.schemaRev() { @@ if false {
+memory failed write half-applies @@ datastore/memory/memory.go @@ ./datastore/memory @@ return 0, fmt.Errorf("%w: %s", datastore.ErrAlreadyExists, k) @@ s.commit(ov.created, deleted, nil)<NL><TAB><TAB><TAB><TAB>return 0, fmt.Errorf("%w: %s", datastore.ErrAlreadyExists, k)
+memory compaction drops live history @@ datastore/memory/memory.go @@ ./datastore/memory @@ for n < len(s.commits) && s.commits[n].Before(horizon) { @@ for n < len(s.commits) {
+filter ignores NonWildcard @@ datastore/datastore.go @@ ./datastore/memory @@ s.NonWildcard && r.Subject.ID == tuple.Wildcard { @@ false {
+filter ignores subject relation @@ datastore/datastore.go @@ ./datastore/memory @@ s.Relation != nil && r.Subject.Relation != *s.Relation || @@ false ||
+empty filter allowed @@ datastore/datastore.go @@ ./datastore/memory @@ if f.ResourceType == "" && f.Subject == nil { @@ if false {
+duplicate updates allowed @@ datastore/datastore.go @@ ./datastore/memory @@ if seen[k] { @@ if false {
+
+eval exclusion evaluated as union @@ eval/check.go @@ ./eval @@ if !base.ok {<NL><TAB><TAB><TAB>return base, exp, nil<NL><TAB><TAB>} @@ if !base.ok {<NL><TAB><TAB><TAB>return c.expr(n, e.Sub)<NL><TAB><TAB>}<NL><TAB><TAB>if true {<NL><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB>}
+eval exclusion ignored @@ eval/check.go @@ ./eval @@ case sub.ok:<NL><TAB><TAB><TAB>return no, exp, nil @@ case sub.ok:<NL><TAB><TAB><TAB>return yes, exp, nil
+eval intersection evaluated as union @@ eval/check.go @@ ./eval @@ if !o.ok {<NL><TAB><TAB><TAB><TAB>if exp != nil {<NL><TAB><TAB><TAB><TAB><TAB>exp.Allowed = false @@ if o.ok {<NL><TAB><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>if false {<NL><TAB><TAB><TAB><TAB>if exp != nil {<NL><TAB><TAB><TAB><TAB><TAB>exp.Allowed = false
+eval wildcard ignores the schema @@ eval/check.go @@ ./eval @@ if m.Allows(wild) { @@ if true {
+eval direct match ignores the schema @@ eval/check.go @@ ./eval @@ if m.Allows(c.sub) { @@ if true {
+eval wildcard matches subject sets @@ eval/check.go @@ ./eval @@ if c.sub.Relation == "" {<NL><TAB><TAB>wild @@ if true {<NL><TAB><TAB>wild
+eval arrow ignores the schema @@ eval/check.go @@ ./eval @@ if !left.Allows(s) || seen[s.Object()] @@ if seen[s.Object()]
+eval arrow follows the subject relation @@ eval/check.go @@ ./eval @@ o, child, err := c.visit(node{s.Object(), a.Right}) @@ o, child, err := c.visit(node{s.Object(), s.Relation + a.Right})
+eval self rule removed @@ eval/check.go @@ ./eval @@ if n.obj.Type == c.sub.Type && n.obj.ID == c.sub.ID && n.rel == c.sub.Relation { @@ if false {
+eval memo ignores the subject @@ eval/check.go @@ ./eval @@ key := memoKey{n, c.sub} @@ key := memoKey{n, tuple.Subject{}}
+eval cycle counts as true @@ eval/check.go @@ ./eval @@ return outcome{ok: false, dep: d} @@ return outcome{ok: true, dep: d}
+eval provisional results memoised @@ eval/check.go @@ ./eval @@ if out.dep == certain {<NL><TAB><TAB>c.e.memo @@ if true {<NL><TAB><TAB>c.e.memo
+eval guesses instead of solving @@ eval/check.go @@ ./eval @@ case sub.dep != certain:<NL><TAB><TAB><TAB>return no, nil, errNeedSolve @@ case false:<NL><TAB><TAB><TAB>return no, nil, errNeedSolve
+eval datastore error ignored @@ eval/check.go @@ ./eval @@ for _, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return false, err @@ for _, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return false, nil
+eval no depth limit @@ eval/check.go @@ ./eval @@ if depth > c.e.opts.MaxDepth { @@ if false {
+eval wildcard subject accepted @@ eval/eval.go @@ ./eval @@ if req.Subject.IsWildcard() { @@ if false {
+eval explain shows a tuple that isn't there @@ eval/check.go @@ ./eval @@ exp.add(&Explanation{Kind: kind, Tuple: tupleString(n, s), Allowed: true}) @@ exp.add(&Explanation{Kind: kind, Tuple: tupleString(n, tuple.Subject{Type: "user", ID: "ghost"}), Allowed: true})
+solver negation reads the wrong model @@ eval/solve.go @@ ./eval @@ return !neg[f.atom] @@ return !x[f.atom]
+solver stops after one round @@ eval/solve.go @@ ./eval @@ if slices.Equal(next, known) { @@ if true {
+solver exclusion as union @@ eval/solve.go @@ ./eval @@ return formula{op: fAnd, kids: []formula{base, {op: fNot, atom: sub}}}, nil @@ return formula{op: fOr, kids: []formula{base, {op: fAtom, atom: sub}}}, nil
+solver ignores wildcards @@ eval/solve.go @@ ./eval @@ c.sub.Relation == "" && m.Allows(wild) { @@ false {
+reference exclusion as union @@ internal/refeval/refeval.go @@ ./eval @@ return m.expr(o, e.Base, x, neg) && !neg[aux{o, e}] @@ return m.expr(o, e.Base, x, neg) || neg[aux{o, e}]
+reference ignores the schema for stray tuples @@ internal/refeval/refeval.go @@ ./eval @@ r.Relation != n.Rel || !mem.Allows(r.Subject) { @@ r.Relation != n.Rel {
+memory watch boundary off by one @@ datastore/memory/memory.go @@ ./datastore/memory @@ if after < s.oldest || after > s.head { @@ if after+1 < s.oldest || after > s.head {
+memory read boundary off by one @@ datastore/memory/memory.go @@ ./datastore/memory @@ if rev > s.head || rev < s.oldest { @@ if rev > s.head || rev+1 < s.oldest {
+solver has no work limit @@ eval/solve.go @@ ./eval @@ if len(s.todo) > c.e.opts.MaxWork { @@ if false {
+
+engine skips schema validation @@ write.go @@ . @@ if err := ValidateRelationship(snap.Schema(), u.Rel); err != nil { @@ if err := error(nil); err != nil {
+engine writes without IfSchema @@ write.go @@ . @@ req.IfSchema = snap.SchemaRevision() @@ req.IfSchema = 0
+engine retries without limit @@ write.go @@ . @@ errors.Is(err, datastore.ErrSchemaChanged) && attempt == 0 @@ errors.Is(err, datastore.ErrSchemaChanged)
+engine schema write ignores orphans @@ schemas.go @@ . @@ if !o.force {<NL><TAB><TAB><TAB>for _, c := range checks { @@ if false {<NL><TAB><TAB><TAB>for _, c := range checks {
+engine misses removed subject sets @@ schemas.go @@ . @@ if nm == nil {<NL><TAB><TAB><TAB><TAB>add(Filter{Subject @@ if false {<NL><TAB><TAB><TAB><TAB>add(Filter{Subject
+engine orphan filter counts wildcards as plain @@ schemas.go @@ . @@ sf.Relation, sf.NonWildcard = new(""), true @@ sf.Relation = new("")
+engine dry run writes @@ schemas.go @@ . @@ if o.dryRun {<NL><TAB><TAB><TAB><TAB>return res, nil @@ if false {<NL><TAB><TAB><TAB><TAB>return res, nil
+engine misses relations turned into permissions @@ schemas.go @@ . @@ case nm.Kind != schema.Relation: @@ case false:
+engine misses removed types as subjects @@ schemas.go @@ . @@ add(Filter{Subject: &datastore.SubjectFilter{Type: d.Name}}, "type %q removed but used as a subject", d.Name) @@ _ = 0
+engine accepts permissions as writable @@ write.go @@ . @@ if m.Kind == schema.Permission {<NL><TAB><TAB>return datastore.Invalid @@ if false {<NL><TAB><TAB>return datastore.Invalid
+
+validation schema lines off by one @@ validation/validation.go @@ ./cmd/zbar @@ return v.Line + 1, len(lines[i]) - len(strings.TrimLeft(lines[i], " ")) @@ return v.Line, len(lines[i]) - len(strings.TrimLeft(lines[i], " "))
+validation allows duplicates @@ validation/validation.go @@ ./cmd/zbar @@ if prev, dup := seen[r.String()]; dup { @@ if prev, dup := seen[r.String()]; dup && false {
+validation assertFalse expects true @@ validation/validation.go @@ ./cmd/zbar @@ run("assertFalse", f.AssertFalse, false) @@ run("assertFalse", f.AssertFalse, true)
+validation ignores expected relations @@ validation/validation.go @@ ./cmd/zbar @@ if !opts.SkipExpected && len(f.Expected) > 0 { @@ if false {
+validation skips schema checks of relationships @@ validation/validation.go @@ ./cmd/zbar @@ err = zbar.ValidateRelationship(s, r) @@ err = nil
+validation accepts unknown keys @@ validation/validation.go @@ ./cmd/zbar @@ return nil, fmt.Errorf("%s:%d: unknown key %q", path, k.Line, k.Value) @@ continue
+cli validate exits 0 on failures @@ cmd/zbar/main.go @@ ./cmd/zbar @@ fmt.Fprintf(stdout, "FAIL %s: %s\n", path, plural(len(res.Failures), "problem"))<NL><TAB><TAB><TAB>status = 1 @@ fmt.Fprintf(stdout, "FAIL %s: %s\n", path, plural(len(res.Failures), "problem"))
+cli fmt check never fails @@ cmd/zbar/main.go @@ ./cmd/zbar @@ fmt.Fprintln(stdout, path)<NL><TAB><TAB><TAB><TAB>status = 1 @@ fmt.Fprintln(stdout, path)
+cli strict ignored @@ cmd/zbar/main.go @@ ./cmd/zbar @@ if *strict && len(s.Warnings) > 0 { @@ if false {
+engine validates only touches @@ write.go @@ . @@ if u.Op == datastore.Delete {<NL><TAB><TAB><TAB><TAB>continue @@ if u.Op != datastore.Touch {<NL><TAB><TAB><TAB><TAB>continue
+engine check fails open @@ zbar.go @@ . @@ return err == nil && res == eval.Allowed, err @@ return res == eval.Allowed || err != nil, err
+engine explain fails open @@ zbar.go @@ . @@ return err == nil && res == eval.Allowed, exp, err @@ return res == eval.Allowed || err != nil, exp, err
+engine check all ignores item errors @@ zbar.go @@ . @@ if o.Err != nil {<NL><TAB><TAB><TAB>return nil, o.Err @@ if false {<NL><TAB><TAB><TAB>return nil, o.Err
+engine conditions unvalidated @@ write.go @@ . @@ if err := ValidateFilter(snap.Schema(), c.Filter); err != nil { @@ if err := error(nil); err != nil {
+engine condition-only writes skip the schema @@ write.go @@ . @@ needsSchema = true<NL><TAB><TAB><TAB>if op.post { @@ if op.post {
+engine conditions may name permissions @@ write.go @@ . @@ if m != nil && m.Kind == schema.Permission && f.ResourceType != "" { @@ if false {
+
+sql ignores postconditions @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if err := s.checkConditions(ctx, tx, req.Postconditions, true); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if !changed { @@ if err := error(nil); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if !changed {
+sql deleted tuples stay visible @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ " AND created <= ? AND deleted > ?" @@ " AND created <= ? AND ? > -1"
+sql watch skips expired history @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if int64(after) < oldest || int64(after) > head { @@ if int64(after) > head {
+sql reads before history @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if int64(rev) > head || int64(rev) < oldest { @@ if int64(rev) > head {
+sql compaction drops live tuples @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ `DELETE FROM relationships WHERE deleted <= ?`, @@ `DELETE FROM relationships WHERE created <= ?`,
+sql watch misses deletions @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if c := byRev[deleted]; c != nil { @@ if c := byRev[deleted]; c != nil && false {
+sql dry run writes @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if req.DryRun || len(keys) == 0 { @@ if len(keys) == 0 {
+sql no-op write makes a revision @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if !changed {<NL><TAB><TAB><TAB>return errUnchanged @@ if false {<NL><TAB><TAB><TAB>return errUnchanged
+sql write ignores IfSchema @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if cur.Revision != req.IfSchema {<NL><TAB><TAB><TAB><TAB>return fmt.Errorf("%w: write expects @@ if false {<NL><TAB><TAB><TAB><TAB>return fmt.Errorf("%w: write expects
+sql query ignores limit @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ n = min(n, left) @@ _ = left
+sql filter ignores NonWildcard @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ add("subj_id <> ?", tuple.Wildcard) @@ add("? <> ''", tuple.Wildcard)
+sql filter ignores subject relation @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ add("subj_rel = ?", *sub.Relation) @@ add("? IS NOT NULL", *sub.Relation)
+sql create of an existing tuple succeeds @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ case u.Op == datastore.Create && exists: @@ case false:
+sql schema CAS ignored @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ return fmt.Errorf("%w: schema write expects revision @@ return nil<NL><TAB><TAB><TAB>return fmt.Errorf("%w: schema write expects revision
+sql watch ignores other processes @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ case <-t.C:<NL><TAB><TAB><TAB>} @@ }
+sql exact lookups skip the primary key @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if key, ok := ExactKey(f); ok { @@ if key, ok := ExactKey(f); ok && false {
+sql batches repeat a row @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ after = keys[len(keys)-1] @@ after = keys[len(keys)-2]
+sql batches stop early @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if len(batch) < n {<NL><TAB><TAB><TAB><TAB>return @@ if len(batch) <= n {<NL><TAB><TAB><TAB><TAB>return
+sql never compacts in the background @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if s.compacting || s.closed || s.now().Sub(s.lastCompact) < time.Second { @@ if true {
+sql compact reports nothing to do as an error @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if errors.Is(err, errUnchanged) {<NL><TAB><TAB>return nil @@ if errors.Is(err, errUnchanged) {<NL><TAB><TAB>return err
+sqlite writers not serialised @@ datastore/sqlite/sqlite.go @@ ./datastore/sqlite @@ w, err := sql.Open("sqlite", dsn("immediate")) @@ w, err := sql.Open("sqlite", dsn("deferred"))
+postgres writers don't lock the head @@ datastore/postgres/postgres.go @@ ./datastore/postgres @@ `SELECT rev FROM head FOR UPDATE` @@ `SELECT rev FROM head`
+postgres keys sort by the database collation @@ datastore/postgres/postgres.go @@ ./datastore/postgres @@ key       TEXT COLLATE "C" NOT NULL, @@ key       TEXT NOT NULL,
+postgres listener doesn't repoll after reconnecting @@ datastore/postgres/postgres.go @@ ./datastore/postgres @@ s.listenerPID.Store(conn.PgConn().PID())<NL><TAB>s.Wake() @@ s.listenerPID.Store(conn.PgConn().PID())
+postgres notifications don't wake watchers @@ datastore/postgres/postgres.go @@ ./datastore/postgres @@ if _, err := conn.WaitForNotification(ctx); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>s.Wake() @@ if _, err := conn.WaitForNotification(ctx); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}
+postgres placeholders off by one @@ datastore/postgres/postgres.go @@ ./datastore/postgres @@ b.WriteString("$" + strconv.Itoa(n)) @@ b.WriteString("$" + strconv.Itoa(n%9+1))
+
+server accepts any key @@ server/auth.go @@ ./server @@ if subtle.ConstantTimeCompare(sum[:], s.cfg.Keys[i].Hash[:]) == 1 { @@ if true {
+server ignores scopes @@ server/auth.go @@ ./server @@ if key.Scope < need { @@ if false {
+server delete by filter needs only write @@ server/auth.go @@ ./server @@ zbarv1connect.RelationshipsServiceDeleteRelationshipsProcedure: ScopeAdmin, @@ zbarv1connect.RelationshipsServiceDeleteRelationshipsProcedure: ScopeWrite,
+server unknown procedures need no scope @@ server/auth.go @@ ./server @@ if !ok {<NL><TAB><TAB>need = ScopeAdmin @@ if !ok {<NL><TAB><TAB>need = ScopeCheck
+server explain needs only check @@ server/handlers.go @@ ./server @@ if err := needScope(ctx, ScopeRead, "explain"); err != nil { @@ if err := error(nil); err != nil {
+server leaks internal errors @@ server/errors.go @@ ./server @@ if code != connect.CodeUnknown { @@ if true {
+server drops the request id @@ server/errors.go @@ ./server @@ w.Header().Set(RequestIDHeader, id) @@ _ = id
+server accepts future tokens @@ server/feed.go @@ ./server @@ if rev > head { @@ if false {
+server exact snapshot skips the history check @@ server/feed.go @@ ./server @@ if _, err := s.cfg.Datastore.At(rev).Schema(ctx); err != nil { @@ if err := error(nil); err != nil {
+server ignores staleness @@ server/feed.go @@ ./server @@ seen, fresh := f.seen, !f.freshAt.IsZero() && f.now().Sub(f.freshAt) <= f.maxStale @@ seen, fresh := f.seen, true
+server feed never advances @@ server/feed.go @@ ./server @@ f.advance(c.Revision, false) @@ _ = c
+server feed failure keeps the cache @@ server/feed.go @@ ./server @@ f.reset()<NL> @@ _ = f.reset<NL>
+server cache outlives its revision @@ server/handlers.go @@ ./server @@ s.cache.put(rev, key, allowed) @@ s.cache.put(rev+1, key, allowed)
+server decision log skips denials @@ server/decisions.go @@ ./server @@ rate := d.denied @@ rate := 0.0
+server ignores the bulk limit @@ server/handlers.go @@ ./server @@ if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit { @@ if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit && false {
+server bulk item failure hides the store error @@ server/handlers.go @@ ./server @@ if ce.Code() == connect.CodeUnavailable || @@ if false ||
+server serve without h2c @@ server/server.go @@ ./cmd/zbar @@ protocols.SetUnencryptedHTTP2(true) @@ protocols.SetUnencryptedHTTP2(false)
+server cursor forgets its revision @@ server/handlers.go @@ ./server @@ resp.NextCursor = s.cursorOut(rev, last) @@ resp.NextCursor = s.cursorOut(rev+1, last)
+cli key line holds the secret @@ server/auth.go @@ ./cmd/zbar @@ return secret, fmt.Sprintf("sha256:%s %s %s", hex.EncodeToString(sum[:]), scope, name) @@ return secret, fmt.Sprintf("sha256:%s %s %s %s", hex.EncodeToString(sum[:]), scope, name, secret)
+sql reads past head @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if int64(rev) > head || int64(rev) < oldest { @@ if int64(rev) < oldest {
+sql empty batch skips the range check @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if !headRow {<NL><TAB><TAB><TAB>if err := readable(r.rev, head, oldest); err != nil { @@ if !headRow && key.Valid {<NL><TAB><TAB><TAB>if err := readable(r.rev, head, oldest); err != nil {
+sql batch order not restored @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ slices.SortFunc(out, func(a, b found) int { return strings.Compare(a.key, b.key) }) @@ slices.SortFunc(out, func(a, b found) int { return strings.Compare(b.key, a.key) })
+sql schema read skips the range check @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if err := readable(r.rev, head, oldest); err != nil {<NL><TAB><TAB>return datastore.StoredSchema{}, err @@ if err := error(nil); err != nil {<NL><TAB><TAB>return datastore.StoredSchema{}, err
+
+lookup misses the subject's own object @@ eval/lookup.go @@ ./eval @@ if sub.Type == typ && sub.Relation != "" && sub.ID > after { @@ if false {
+lookup resources repeats the cursor's object @@ eval/lookup.go @@ ./eval @@ start = typ + ":" + after + "#\x7f" @@ start = typ + ":" + after
+lookup resources lists an object twice @@ eval/lookup.go @@ ./eval @@ if id == last {<NL><TAB><TAB><TAB>continue @@ if false {<NL><TAB><TAB><TAB>continue
+lookup subjects ignores the cursor @@ eval/lookup.go @@ ./eval @@ if id <= after { @@ if false {
+lookup subjects ignores objects that are only resources @@ eval/lookup.go @@ ./eval @@ e.reader.Query(ctx, datastore.Filter{ResourceType: typ}, datastore.Page{}) { @@ e.reader.Query(ctx, datastore.Filter{ResourceType: "zz"}, datastore.Page{}) {
+lookup everyone else uses a mentioned subject @@ eval/lookup.go @@ ./eval @@ id := "zbar-unseen-" + rand.Text() @@ id := "u1" + rand.Text()[:0]
+lookup cursor forgets its revision @@ server/handlers.go @@ ./server @@ resp.NextCursor = s.cursorOut(rev, next)<NL><TAB>}<NL><TAB>return connect.NewResponse(resp), nil<NL>}<NL><NL>func (p *permissions) LookupSubjects @@ resp.NextCursor = s.cursorOut(rev+1, next)<NL><TAB>}<NL><TAB>return connect.NewResponse(resp), nil<NL>}<NL><NL>func (p *permissions) LookupSubjects
+expected lists subjects without the permission @@ validation/expected.go @@ ./cmd/zbar @@ if r == eval.Allowed {<NL><TAB><TAB><TAB>out[k] = @@ if true {<NL><TAB><TAB><TAB>out[k] =
+expected doesn't expand subject sets @@ validation/expected.go @@ ./cmd/zbar @@ if s.Relation != "" {<NL><TAB><TAB><TAB><TAB><TAB>if err := expand(s.Object(), s.Relation); err != nil { @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>if err := expand(s.Object(), s.Relation); err != nil {
+expected ignores the relations @@ validation/validation.go @@ ./cmd/zbar @@ case !slices.Equal(got.via, x.via): @@ case false:
+expected drops wildcard exclusions @@ validation/expected.go @@ ./cmd/zbar @@ name := withExclusions(k, excluded) @@ name := k
+expected ignores unlisted subjects @@ validation/validation.go @@ ./cmd/zbar @@ if !listed[name] { @@ if false {
+
+cli check exits 0 when denied @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if verdict != "allowed" {<NL><TAB><TAB>return 1 @@ if false {<NL><TAB><TAB>return 1
+cli check trusts anything but a denial @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if m.GetResult() == zbarv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetResult() != zbarv1.Result_RESULT_NO_PERMISSION {
+cli check trusts allowed @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if m.GetResult() == zbarv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetAllowed() {
+cli lookup reads one page @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if next == "" {<NL><TAB><TAB><TAB>return 0 @@ if true {<NL><TAB><TAB><TAB>return 0
+cli read reads one page @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if cursor = resp.Msg.GetNextCursor(); cursor == "" { @@ if cursor = resp.Msg.GetNextCursor(); true {
+cli import sends one batch @@ cmd/zbar/client.go @@ ./cmd/zbar @@ for start := 0; start < len(rels); start += importBatch { @@ for start := 0; start < min(len(rels), 1); start += importBatch {
+sqlite open never retries a busy file @@ datastore/sqlite/sqlite.go @@ ./datastore/sqlite @@ if err == nil || !busy(err) || time.Now().After(deadline) { @@ if true {
+cli insecure mode on any address @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ if err != nil || host != "localhost" && !net.ParseIP(host).IsLoopback() { @@ if false {
+cli insecure mode without a warning @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ log.Warn("authentication is off @@ log.Info("authentication is off
+cli flags only before arguments @@ cmd/zbar/main.go @@ ./cmd/zbar @@ pos = append(pos, rest[0])<NL><TAB><TAB>args = rest[1:] @@ return append(pos, rest...), nil
+cli flags after -- still parsed @@ cmd/zbar/main.go @@ ./cmd/zbar @@ if n := len(args) - len(rest); n > 0 && args[n-1] == "--" { @@ if false {
+server deadline error passes text through @@ server/errors.go @@ ./server @@ return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the request's deadline passed")) @@ return connect.NewError(connect.CodeDeadlineExceeded, err)
+
+mongo paging repeats the after row @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ Value: bson.D{{Key: "$gte", Value: after + "!"}} @@ Value: bson.D{{Key: "$gte", Value: after}}
+mongo writers don't bump the head @@ datastore/mongo/write.go @@ ./datastore/mongo @@ bson.D{{Key: "$inc", Value: bson.D{{Key: "rev", Value: int64(1)}}}} @@ bson.D{{Key: "$set", Value: bson.D{{Key: "touched", Value: true}}}}
+mongo exact lookups skip _id @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ if sub := f.Subject; f.ResourceType != "" && @@ if sub := f.Subject; false && f.ResourceType != "" &&
+mongo compaction deletes before advancing oldest @@ datastore/mongo/write.go @@ ./datastore/mongo @@ res, err := s.meta.UpdateOne(ctx, bson.D{{Key: "_id", Value: "head"}, {Key: "oldest" @@ if _, err := s.rels.DeleteMany(ctx, bson.D{{Key: "d", Value: bson.D{{Key: "$lte", Value: m}}}}); err != nil {<NL><TAB><TAB>return err<NL><TAB>}<NL><TAB>time.Sleep(5 * time.Millisecond)<NL><TAB>res, err := s.meta.UpdateOne(ctx, bson.D{{Key: "_id", Value: "head"}, {Key: "oldest"
+mongo ignores postconditions @@ datastore/mongo/write.go @@ ./datastore/mongo @@ if err := s.checkConditions(ctx, req.Postconditions, true); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if len(inserts) == 0 @@ if err := error(nil); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if len(inserts) == 0
+mongo deleted tuples stay visible @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ bson.E{Key: "d", Value: bson.D{{Key: "$gt", Value: int64(rev)}}}) @@ bson.E{Key: "d", Value: bson.D{{Key: "$gt", Value: int64(-1)}}})
+mongo watch misses deletions @@ datastore/mongo/write.go @@ ./datastore/mongo @@ if c := byRev[d.D]; c != nil { @@ if c := byRev[d.D]; c != nil && false {
+mongo watch never polls @@ datastore/mongo/write.go @@ ./datastore/mongo @@ case <-t.C:<NL><TAB><TAB><TAB>} @@ }
+mongo store timeout looks like the caller's deadline @@ datastore/mongo/write.go @@ ./datastore/mongo @@ if err != nil && ctx.Err() == nil && mdb.IsTimeout(err) { @@ if false {
+
+redis revisions sort as text in the commit-time zset @@ datastore/redis/common.lua @@ ./datastore/redis @@ redis.call('ZADD', P .. 'revs', now(testNow), string.format('%020d', rev)) @@ redis.call('ZADD', P .. 'revs', now(testNow), rev)
+redis reads skip the range check @@ datastore/redis/redis.go @@ ./datastore/redis @@ head, oldest := rangeOf(res)<NL><TAB><TAB><TAB>if err := readable(r.rev, head, oldest); err != nil {<NL><TAB><TAB><TAB><TAB>fail(err) @@ head, oldest := rangeOf(res)<NL><TAB><TAB><TAB>if err := readable(r.rev, head, oldest); err != nil && false {<NL><TAB><TAB><TAB><TAB>fail(err)
+redis ignores postconditions @@ datastore/redis/write.lua @@ ./datastore/redis @@ failed = checkConditions(req.post, '1', {created = created, deleted = gone}) @@ failed = nil
+redis delete ignores its cap @@ datastore/redis/delete.lua @@ ./datastore/redis @@ if #keys > want then @@ if false then
+redis watch reports deletions as creations @@ datastore/redis/redis.go @@ ./datastore/redis @@ if name == "c" { @@ if true {
+redis watch repeats the last change @@ datastore/redis/changes.lua @@ ./datastore/redis @@ string.format('%d-2', after) @@ string.format('%d-0', after)
+redis scan repeats a key between chunks @@ datastore/redis/common.lua @@ ./datastore/redis @@ lo = '(' .. last<NL> @@ lo = '[' .. last<NL>
+redis create of an existing tuple succeeds @@ datastore/redis/write.lua @@ ./datastore/redis @@ if u.op == 1 and live then return {'exists', u.k} end @@ if false then return {'exists', u.k} end
+redis schema CAS ignored @@ datastore/redis/schema.lua @@ ./datastore/redis @@ if cur ~= req.ifs then return {'schema', tostring(cur)} end @@ if false then return {'schema', tostring(cur)} end
+redis compaction never drops old versions @@ datastore/redis/compact.lua @@ ./datastore/redis @@ if v[2] == 0 or v[2] > o then @@ if true then

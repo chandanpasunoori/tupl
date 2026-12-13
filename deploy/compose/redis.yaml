@@ -1,0 +1,15 @@
+# appendfsync always keeps every acknowledged write; everysec is faster and
+# may lose up to a second of them in a crash.
+services:
+  redis:
+    image: redis:7.2
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    volumes: ["redis-data:/data"]
+  zbar:
+    build: ../..
+    command: ["--datastore", "redis:redis://redis:6379/0", "--keys-file", "/keys/keys", "--listen", ":8080", "--admin-listen", ":9090"]
+    volumes: ["./keys:/keys/keys:ro"]
+    ports: ["8080:8080", "9090:9090"]
+    depends_on: [redis]
+volumes:
+  redis-data: {}

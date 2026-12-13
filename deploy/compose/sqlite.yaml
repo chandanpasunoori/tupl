@@ -1,0 +1,8 @@
+services:
+  zbar:
+    build: ../..
+    command: ["--datastore", "sqlite:/data/zbar.db", "--keys-file", "/keys/keys", "--listen", ":8080", "--admin-listen", ":9090"]
+    volumes: ["zbar-data:/data", "./keys:/keys/keys:ro"]
+    ports: ["8080:8080", "9090:9090"]
+volumes:
+  zbar-data: {}

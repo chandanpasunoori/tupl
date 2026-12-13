@@ -1,0 +1,19 @@
+// Header comment.
+
+/* The user type. */
+definition user {} // people
+
+definition acme/doc { // documents
+  /** owners can do anything */
+  relation owner: user // trailing
+  relation viewer: user|user:*   /* public */ /* links */
+
+
+  // blank lines collapse to one
+  permission view = viewer // inner comment moves above
+     + owner
+  permission nothing = nil
+  // end of doc
+}
+
+// the end

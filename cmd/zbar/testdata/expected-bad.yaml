@@ -1,0 +1,21 @@
+schema: |-
+  definition user {}
+  definition document {
+    relation viewer: user | user:*
+    relation editor: user
+    permission view = viewer + editor
+  }
+relationships: |-
+  document:readme#viewer@user:alice
+  document:readme#editor@user:bob
+  document:public#viewer@user:*
+validation:
+  document:readme#view:
+    - "[user:alice] is <document:readme#editor>"
+    - "[user:carol] is <document:readme#viewer>"
+    - "[user:alice] is <document:readme#viewer>"
+  document:public#view:
+    - "[user:*] is <document:public#viewer>"
+    - "[user:bob[...]] is <document:public#viewer>"
+  document:readme#nope:
+    - "[user:alice] is <document:readme#viewer>"

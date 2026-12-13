@@ -1,0 +1,12 @@
+schema: |-
+  definition user {}
+  definition document {
+    relation viewer: user
+  }
+relationships: |-
+  document:readme#viewer@user:alice
+assertions:
+  assertTrue:
+    - 'document:readme#viewer@user:alice with {"ip": "10.0.0.1"}'
+  assertCaveated:
+    - document:readme#viewer@user:alice

@@ -1,0 +1,15 @@
+schema: |-
+  definition user {}
+  definition document {
+    relation viewer: user
+    relation banned: user
+    permission view = viewer - banned
+  }
+relationships: |-
+  document:readme#viewer@user:dan
+  document:readme#banned@user:dan
+assertions:
+  assertTrue:
+    - document:readme#view@user:dan
+  assertFalse:
+    - document:readme#viewer@user:dan

@@ -1,0 +1,13 @@
+schema: |-
+  definition user {}
+  definition document {
+    relation viewer: user
+  }
+relationships: |-
+  document:readme#viewer@user:alice
+assertions:
+  assertTrue:
+    - document:readme#viewer@user:alice
+validation:
+  document:readme#viewer:
+    - "[user:alice] is <document:readme#viewer>"

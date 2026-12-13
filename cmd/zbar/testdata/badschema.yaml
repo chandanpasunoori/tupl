@@ -1,0 +1,9 @@
+# a comment first
+schema: |-
+  definition user {}
+
+  definition document {
+    relation viewer: usr | user
+    permission view = viewer + nobody
+  }
+relationships: ""

@@ -1,0 +1,116 @@
+# Server
+
+`zbar serve` runs the API. One set of handlers speaks gRPC, gRPC-Web and the Connect protocol, so any language can call it with a plain HTTP POST of JSON. Health, readiness and metrics are on a separate listener.
+
+```
+zbar key new --scope admin --name ops        # prints the key once, and its keys-file line
+zbar serve --datastore sqlite:/var/lib/zbar/zbar.db --keys-file /etc/zbar/keys
+```
+
+## Calling it
+
+Every RPC is a POST to `/zbar.v1.<Service>/<Method>`. With `Content-Type: application/json` the body and the reply are JSON. Field names are lowerCamelCase in replies, and snake_case is also accepted in requests.
+
+```
+POST /zbar.v1.PermissionsService/Check
+Content-Type: application/json
+Authorization: Bearer zbar_...
+
+{"resource":{"type":"document","id":"readme"},"permission":"view","subject":{"type":"user","id":"alice"}}
+```
+
+```
+200 OK
+{"result":"RESULT_HAS_PERMISSION","allowed":true,"checkedAt":"AQAAAAAAAAAH..."}
+```
+
+A failure has an HTTP error status and a body of `{"code":"invalid_argument","message":"..."}`. Ids travel only in JSON bodies, never in URL paths. gRPC clients use the same paths over HTTP/2; the public listener accepts unencrypted HTTP/2 for plaintext gRPC.
+
+**The client rule:** treat anything except an explicit `RESULT_HAS_PERMISSION` as a denial. That includes `RESULT_UNSPECIFIED`, a value your client doesn't know, a missing field and any error. `allowed` is true exactly when the result is `RESULT_HAS_PERMISSION`.
+
+Services: PermissionsService (Check, BulkCheck, Expand, LookupResources, LookupSubjects), RelationshipsService (WriteRelationships, DeleteRelationships, ReadRelationships, ImportRelationships, ExportRelationships), SchemaService (ReadSchema, WriteSchema, ValidateSchema, DiffSchema) and WatchService (Watch). The protos are in `proto/zbar/v1`.
+
+## Lookups
+
+LookupResources returns the ids of the objects of a type on which a subject has a permission. LookupSubjects returns the ids of the subjects of a type, among those the store mentions, that have a permission on an object. It also returns `everyoneElse`, which says whether a subject the store never mentions has it, for example through a wildcard. Both page with `limit` and `cursor`, and the cursor pins the revision of the first page. They are correct but not yet fast: they check every candidate the store holds, so their cost grows with the number of objects of the type.
+
+## Streams
+
+ExportRelationships and Watch stream their replies. Over HTTP/1.1 with JSON, each message is a 5-byte envelope (1 flag byte, a big-endian uint32 length) followed by the JSON. The last envelope has flag `0x02` and carries the end of the stream, with an error if there was one.
+
+A Watch that ends with an error means the client's view may be stale, for example because its token is older than the store's history. A client that caches anything must flush the cache and start again from a fresh read. The server does the same with its own cache when its change feed breaks.
+
+## Consistency
+
+Every read takes a `consistency`, and every reply names the revision it read at (`checkedAt`, `readAt`) or wrote (`writtenAt`, `deletedAt`). Those revision tokens are opaque.
+
+| Mode | Reads at |
+| :-- | :-- |
+| unset or `minimizeLatency` | the newest revision this server has seen on its change feed, if the feed was confirmed current within `max_staleness` (default 5s); otherwise the head |
+| `atLeastAsFresh: token` | that revision or a newer one. Use the token from your own write to read your writes, on any server instance |
+| `atExactSnapshot: token` | exactly that revision |
+| `fullyConsistent` | the head |
+
+A token newer than the store's head is refused with `failed_precondition`, because it is forged or from another store. A token from another store is refused with `invalid_argument`. A revision outside the store's history is refused with `failed_precondition`.
+
+Writes on one instance reach the others through the change feed. A minimize_latency read on another instance lags a write by at most `max_staleness` plus the datastore's poll interval, and usually by the poll interval alone (tens of milliseconds for SQLite). Check results are cached by revision. A result at a revision never changes, so nothing is purged on writes: reads move to the new revision once a committed write arrives on the feed.
+
+## API keys
+
+The keys file holds one key per line: `sha256:<hex> <scope> <name>`. It holds only the SHA-256 of each key, never the key itself. The server compares hashes in constant time and logs only key names. `zbar key new` makes a key and prints it once, with its line for the keys file.
+
+| Scope | Allows |
+| :-- | :-- |
+| `check` | Check and BulkCheck, answering allowed or denied only |
+| `read` | also Check with `explain`, Expand, the lookups, ReadRelationships, ExportRelationships, ReadSchema, ValidateSchema, DiffSchema and Watch |
+| `write` | also WriteRelationships |
+| `admin` | also WriteSchema, ImportRelationships and DeleteRelationships (delete by filter) |
+
+An explanation reveals stored relationships such as memberships and bans, so a check-scoped key asking for one is refused. A missing or unknown key gets `unauthenticated`, and too small a scope gets `permission_denied`. `--insecure-no-auth` gives every request admin scope; it is for local development only.
+
+## Errors
+
+Errors about the request keep their message. When the datastore fails, the reply is `unavailable` with a fixed message, and the real error goes to the server log with a request id. Every reply carries that id in the `Zbar-Request-Id` header.
+
+## Limits
+
+| Setting | Default | Error |
+| :-- | --: | :-- |
+| `max_body_bytes` | 4 MiB | `resource_exhausted`: message size is larger than configured max |
+| `max_bulk_check_items` | 1000 | `bulk check has N items; the limit is M` |
+| `max_page_size` | 1000 | `limit N is over the maximum page size M` (0 asks for the maximum) |
+| `max_write_updates` | 1000 | `write has N updates and conditions; the limit is M` |
+| `max_import_batch` | 10000 | `import batch has N relationships; the limit is M` |
+| `max_depth`, `max_work` | 50, 100000 | `resource_exhausted`, per check |
+
+## Admin listener
+
+`/healthz` answers while the process runs. `/readyz` fails while the datastore doesn't answer. `/metrics` serves Prometheus metrics:
+
+- `zbar_checks_total{result}`, with results allowed, denied and error;
+- `zbar_check_duration_seconds`;
+- `zbar_check_cache_requests_total{outcome}`, with outcomes hit and miss;
+- `zbar_datastore_errors_total`;
+- `zbar_feed_resets_total`;
+- `zbar_feed_revision`;
+- the Go and process metrics.
+
+The public listener doesn't serve these paths.
+
+## Decision logs
+
+With `decision_log` set (a file, or `-` for stderr), the server writes sampled checks as JSON lines. Each line has the time, the request id, the key name, the request, the result, the revision, the duration and the explanation. Allowed and denied checks have separate sampling rates (`allowed_sample_rate` 0.01 and `denied_sample_rate` 0.1 by default), so refusals stay visible, and errors are always logged.
+
+## Configuration
+
+Settings come from a YAML file (`--config`), then `ZBAR_*` environment variables, then flags. Each source overrides the one before. The names are the same in all three: `listen` in YAML is `ZBAR_LISTEN` in the environment and `--listen` as a flag.
+
+| Setting | Default |
+| :-- | :-- |
+| `datastore` | `memory`; or `sqlite:<path>`, `postgres:<dsn>`, `mongo:<uri>` (a replica set) or `redis:<url>` |
+| `listen`, `admin_listen` | `:8080`, `:9090` |
+| `keys_file`, `insecure_no_auth` | none, false |
+| `max_staleness`, `cache_size` | `5s`, `100000` (`-1` turns the cache off) |
+| `decision_log`, `allowed_sample_rate`, `denied_sample_rate` | none, 0.01, 0.1 |
+| `log_format` | `json`, or `text` |
+| the limits above | as listed |
