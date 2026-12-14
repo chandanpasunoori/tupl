@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -81,6 +82,12 @@ type Config struct {
 	// AllowedSampleRate and DeniedSampleRate are the shares of allowed and
 	// denied checks written to Decisions. Defaults 0.01 and 0.1.
 	AllowedSampleRate, DeniedSampleRate float64
+	// MismatchLogPerSecond caps how many disagreements with another
+	// system's decision are written to Decisions each second; they aren't
+	// sampled. Default 100; negative writes none. Those left out are
+	// counted in zbar_mismatches_unlogged_total, and their explanations are
+	// never computed.
+	MismatchLogPerSecond float64
 }
 
 // Server is the zbar API.
@@ -93,6 +100,10 @@ type Server struct {
 	metrics *metrics
 	log     *slog.Logger
 	dlog    *decisions
+	// mismatches admits disagreements to the decision log, and
+	// logExplains counts the explanations computed for it.
+	mismatches  *limiter
+	logExplains atomic.Int64
 }
 
 // New checks cfg and returns a server. Call Run to keep its view of the
@@ -117,6 +128,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.DeniedSampleRate == 0 {
 		cfg.DeniedSampleRate = 0.1
 	}
+	if cfg.MismatchLogPerSecond == 0 {
+		cfg.MismatchLogPerSecond = 100
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -134,6 +148,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.cache = newCache(cfg.CacheSize)
 	s.feed = newFeed(cfg.Datastore, cfg.MaxStaleness, s.log, s.metrics, s.cache.flush)
 	s.dlog = newDecisions(cfg.Decisions, cfg.AllowedSampleRate, cfg.DeniedSampleRate)
+	s.mismatches = newLimiter(cfg.MismatchLogPerSecond)
 	return s, nil
 }
 

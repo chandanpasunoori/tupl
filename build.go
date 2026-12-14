@@ -108,6 +108,9 @@ type CheckRequest struct {
 	Resource   tuple.Object
 	Permission string
 	Subject    tuple.Subject
+	// Legacy is another system's decision for the same question, set with
+	// ComparedWith. It doesn't change the answer.
+	Legacy *bool
 }
 
 func (c CheckRequest) String() string { return c.request().String() }

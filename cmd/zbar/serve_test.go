@@ -84,6 +84,23 @@ func TestServeConfigPrecedence(t *testing.T) {
 	}
 }
 
+func TestServeMismatchLogSetting(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "zbar.yaml")
+	if err := os.WriteFile(file, []byte("mismatch_log_per_second: 5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := parseServe([]string{"--config", file}, io.Discard); cfg.MismatchLogRate != 5 {
+		t.Fatalf("file: %v", cfg.MismatchLogRate)
+	}
+	t.Setenv("ZBAR_MISMATCH_LOG_PER_SECOND", "6")
+	if cfg, _ := parseServe([]string{"--config", file}, io.Discard); cfg.MismatchLogRate != 6 {
+		t.Fatalf("env: %v", cfg.MismatchLogRate)
+	}
+	if cfg, _ := parseServe([]string{"--config", file, "--mismatch-log-per-second", "-1"}, io.Discard); cfg.MismatchLogRate != -1 {
+		t.Fatalf("flag: %v", cfg.MismatchLogRate)
+	}
+}
+
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer

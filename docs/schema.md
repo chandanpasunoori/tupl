@@ -119,7 +119,7 @@ The conditions on a write (`Require`, `Forbid`, `Ensure`, `EnsureNone`) may name
 - With exclusion, an answer can be undefined, for example a group whose effective members are its members minus its own effective members. Precisely, each answer is the relation's value in the well-founded model of the schema and relationships. The answer doesn't depend on evaluation order: `a + (b - c)` with `a` true is allowed even if `b - c` is undefined. When the answer is undefined, Check returns an error saying so, never a guess. A cycle wholly inside the subtracted side, such as nested groups under `banned`, is ordinary data and evaluates normally.
 - A check fails with an error, not a denial, when it goes deeper than 50 relations or visits more than 100,000 (object, relation) pairs. Both limits are configurable.
 - If the datastore fails, Check returns the error. It never answers "allowed".
-- Explain returns the path that granted access: one granting branch of each union and every branch of an intersection. For a denial it shows where each path stopped. Operands are visited in schema order and relationships in key order, so the output doesn't depend on write order. Expand returns the full tree of a relation or permission.
+- Explain returns the path that granted access: one granting branch of each union and every branch of an intersection. For a denial it shows where each path stopped; a denied intersection lists the terms it had before the one it lacked. Operands are visited in schema order and relationships in key order, so the output doesn't depend on write order. Expand returns the full tree of a relation or permission.
 
 ## Changing a schema
 

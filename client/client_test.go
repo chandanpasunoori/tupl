@@ -45,6 +45,18 @@ type fake struct {
 	short int
 	// pages answers a lookup sent cursor with its ids and next cursor.
 	pages func(cursor string) ([]string, string)
+	// legacy is the legacy_allowed of each check received, "-" when unset.
+	legacy []string
+}
+
+func (f *fake) sawLegacy(v *bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := "-"
+	if v != nil {
+		s = fmt.Sprint(*v)
+	}
+	f.legacy = append(f.legacy, s)
 }
 
 func (f *fake) called(h http.Header) error {
@@ -68,6 +80,7 @@ func (f *fake) Check(ctx context.Context, req *connect.Request[zbarv1.CheckReque
 	if err := f.called(req.Header()); err != nil {
 		return nil, err
 	}
+	f.sawLegacy(req.Msg.LegacyAllowed)
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -81,7 +94,8 @@ func (f *fake) BulkCheck(_ context.Context, req *connect.Request[zbarv1.BulkChec
 		return nil, err
 	}
 	resp := &zbarv1.BulkCheckResponse{}
-	for range req.Msg.GetItems() {
+	for _, it := range req.Msg.GetItems() {
+		f.sawLegacy(it.LegacyAllowed)
 		resp.Results = append(resp.Results, &zbarv1.BulkCheckResult{Result: f.result, Allowed: true})
 	}
 	resp.Results = resp.Results[:len(resp.Results)-f.short]
@@ -421,6 +435,28 @@ func TestErrorIs(t *testing.T) {
 	_, err = newTest(serve(t, f)).Check(t.Context(), aliceEdits)
 	if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, zbar.ErrNoSchema) {
 		t.Fatalf("%v: should match context.Canceled only", err)
+	}
+}
+
+// A check carries another system's decision only when it was given one.
+func TestLegacyDecisionIsSent(t *testing.T) {
+	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	c := newTest(serve(t, f))
+	ctx := t.Context()
+	if _, err := c.Check(ctx, aliceEdits.ComparedWith(false)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Explain(ctx, aliceEdits.ComparedWith(true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CheckAll(ctx, aliceEdits.ComparedWith(true), aliceEdits); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Check(ctx, aliceEdits); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.legacy, " "); got != "false true true - -" {
+		t.Fatalf("legacy decisions sent: %s, want false true true - -", got)
 	}
 }
 

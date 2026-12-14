@@ -86,7 +86,12 @@ type CheckRequest struct {
 	// Not a wildcard. May be a subject set.
 	Subject *SubjectRef `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
 	// Return why the check was decided.
-	Explain       bool `protobuf:"varint,5,opt,name=explain,proto3" json:"explain,omitempty"`
+	Explain bool `protobuf:"varint,5,opt,name=explain,proto3" json:"explain,omitempty"`
+	// The decision of another system for the same question, such as the one
+	// zbar replaces. When it is set, the server compares its own answer with
+	// it, counts the outcome, and logs every disagreement. It changes nothing
+	// in the answer.
+	LegacyAllowed *bool `protobuf:"varint,6,opt,name=legacy_allowed,json=legacyAllowed,proto3,oneof" json:"legacy_allowed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -152,6 +157,13 @@ func (x *CheckRequest) GetSubject() *SubjectRef {
 func (x *CheckRequest) GetExplain() bool {
 	if x != nil {
 		return x.Explain
+	}
+	return false
+}
+
+func (x *CheckRequest) GetLegacyAllowed() bool {
+	if x != nil && x.LegacyAllowed != nil {
+		return *x.LegacyAllowed
 	}
 	return false
 }
@@ -393,10 +405,12 @@ func (x *BulkCheckRequest) GetItems() []*BulkCheckItem {
 }
 
 type BulkCheckItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Resource      *ObjectRef             `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
-	Permission    string                 `protobuf:"bytes,2,opt,name=permission,proto3" json:"permission,omitempty"`
-	Subject       *SubjectRef            `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Resource   *ObjectRef             `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
+	Permission string                 `protobuf:"bytes,2,opt,name=permission,proto3" json:"permission,omitempty"`
+	Subject    *SubjectRef            `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	// As in CheckRequest.
+	LegacyAllowed *bool `protobuf:"varint,4,opt,name=legacy_allowed,json=legacyAllowed,proto3,oneof" json:"legacy_allowed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -450,6 +464,13 @@ func (x *BulkCheckItem) GetSubject() *SubjectRef {
 		return x.Subject
 	}
 	return nil
+}
+
+func (x *BulkCheckItem) GetLegacyAllowed() bool {
+	if x != nil && x.LegacyAllowed != nil {
+		return *x.LegacyAllowed
+	}
+	return false
 }
 
 type BulkCheckResponse struct {
@@ -1137,7 +1158,7 @@ var File_zbar_v1_permissions_proto protoreflect.FileDescriptor
 
 const file_zbar_v1_permissions_proto_rawDesc = "" +
 	"\n" +
-	"\x19zbar/v1/permissions.proto\x12\azbar.v1\x1a\x12zbar/v1/core.proto\"\xdf\x01\n" +
+	"\x19zbar/v1/permissions.proto\x12\azbar.v1\x1a\x12zbar/v1/core.proto\"\x9e\x02\n" +
 	"\fCheckRequest\x126\n" +
 	"\vconsistency\x18\x01 \x01(\v2\x14.zbar.v1.ConsistencyR\vconsistency\x12.\n" +
 	"\bresource\x18\x02 \x01(\v2\x12.zbar.v1.ObjectRefR\bresource\x12\x1e\n" +
@@ -1145,7 +1166,9 @@ const file_zbar_v1_permissions_proto_rawDesc = "" +
 	"permission\x18\x03 \x01(\tR\n" +
 	"permission\x12-\n" +
 	"\asubject\x18\x04 \x01(\v2\x13.zbar.v1.SubjectRefR\asubject\x12\x18\n" +
-	"\aexplain\x18\x05 \x01(\bR\aexplain\"\xa9\x01\n" +
+	"\aexplain\x18\x05 \x01(\bR\aexplain\x12*\n" +
+	"\x0elegacy_allowed\x18\x06 \x01(\bH\x00R\rlegacyAllowed\x88\x01\x01B\x11\n" +
+	"\x0f_legacy_allowed\"\xa9\x01\n" +
 	"\rCheckResponse\x12'\n" +
 	"\x06result\x18\x01 \x01(\x0e2\x0f.zbar.v1.ResultR\x06result\x12\x18\n" +
 	"\aallowed\x18\x02 \x01(\bR\aallowed\x12\x1d\n" +
@@ -1164,13 +1187,15 @@ const file_zbar_v1_permissions_proto_rawDesc = "" +
 	"\x04more\x18\t \x01(\x05R\x04more\"x\n" +
 	"\x10BulkCheckRequest\x126\n" +
 	"\vconsistency\x18\x01 \x01(\v2\x14.zbar.v1.ConsistencyR\vconsistency\x12,\n" +
-	"\x05items\x18\x02 \x03(\v2\x16.zbar.v1.BulkCheckItemR\x05items\"\x8e\x01\n" +
+	"\x05items\x18\x02 \x03(\v2\x16.zbar.v1.BulkCheckItemR\x05items\"\xcd\x01\n" +
 	"\rBulkCheckItem\x12.\n" +
 	"\bresource\x18\x01 \x01(\v2\x12.zbar.v1.ObjectRefR\bresource\x12\x1e\n" +
 	"\n" +
 	"permission\x18\x02 \x01(\tR\n" +
 	"permission\x12-\n" +
-	"\asubject\x18\x03 \x01(\v2\x13.zbar.v1.SubjectRefR\asubject\"f\n" +
+	"\asubject\x18\x03 \x01(\v2\x13.zbar.v1.SubjectRefR\asubject\x12*\n" +
+	"\x0elegacy_allowed\x18\x04 \x01(\bH\x00R\rlegacyAllowed\x88\x01\x01B\x11\n" +
+	"\x0f_legacy_allowed\"f\n" +
 	"\x11BulkCheckResponse\x122\n" +
 	"\aresults\x18\x01 \x03(\v2\x18.zbar.v1.BulkCheckResultR\aresults\x12\x1d\n" +
 	"\n" +
@@ -1322,6 +1347,8 @@ func file_zbar_v1_permissions_proto_init() {
 		return
 	}
 	file_zbar_v1_core_proto_init()
+	file_zbar_v1_permissions_proto_msgTypes[0].OneofWrappers = []any{}
+	file_zbar_v1_permissions_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

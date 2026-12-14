@@ -38,6 +38,7 @@ type serveConfig struct {
 	DecisionLog     string        `yaml:"decision_log"`
 	AllowedSample   float64       `yaml:"allowed_sample_rate"`
 	DeniedSample    float64       `yaml:"denied_sample_rate"`
+	MismatchLogRate float64       `yaml:"mismatch_log_per_second"`
 	LogFormat       string        `yaml:"log_format"`
 	MaxDepth        int           `yaml:"max_depth"`
 	MaxWork         int           `yaml:"max_work"`
@@ -67,6 +68,8 @@ variables (ZBAR_DATASTORE, ZBAR_LISTEN, ...), then flags.
   --cache-size        cached check results (default 100000; -1 turns it off)
   --decision-log      file for sampled decision logs ("-" for stderr)
   --allowed-sample-rate, --denied-sample-rate  sampling for the decision log (0.01, 0.1)
+  --mismatch-log-per-second  disagreements with another system's decision
+                      logged each second, unsampled (default 100; -1 logs none)
   --log-format        json or text (default json)
   --max-depth, --max-work, --max-bulk-check-items, --max-page-size,
   --max-body-bytes, --max-reply-bytes, --max-schema-bytes, --max-write-updates,
@@ -124,6 +127,7 @@ func parseServe(args []string, stderr io.Writer) (serveConfig, int) {
 	fs.StringVar(&flagCfg.DecisionLog, "decision-log", "", "")
 	fs.Float64Var(&flagCfg.AllowedSample, "allowed-sample-rate", 0, "")
 	fs.Float64Var(&flagCfg.DeniedSample, "denied-sample-rate", 0, "")
+	fs.Float64Var(&flagCfg.MismatchLogRate, "mismatch-log-per-second", 0, "")
 	fs.StringVar(&flagCfg.LogFormat, "log-format", "", "")
 	fs.IntVar(&flagCfg.MaxDepth, "max-depth", 0, "")
 	fs.IntVar(&flagCfg.MaxWork, "max-work", 0, "")
@@ -173,18 +177,19 @@ func applyEnv(cfg *serveConfig) error {
 			cfg.InsecureNoAuth, err = strconv.ParseBool(v)
 			return err
 		},
-		"cache_size":           intVar(&cfg.CacheSize),
-		"max_depth":            intVar(&cfg.MaxDepth),
-		"max_work":             intVar(&cfg.MaxWork),
-		"max_bulk_check_items": intVar(&cfg.MaxBulkCheck),
-		"max_page_size":        intVar(&cfg.MaxPageSize),
-		"max_body_bytes":       intVar(&cfg.MaxBodyBytes),
-		"max_reply_bytes":      intVar(&cfg.MaxReplyBytes),
-		"max_schema_bytes":     intVar(&cfg.MaxSchemaBytes),
-		"max_write_updates":    intVar(&cfg.MaxWriteUpdates),
-		"max_import_batch":     intVar(&cfg.MaxImportBatch),
-		"allowed_sample_rate":  floatVar(&cfg.AllowedSample),
-		"denied_sample_rate":   floatVar(&cfg.DeniedSample),
+		"cache_size":              intVar(&cfg.CacheSize),
+		"max_depth":               intVar(&cfg.MaxDepth),
+		"max_work":                intVar(&cfg.MaxWork),
+		"max_bulk_check_items":    intVar(&cfg.MaxBulkCheck),
+		"max_page_size":           intVar(&cfg.MaxPageSize),
+		"max_body_bytes":          intVar(&cfg.MaxBodyBytes),
+		"max_reply_bytes":         intVar(&cfg.MaxReplyBytes),
+		"max_schema_bytes":        intVar(&cfg.MaxSchemaBytes),
+		"max_write_updates":       intVar(&cfg.MaxWriteUpdates),
+		"max_import_batch":        intVar(&cfg.MaxImportBatch),
+		"allowed_sample_rate":     floatVar(&cfg.AllowedSample),
+		"denied_sample_rate":      floatVar(&cfg.DeniedSample),
+		"mismatch_log_per_second": floatVar(&cfg.MismatchLogRate),
 	}
 	for key, fn := range set {
 		name := "ZBAR_" + strings.ToUpper(key)
@@ -227,6 +232,8 @@ func applyFlag(cfg, f *serveConfig, name string) {
 		cfg.AllowedSample = f.AllowedSample
 	case "denied-sample-rate":
 		cfg.DeniedSample = f.DeniedSample
+	case "mismatch-log-per-second":
+		cfg.MismatchLogRate = f.MismatchLogRate
 	case "log-format":
 		cfg.LogFormat = f.LogFormat
 	case "max-depth":
@@ -319,6 +326,7 @@ func runServer(ctx context.Context, cfg serveConfig, log *slog.Logger, stderr io
 		Logger:               log,
 		AllowedSampleRate:    cfg.AllowedSample,
 		DeniedSampleRate:     cfg.DeniedSample,
+		MismatchLogPerSecond: cfg.MismatchLogRate,
 		Limits: server.Limits{
 			MaxBodyBytes: cfg.MaxBodyBytes, MaxReplyBytes: cfg.MaxReplyBytes, MaxSchemaBytes: cfg.MaxSchemaBytes,
 			MaxBulkCheckItems: cfg.MaxBulkCheck, MaxPageSize: cfg.MaxPageSize,

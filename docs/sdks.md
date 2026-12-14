@@ -24,6 +24,7 @@ The conformance cases run against both, so they behave the same. Key scopes and 
 | check | `Check(ctx, User("alice").Can("edit").On("document", "readme")) (bool, error)` |
 | check many | `CheckAll(ctx, reqs...) ([]bool, error)` |
 | explain | `Explain(ctx, req) (bool, *Explanation, error)` |
+| compare with another system | `Check(ctx, req.ComparedWith(legacyAllowed))`; the server counts and logs disagreements ([server docs](server.md#comparing-with-another-system)), and an Engine reports them to `WithComparisons(fn)` |
 | grant, revoke | `Grant(ctx, rels...) (Token, error)`, `Revoke(ctx, rels...) (Token, error)` |
 | write with conditions | `Write(ctx, Create(r), Require(f)) (Token, error)`; also `Touch`, `Delete`, `Forbid`, `Ensure`, `EnsureNone` |
 | read | `Read(ctx, Match("document", "readme", "editor"))`, an iterator |

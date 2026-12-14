@@ -223,9 +223,10 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 				return no, nil, err
 			}
 			if !o.ok {
+				// The terms it had stay listed before the one it lacked,
+				// so a denial shows how close it came.
 				if exp != nil {
 					exp.Allowed = false
-					exp.Children, exp.More = nil, 0
 					exp.add(child)
 				}
 				return o, exp, nil

@@ -231,7 +231,7 @@ func allowed(r zbarv1.Result) bool { return r == zbarv1.Result_RESULT_HAS_PERMIS
 func (c *Client) checkPB(r zbar.CheckRequest, explain bool) *zbarv1.CheckRequest {
 	return &zbarv1.CheckRequest{
 		Consistency: consistencyPB(c.cons), Resource: objectPB(r.Resource), Permission: r.Permission,
-		Subject: subjectPB(r.Subject), Explain: explain,
+		Subject: subjectPB(r.Subject), Explain: explain, LegacyAllowed: r.Legacy,
 	}
 }
 
@@ -267,7 +267,7 @@ func (c *Client) Explain(ctx context.Context, r zbar.CheckRequest) (bool, *zbar.
 func (c *Client) CheckAll(ctx context.Context, cs ...zbar.CheckRequest) ([]bool, error) {
 	m := &zbarv1.BulkCheckRequest{Consistency: consistencyPB(c.cons)}
 	for _, r := range cs {
-		m.Items = append(m.Items, &zbarv1.BulkCheckItem{Resource: objectPB(r.Resource), Permission: r.Permission, Subject: subjectPB(r.Subject)})
+		m.Items = append(m.Items, &zbarv1.BulkCheckItem{Resource: objectPB(r.Resource), Permission: r.Permission, Subject: subjectPB(r.Subject), LegacyAllowed: r.Legacy})
 	}
 	var resp *connect.Response[zbarv1.BulkCheckResponse]
 	err := c.do(ctx, read, func(ctx context.Context) (err error) {

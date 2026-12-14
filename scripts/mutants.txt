@@ -536,3 +536,19 @@ explain operator text uncut @@ eval/check.go @@ ./eval @@ return &Explanation{Ki
 expand tree unbounded @@ eval/expand.go @@ ./eval @@ if x.nodes++; x.nodes > maxTreeNodes { @@ if x.nodes++; x.nodes > maxTreeNodes*1000 {
 server replies unbounded @@ server/server.go @@ ./server @@ connect.WithSendMaxBytes(s.cfg.Limits.MaxReplyBytes), @@ connect.WithSendMaxBytes(0),
 node example grants bob the wrong relation @@ sdk/ts/examples/quickstart.cjs @@ ts @@ user("bob").as("viewer").on("document", "readme"), @@ user("bob").as("editor").on("document", "readme"),
+shadow logs a disagreement only when sampled @@ server/handlers.go @@ ./server @@ mismatch := outcome == zbar.ZbarAllows || outcome == zbar.ZbarDenies @@ mismatch := false
+shadow explains a disagreement before the cap admits it @@ server/handlers.go @@ ./server @@ 	if mismatch {<NL><TAB><TAB>if !s.dlog.on() @@ 	if mismatch {<NL><TAB><TAB>s.explainForLog(ctx, rev, er, true)<NL><TAB><TAB>if !s.dlog.on()
+shadow labels a failed check with its names @@ server/handlers.go @@ ./server @@ 			typ, perm = "", "" @@ 			_ = typ
+shadow logs disagreements with no decision log set @@ server/handlers.go @@ ./server @@ if !s.dlog.on() || !s.mismatches.allow() { @@ if !s.mismatches.allow() {
+mismatch cap never refills @@ server/decisions.go @@ ./server @@ l.tokens+max(0, t.Sub(l.last).Seconds())*l.rate @@ l.tokens
+mismatch cap lets a clock stepping back take tokens @@ server/decisions.go @@ ./server @@ l.tokens+max(0, t.Sub(l.last).Seconds())*l.rate @@ l.tokens+t.Sub(l.last).Seconds()*l.rate
+mismatch cap bursts past a second's worth @@ server/decisions.go @@ ./server @@ l.tokens = min(max(l.rate, 1), @@ l.tokens = min(max(l.rate, 1)*10,
+compare swaps the two kinds of disagreement @@ compare.go @@ ./server @@ 	case allowed:<NL><TAB><TAB>return ZbarAllows @@ 	case allowed:<NL><TAB><TAB>return ZbarDenies
+engine reports no comparisons @@ compare.go @@ . @@ if z.compare == nil || c.Legacy == nil { @@ if true {
+Go client drops the legacy decision @@ client/client.go @@ ./client @@ Explain: explain, LegacyAllowed: r.Legacy, @@ Explain: explain,
+cause misses exclusions @@ eval/cause.go @@ ./eval @@ case e.Kind == KindExclusion && n == 2 @@ case false && n == 2
+cause keeps the ids @@ eval/cause.go @@ ./eval @@ 	r, err := tuple.Parse(rel)<NL><TAB>if err != nil { @@ 	r, err := tuple.Parse(rel)<NL><TAB>if true {<NL><TAB><TAB>return rel<NL><TAB>}<NL><TAB>if err != nil {
+cause never finds an unknown subject @@ eval/cause.go @@ ./eval @@ 		if !found { @@ 		if !found && unknown.cause != CauseUnknownSubject {
+cause writes a repeated step each time @@ eval/cause.go @@ ./eval @@ if len(out) == 0 || out[len(out)-1] != s { @@ if true {
+denied intersection hides the terms it had @@ eval/check.go @@ ./eval @@ 					exp.Allowed = false<NL><TAB><TAB><TAB><TAB><TAB>exp.add(child) @@ 					exp.Allowed = false<NL><TAB><TAB><TAB><TAB><TAB>exp.Children, exp.More = nil, 0<NL><TAB><TAB><TAB><TAB><TAB>exp.add(child)
+serve ignores ZBAR_MISMATCH_LOG_PER_SECOND @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ 		"mismatch_log_per_second": floatVar(&cfg.MismatchLogRate), @@ 		"mismatch_log_per_second": func(string) error { return nil },

@@ -16,6 +16,10 @@ type metrics struct {
 	datastoreErrors prometheus.Counter
 	feedResets      prometheus.Counter
 	feedRevision    prometheus.Gauge
+	// compared counts checks that carried another system's decision, and
+	// mismatchesUnlogged the disagreements left out of the decision log.
+	compared           *prometheus.CounterVec
+	mismatchesUnlogged prometheus.Counter
 }
 
 func newMetrics() *metrics {
@@ -40,8 +44,17 @@ func newMetrics() *metrics {
 		feedRevision: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "zbar_feed_revision", Help: "The newest revision the change feed has delivered.",
 		}),
+		compared: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "zbar_compared_checks_total",
+			Help: "Checks that carried another system's decision, by outcome (agree, zbar_allows, zbar_denies or error), resource type and permission. A failed check has empty type and permission.",
+		}, []string{"outcome", "resource_type", "permission"}),
+		mismatchesUnlogged: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "zbar_mismatches_unlogged_total",
+			Help: "Disagreements with another system not written to the decision log: over mismatch_log_per_second, or with no decision log set.",
+		}),
 	}
 	m.registry.MustRegister(m.checks, m.checkSeconds, m.cacheRequests, m.datastoreErrors, m.feedResets, m.feedRevision,
+		m.compared, m.mismatchesUnlogged,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	for _, r := range []string{"allowed", "denied", "error"} {
 		m.checks.WithLabelValues(r)

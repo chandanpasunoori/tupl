@@ -37,6 +37,7 @@ type core struct {
 	ds       datastore.Datastore
 	opts     eval.Options
 	pageSize int
+	compare  func(context.Context, Comparison)
 
 	mu     sync.Mutex
 	cached *loadedSchema
@@ -319,10 +320,13 @@ func (z *Engine) LookupSubjects(ctx context.Context, l SubjectsRequest) iter.Seq
 func (z *Engine) Check(ctx context.Context, c CheckRequest) (bool, error) {
 	ev, err := z.evaluator(ctx)
 	if err != nil {
+		z.compared(ctx, nil, c, false, err)
 		return false, err
 	}
 	res, err := ev.Check(ctx, c.request())
-	return err == nil && res == eval.Allowed, err
+	ok := err == nil && res == eval.Allowed
+	z.compared(ctx, ev, c, ok, err)
+	return ok, err
 }
 
 // CheckAll answers several requests against one snapshot. It fails if any
@@ -330,6 +334,9 @@ func (z *Engine) Check(ctx context.Context, c CheckRequest) (bool, error) {
 func (z *Engine) CheckAll(ctx context.Context, cs ...CheckRequest) ([]bool, error) {
 	ev, err := z.evaluator(ctx)
 	if err != nil {
+		for _, c := range cs {
+			z.compared(ctx, nil, c, false, err)
+		}
 		return nil, err
 	}
 	reqs := make([]eval.Request, len(cs))
@@ -337,11 +344,16 @@ func (z *Engine) CheckAll(ctx context.Context, cs ...CheckRequest) ([]bool, erro
 		reqs[i] = c.request()
 	}
 	out := make([]bool, len(cs))
+	var first error
 	for i, o := range ev.BulkCheck(ctx, reqs) {
-		if o.Err != nil {
-			return nil, o.Err
+		out[i] = o.Err == nil && o.Result == eval.Allowed
+		z.compared(ctx, ev, cs[i], out[i], o.Err)
+		if o.Err != nil && first == nil {
+			first = o.Err
 		}
-		out[i] = o.Result == eval.Allowed
+	}
+	if first != nil {
+		return nil, first
 	}
 	return out, nil
 }
@@ -350,10 +362,13 @@ func (z *Engine) CheckAll(ctx context.Context, cs ...CheckRequest) ([]bool, erro
 func (z *Engine) Explain(ctx context.Context, c CheckRequest) (bool, *eval.Explanation, error) {
 	ev, err := z.evaluator(ctx)
 	if err != nil {
+		z.compared(ctx, nil, c, false, err)
 		return false, nil, err
 	}
 	res, exp, err := ev.Explain(ctx, c.request())
-	return err == nil && res == eval.Allowed, exp, err
+	ok := err == nil && res == eval.Allowed
+	z.compared(ctx, ev, c, ok, err)
+	return ok, exp, err
 }
 
 // Expand returns the tree of a relation or permission on an object.

@@ -118,6 +118,7 @@ An explanation lists at most 10 children under a node and 10,000 nodes in all, t
 - `zbar_datastore_errors_total`;
 - `zbar_feed_resets_total`;
 - `zbar_feed_revision`;
+- `zbar_compared_checks_total{outcome, resource_type, permission}` and `zbar_mismatches_unlogged_total`, for checks compared with another system's decision ([below](#comparing-with-another-system));
 - the Go and process metrics.
 
 The public listener doesn't serve these paths.
@@ -125,6 +126,24 @@ The public listener doesn't serve these paths.
 ## Decision logs
 
 With `decision_log` set (a file, or `-` for stderr), the server writes sampled checks as JSON lines. Each line has the time, the request id, the key name, the request, the result, the revision, the duration and the explanation. Allowed and denied checks have separate sampling rates (`allowed_sample_rate` 0.01 and `denied_sample_rate` 0.1 by default), so refusals stay visible, and errors are always logged.
+
+## Comparing with another system
+
+Before you switch an application over to zbar, and for as long as the old system still runs after the switch, send its decision with each check: `legacy_allowed` in a `Check` request or a `BulkCheck` item (`.ComparedWith(allowed)` in Go). zbar's answer doesn't change, and zbar enforces nothing: your application decides which answer to act on. The server compares the two and counts the outcome in `zbar_compared_checks_total`:
+
+| `outcome` | Meaning |
+| :-- | :-- |
+| `agree` | both allow, or both deny |
+| `zbar_allows` | zbar allows what the old system denies: zbar is wider |
+| `zbar_denies` | zbar denies what the old system allows: zbar is narrower |
+| `error` | zbar failed to answer; `resource_type` and `permission` are empty, so a request can't add series |
+
+Every disagreement is written to the decision log, whatever the sampling rates, up to `mismatch_log_per_second` (100 by default) so that a broken schema can't flood it. A disagreement left out counts in `zbar_mismatches_unlogged_total`, as does every disagreement when no decision log is set. Its explanation is computed only once its line is admitted, so a flood costs no explanations. A line has the usual fields, plus `legacy_allowed`, `outcome`, and `cause`, a one-line reason in a form that groups alike disagreements:
+
+- when zbar allows, `via` and the shape of the path that grants access: the relationships on it, with ids left out and a repeated step written once, such as `via document#parent@folder > folder#viewer@group#member > group#member@user`. A wildcard shows as `user:*`;
+- when zbar denies, the first that fits: `unknown_subject` (no relationship names the subject, so it was likely never imported), `unknown_resource` (no relationship is about the resource), `excluded document#banned` (an exclusion took away what its base gave), `intersection document#approved` (an intersection had the terms before this one, but not this one), or `no_grant`.
+
+Alert on any `zbar_allows`, for example `increase(zbar_compared_checks_total{outcome="zbar_allows"}[10m]) > 0`, and watch the share of `zbar_denies` fall as the import completes.
 
 ## Configuration
 
@@ -137,6 +156,7 @@ Settings come from a YAML file (`--config`), then `ZBAR_*` environment variables
 | `keys_file`, `insecure_no_auth` | none, false |
 | `max_staleness`, `cache_size` | `5s`, `100000` (`-1` turns the cache off) |
 | `decision_log`, `allowed_sample_rate`, `denied_sample_rate` | none, 0.01, 0.1 |
+| `mismatch_log_per_second` | 100 (`-1` logs none; they are still counted) |
 | `log_format` | `json`, or `text` |
 | the limits above | as listed |
 

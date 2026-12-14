@@ -49,7 +49,7 @@ func (p *permissions) Check(ctx context.Context, req *connect.Request[zbarv1.Che
 	}
 	er := eval.Request{Resource: objectIn(m.GetResource()), Permission: m.GetPermission(), Subject: subjectIn(m.GetSubject())}
 	allowed, exp, cached, err := s.check(ctx, rev, er, m.GetExplain())
-	s.observe(ctx, start, rev, er, allowed, cached, err)
+	s.observe(ctx, start, rev, er, allowed, cached, err, m.LegacyAllowed)
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
@@ -89,8 +89,12 @@ func (s *Server) check(ctx context.Context, rev datastore.Revision, er eval.Requ
 	return allowed, exp, false, nil
 }
 
-// observe records a check in the metrics and, when sampled, the decision log.
-func (s *Server) observe(ctx context.Context, start time.Time, rev datastore.Revision, er eval.Request, allowed, cached bool, err error) {
+// observe records a check in the metrics and the decision log. When the
+// check carried another system's decision, legacy, the two are compared: a
+// disagreement is always logged, up to MismatchLogPerSecond, and the rest
+// are sampled as usual. A line's explanation is computed only once the line
+// is admitted.
+func (s *Server) observe(ctx context.Context, start time.Time, rev datastore.Revision, er eval.Request, allowed, cached bool, err error, legacy *bool) {
 	s.metrics.checkSeconds.Observe(time.Since(start).Seconds())
 	switch {
 	case err != nil:
@@ -100,22 +104,59 @@ func (s *Server) observe(ctx context.Context, start time.Time, rev datastore.Rev
 	default:
 		s.metrics.checks.WithLabelValues("denied").Inc()
 	}
-	if !s.dlog.wants(allowed, err) {
+	var outcome zbar.Outcome
+	if legacy != nil {
+		outcome = zbar.CompareOutcome(allowed, err, *legacy)
+		// A failed check's names may not be in the schema, and would make
+		// the labels unbounded.
+		typ, perm := er.Resource.Type, er.Permission
+		if err != nil {
+			typ, perm = "", ""
+		}
+		s.metrics.compared.WithLabelValues(string(outcome), typ, perm).Inc()
+	}
+	mismatch := outcome == zbar.ZbarAllows || outcome == zbar.ZbarDenies
+	if mismatch {
+		if !s.dlog.on() || !s.mismatches.allow() {
+			s.metrics.mismatchesUnlogged.Inc()
+			return
+		}
+	} else if !s.dlog.wants(allowed, err) {
 		return
 	}
 	d := Decision{
 		Time: start.UTC(), RequestID: requestID(ctx), Key: keyFrom(ctx),
 		Resource: er.Resource.String(), Permission: er.Permission, Subject: er.Subject.String(),
-		Allowed: allowed, Revision: s.tokens.encode(rev), Cached: cached, Micros: time.Since(start).Microseconds(),
+		Allowed: allowed, LegacyAllowed: legacy, Outcome: string(outcome),
+		Revision: s.tokens.encode(rev), Cached: cached, Micros: time.Since(start).Microseconds(),
 	}
 	if err != nil {
 		d.Error = s.toConnect(ctx, err).Error()
-	} else if snap, serr := s.engine.At(ctx, rev); serr == nil {
-		if _, exp, eerr := snap.Evaluator().Explain(ctx, er); eerr == nil && exp != nil {
-			d.Explanation = exp.String()
-		}
+	} else {
+		d.Cause, d.Explanation = s.explainForLog(ctx, rev, er, mismatch)
 	}
 	s.dlog.write(d)
+}
+
+// explainForLog explains a logged check at its revision, and gives its
+// cause when asked.
+func (s *Server) explainForLog(ctx context.Context, rev datastore.Revision, er eval.Request, withCause bool) (cause, explanation string) {
+	s.logExplains.Add(1)
+	snap, err := s.engine.At(ctx, rev)
+	if err != nil {
+		return "", ""
+	}
+	ev := snap.Evaluator()
+	var exp *eval.Explanation
+	if withCause {
+		_, cause, exp, err = ev.Cause(ctx, er)
+	} else {
+		_, exp, err = ev.Explain(ctx, er)
+	}
+	if err != nil || exp == nil {
+		return "", ""
+	}
+	return cause, exp.String()
 }
 
 func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[zbarv1.BulkCheckRequest]) (*connect.Response[zbarv1.BulkCheckResponse], error) {
@@ -132,7 +173,7 @@ func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[zbarv1
 		start := time.Now()
 		er := eval.Request{Resource: objectIn(it.GetResource()), Permission: it.GetPermission(), Subject: subjectIn(it.GetSubject())}
 		allowed, _, cached, err := s.check(ctx, rev, er, false)
-		s.observe(ctx, start, rev, er, allowed, cached, err)
+		s.observe(ctx, start, rev, er, allowed, cached, err, it.LegacyAllowed)
 		r := &zbarv1.BulkCheckResult{Result: resultOut(allowed && err == nil), Allowed: allowed && err == nil}
 		if err != nil {
 			var ce *connect.Error

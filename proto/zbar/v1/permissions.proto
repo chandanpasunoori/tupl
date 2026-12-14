@@ -35,6 +35,11 @@ message CheckRequest {
   SubjectRef subject = 4;
   // Return why the check was decided.
   bool explain = 5;
+  // The decision of another system for the same question, such as the one
+  // zbar replaces. When it is set, the server compares its own answer with
+  // it, counts the outcome, and logs every disagreement. It changes nothing
+  // in the answer.
+  optional bool legacy_allowed = 6;
 }
 
 message CheckResponse {
@@ -73,6 +78,8 @@ message BulkCheckItem {
   ObjectRef resource = 1;
   string permission = 2;
   SubjectRef subject = 3;
+  // As in CheckRequest.
+  optional bool legacy_allowed = 4;
 }
 
 message BulkCheckResponse {
