@@ -53,6 +53,8 @@ var types = map[string]string{
 	".css":  "text/css; charset=utf-8",
 	".svg":  "image/svg+xml",
 	".wasm": "application/wasm",
+	// Go's license for wasm_exec.js, as wasm_exec.js.LICENSE.
+	".LICENSE": "text/plain; charset=utf-8",
 }
 
 // Serve serves the playground's files from files: GET and HEAD only, the

@@ -243,12 +243,14 @@ func standalone(c config, renderTo func(out, page, file string, v view) error) e
 	if err := copyDir(filepath.Join(c.out, "assets"), filepath.Join(dir, "assets")); err != nil {
 		return err
 	}
-	loader, err := os.ReadFile(filepath.Join(c.out, "playground", "wasm_exec.js"))
-	if err != nil {
-		return err
-	}
-	if err := write(filepath.Join(dir, "wasm_exec.js"), loader); err != nil {
-		return err
+	for _, name := range []string{"wasm_exec.js", loaderLicense} {
+		b, err := os.ReadFile(filepath.Join(c.out, "playground", name))
+		if err != nil {
+			return err
+		}
+		if err := write(filepath.Join(dir, name), b); err != nil {
+			return err
+		}
 	}
 	engine, err := os.ReadFile(filepath.Join(c.out, "playground", playground.Engine))
 	if err != nil {
@@ -369,12 +371,26 @@ func buildEngine(c config) error {
 	if err != nil {
 		return fmt.Errorf("go env GOROOT: %w", err)
 	}
-	js, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js"))
+	root := strings.TrimSpace(string(goroot))
+	js, err := os.ReadFile(filepath.Join(root, "lib", "wasm", "wasm_exec.js"))
 	if err != nil {
 		return err
 	}
-	return write(filepath.Join(dir, "wasm_exec.js"), js)
+	if err := write(filepath.Join(dir, "wasm_exec.js"), js); err != nil {
+		return err
+	}
+	// wasm_exec.js says its license is in Go's LICENSE file, so that file
+	// goes with it. Homebrew keeps it beside GOROOT rather than in it.
+	for _, p := range []string{filepath.Join(root, "LICENSE"), filepath.Join(root, "..", "LICENSE")} {
+		if license, err := os.ReadFile(p); err == nil {
+			return write(filepath.Join(dir, loaderLicense), license)
+		}
+	}
+	return fmt.Errorf("no LICENSE in %s or beside it, to ship with wasm_exec.js", root)
 }
+
+// loaderLicense is Go's LICENSE, which governs wasm_exec.js, shipped beside it.
+const loaderLicense = "wasm_exec.js.LICENSE"
 
 // A denial is a reply every SDK must refuse to read as an allowed check.
 type denial struct {

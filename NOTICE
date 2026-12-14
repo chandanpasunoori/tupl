@@ -7,6 +7,6 @@ It includes cJSON, in sdk/c/third_party/cjson:
 Copyright (c) 2009-2017 Dave Gamble and cJSON contributors,
 under the MIT license; see sdk/c/third_party/cjson/LICENSE.
 
-A zbar built with the playground (make zbar) also embeds wasm_exec.js from
-the Go distribution, Copyright 2009 The Go Authors, under a BSD-style license
-that comes with Go.
+The website's playground, and a zbar built with it (make zbar), include
+wasm_exec.js from the Go distribution, Copyright 2018 The Go Authors, under a
+BSD-style license, which ships beside it as wasm_exec.js.LICENSE.

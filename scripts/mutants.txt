@@ -609,3 +609,5 @@ playground takes gzip;q=0.0 as gzip @@ internal/playground/playground.go @@ ./in
 playground never answers 304 @@ internal/playground/playground.go @@ ./internal/playground @@ 		if matches(r.Header.Get("If-None-Match"), etag) { @@ 		if false && matches(r.Header.Get("If-None-Match"), etag) {
 playground tags both engine encodings alike @@ internal/playground/playground.go @@ ./internal/playground @@ 				etag += "-gzip" @@ 				etag += ""
 playground compares If-None-Match strongly @@ internal/playground/playground.go @@ ./internal/playground @@ 		t = strings.TrimPrefix(strings.TrimSpace(t), "W/") @@ 		t = strings.TrimSpace(t)
+playground won't serve Go's license for wasm_exec.js @@ internal/playground/playground.go @@ ./internal/playground @@ 	".LICENSE": "text/plain; charset=utf-8", @@ 	".LICENSE_": "text/plain; charset=utf-8",
+site ships wasm_exec.js without Go's license @@ site/build/main.go @@ site @@ 			return write(filepath.Join(dir, loaderLicense), license) @@ 			_ = license<NL><TAB><TAB><TAB>return nil

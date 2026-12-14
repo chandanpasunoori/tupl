@@ -29,11 +29,12 @@ func TestServe(t *testing.T) {
 	engine := bytes.Repeat([]byte("\x00asm engine "), 1000)
 	packed := gz(t, engine)
 	h := Serve(fstest.MapFS{
-		"index.html":      {Data: []byte("<!doctype html><title>Playground</title>")},
-		"assets/site.css": {Data: []byte("body{}")},
-		"assets/js/a.js":  {Data: []byte("export {}")},
-		"zbar.wasm.gz":    {Data: packed},
-		"notes.txt":       {Data: []byte("not served")},
+		"index.html":           {Data: []byte("<!doctype html><title>Playground</title>")},
+		"assets/site.css":      {Data: []byte("body{}")},
+		"assets/js/a.js":       {Data: []byte("export {}")},
+		"zbar.wasm.gz":         {Data: packed},
+		"notes.txt":            {Data: []byte("not served")},
+		"wasm_exec.js.LICENSE": {Data: []byte("Copyright 2009 The Go Authors.")},
 	})
 	get := func(method, path, accept string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, nil)
@@ -62,6 +63,7 @@ func TestServe(t *testing.T) {
 		{"GET", "/zbar.wasm", "gzip;q=bogus", 200, "application/wasm", "", engine},
 		{"GET", "/zbar.wasm", "GZIP;Q=0.5", 200, "application/wasm", "gzip", packed},
 		{"HEAD", "/zbar.wasm", "gzip", 200, "application/wasm", "gzip", nil},
+		{"GET", "/wasm_exec.js.LICENSE", "", 200, "text/plain; charset=utf-8", "", []byte("Copyright 2009 The Go Authors.")},
 		{"GET", "/zbar.wasm.gz", "", 404, "", "", nil},
 		{"GET", "/notes.txt", "", 404, "", "", nil},
 		{"GET", "/missing.js", "", 404, "", "", nil},
@@ -196,5 +198,12 @@ func TestHandler(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/zbar.wasm", nil))
 	if w.Code != 200 || !bytes.HasPrefix(w.Body.Bytes(), []byte("\x00asm")) {
 		t.Fatalf("the engine: %d, %d bytes", w.Code, w.Body.Len())
+	}
+	// wasm_exec.js says its license is in Go's LICENSE file, which comes
+	// with it.
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/wasm_exec.js.LICENSE", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "The Go Authors") {
+		t.Fatalf("Go's license for wasm_exec.js: %d\n%s", w.Code, w.Body.String())
 	}
 }
