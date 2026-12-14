@@ -552,3 +552,5 @@ cause never finds an unknown subject @@ eval/cause.go @@ ./eval @@ 		if !found {
 cause writes a repeated step each time @@ eval/cause.go @@ ./eval @@ if len(out) == 0 || out[len(out)-1] != s { @@ if true {
 denied intersection hides the terms it had @@ eval/check.go @@ ./eval @@ 					exp.Allowed = false<NL><TAB><TAB><TAB><TAB><TAB>exp.add(child) @@ 					exp.Allowed = false<NL><TAB><TAB><TAB><TAB><TAB>exp.Children, exp.More = nil, 0<NL><TAB><TAB><TAB><TAB><TAB>exp.add(child)
 serve ignores ZBAR_MISMATCH_LOG_PER_SECOND @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ 		"mismatch_log_per_second": floatVar(&cfg.MismatchLogRate), @@ 		"mismatch_log_per_second": func(string) error { return nil },
+engine CheckAll stops reporting at an error @@ zbar.go @@ . @@ 			first = o.Err<NL><TAB><TAB>} @@ 			first = o.Err<NL><TAB><TAB><TAB>break<NL><TAB><TAB>}
+unknown subject ignores the subject relation @@ eval/cause.go @@ ./eval @@ Relation: &rel}}, CauseUnknownSubject}, @@ Relation: map[bool]*string{true: nil, false: &rel}[true]}}, CauseUnknownSubject},

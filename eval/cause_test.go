@@ -10,6 +10,7 @@ const causeSchema = `
 definition user {}
 definition group {
   relation member: user | group#member
+  relation admin: user
 }
 definition folder {
   relation viewer: user | group#member | user:*
@@ -18,7 +19,7 @@ definition folder {
 }
 definition document {
   relation parent: folder
-  relation viewer: user | group#member | user:*
+  relation viewer: user | group#member | group#admin | user:*
   relation editor: user
   relation approved: user
   relation banned: user
@@ -45,6 +46,7 @@ func TestCause(t *testing.T) {
 		"document:d#approved@user:gus",
 		"document:lone#banned@user:hal",
 		"folder:empty#parent@folder:root",
+		"document:x#viewer@group:ops#admin",
 	)
 	for _, c := range []struct {
 		check string
@@ -63,6 +65,9 @@ func TestCause(t *testing.T) {
 		// at its first term, so this is no closer than having nothing.
 		{"document:d#view@user:gus", Denied, CauseNoGrant},
 		{"document:deep#view@user:nobody", Denied, CauseUnknownSubject},
+		// A subject set is known by its relation too: group:ops#admin is
+		// named, group:ops#member is not.
+		{"document:x#view@group:ops#member", Denied, CauseUnknownSubject},
 		{"document:nothing#view@user:carol", Denied, CauseUnknownResource},
 		{"document:lone#view@user:carol", Denied, CauseNoGrant},
 	} {

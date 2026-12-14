@@ -45,8 +45,14 @@ func TestComparisons(t *testing.T) {
 	if _, err := z.Using(zbar.Full()).Check(ctx, bob.ComparedWith(true)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := z.Check(ctx, zbar.User("ann").Can("nope").On("folder", "f").ComparedWith(true)); err == nil {
+	nope := zbar.User("ann").Can("nope").On("folder", "f")
+	if _, err := z.Check(ctx, nope.ComparedWith(true)); err == nil {
 		t.Fatal("an unknown permission was checked")
+	}
+	// Every item is reported, those after a failing one included, and the
+	// failure is still returned.
+	if _, err := z.CheckAll(ctx, ann.ComparedWith(true), nope.ComparedWith(true), bob.ComparedWith(false)); err == nil {
+		t.Fatal("CheckAll with an unknown permission succeeded")
 	}
 	want := []string{
 		`folder:f#view@user:ann zbar_allows zbar=true cause="via folder#owner@user" err=false`,
@@ -55,6 +61,9 @@ func TestComparisons(t *testing.T) {
 		`folder:f#view@user:bob agree zbar=false cause="unknown_subject" err=false`,
 		`folder:f#view@user:bob zbar_denies zbar=false cause="unknown_subject" err=false`,
 		`folder:f#nope@user:ann error zbar=false cause="" err=true`,
+		`folder:f#view@user:ann agree zbar=true cause="via folder#owner@user" err=false`,
+		`folder:f#nope@user:ann error zbar=false cause="" err=true`,
+		`folder:f#view@user:bob agree zbar=false cause="unknown_subject" err=false`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("comparisons:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
