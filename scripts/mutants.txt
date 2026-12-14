@@ -593,9 +593,9 @@ import order misses a subtracted relation's subject sets @@ migrate/order.go @@ 
 plan counts a repeated line as new twice @@ migrate/importplan.go @@ ./migrate @@ 			stored[r.String()] = true<NL><TAB><TAB><TAB>all = append(all, r) @@ 			all = append(all, r)
 plan hides checks zbar couldn't answer against the listing @@ migrate/importplan.go @@ ./migrate @@ 			Failed: "zbar couldn't answer",<NL><TAB><TAB>}) @@ 		})
 playground serves without its policy @@ internal/playground/playground.go @@ ./internal/playground @@ 		h.Set("Content-Security-Policy", CSP) @@ 		_ = CSP
-playground gzips for a client that refused it @@ internal/playground/playground.go @@ ./internal/playground @@ strings.TrimSpace(q) != "q=0" @@ strings.TrimSpace(q) != "never"
+playground gzips for a client that refused it @@ internal/playground/playground.go @@ ./internal/playground @@ 			if strings.EqualFold(strings.TrimSpace(k), "q") { @@ 			if false && strings.EqualFold(strings.TrimSpace(k), "q") {
 playground serves a file of any type @@ internal/playground/playground.go @@ ./internal/playground @@ 		if !ok || !fs.ValidPath(name) { @@ 		if (!ok && false) || !fs.ValidPath(name) {
-playground sends the engine gzipped to every client @@ internal/playground/playground.go @@ ./internal/playground @@ 			if acceptsGzip(r) { @@ 			if true {
+playground sends the engine gzipped to every client @@ internal/playground/playground.go @@ ./internal/playground @@ 			if encode = acceptsGzip(r); encode { @@ 			if encode = true; encode {
 server mounts the playground without its prefix @@ server/server.go @@ ./server @@ 		mux.Handle("/playground/", http.StripPrefix("/playground", s.playground)) @@ 		mux.Handle("/playground/", s.playground)
 server never redirects /playground @@ server/server.go @@ ./server @@ 		mux.Handle("/playground", http.RedirectHandler("/playground/", http.StatusMovedPermanently)) @@ 		_ = http.StatusMovedPermanently
 zbar playground prints no state @@ cmd/zbar/playground.go @@ ./cmd/zbar @@ 	fmt.Fprintf(stdout, "http://%s/%s\n", ln.Addr(), frag) @@ 	fmt.Fprintf(stdout, "http://%s/\n", ln.Addr())<NL><TAB>_ = frag
@@ -605,3 +605,7 @@ share link drops the assertions @@ cmd/zbar/playground.go @@ ./cmd/zbar @@ "asse
 standalone playground links to the docs @@ site/src/layout.html @@ site @@   {{- if not .Standalone}}<NL>  <nav class="site-nav" aria-label="Site"> @@   {{- if true}}<NL>  <nav class="site-nav" aria-label="Site">
 import order misses an exclusion inside a base @@ migrate/order.go @@ ./migrate @@ 		case *schema.Exclude:<NL><TAB><TAB><TAB>find(typ, e.Base) @@ 		case *schema.Exclude:
 import order misses an exclusion inside a union @@ migrate/order.go @@ ./migrate @@ 		case *schema.Union:<NL><TAB><TAB><TAB>for _, x := range e.Items {<NL><TAB><TAB><TAB><TAB>find(typ, x)<NL><TAB><TAB><TAB>}<NL><TAB><TAB>case *schema.Intersect:<NL><TAB><TAB><TAB>for _, x := range e.Items {<NL><TAB><TAB><TAB><TAB>find(typ, x) @@ 		case *schema.Intersect:<NL><TAB><TAB><TAB>for _, x := range e.Items {<NL><TAB><TAB><TAB><TAB>find(typ, x)
+playground takes gzip;q=0.0 as gzip @@ internal/playground/playground.go @@ ./internal/playground @@ 		if q > 0 { @@ 		if q > 0 || params != "" {
+playground never answers 304 @@ internal/playground/playground.go @@ ./internal/playground @@ 		if matches(r.Header.Get("If-None-Match"), etag) { @@ 		if false && matches(r.Header.Get("If-None-Match"), etag) {
+playground tags both engine encodings alike @@ internal/playground/playground.go @@ ./internal/playground @@ 				etag += "-gzip" @@ 				etag += ""
+playground compares If-None-Match strongly @@ internal/playground/playground.go @@ ./internal/playground @@ 		t = strings.TrimPrefix(strings.TrimSpace(t), "W/") @@ 		t = strings.TrimSpace(t)

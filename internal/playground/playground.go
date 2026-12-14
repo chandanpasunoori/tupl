@@ -8,12 +8,16 @@ package playground
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 // CSP is the content security policy of every page of the site, and of
@@ -53,8 +57,20 @@ var types = map[string]string{
 
 // Serve serves the playground's files from files: GET and HEAD only, the
 // page at /, and the engine gzipped to a browser that accepts gzip and
-// inflated for one that doesn't. Every reply carries CSP.
+// inflated for one that doesn't. Every reply carries CSP, and a strong ETag
+// for its representation, so that a browser revalidates instead of fetching
+// the engine again: If-None-Match that matches gets 304.
 func Serve(files fs.FS) http.Handler {
+	var tags sync.Map // stored name -> hash of its bytes
+	tagOf := func(stored string, b []byte) string {
+		if t, ok := tags.Load(stored); ok {
+			return t.(string)
+		}
+		sum := sha256.Sum256(b)
+		t := hex.EncodeToString(sum[:16])
+		tags.Store(stored, t)
+		return t
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", CSP)
@@ -84,11 +100,28 @@ func Serve(files fs.FS) http.Handler {
 			return
 		}
 		h.Set("Content-Type", typ)
+		// The gzipped and the inflated engine are two representations,
+		// so they have two tags.
+		etag := tagOf(stored, body)
+		encode := false
 		if gzipped {
 			h.Add("Vary", "Accept-Encoding")
-			if acceptsGzip(r) {
-				h.Set("Content-Encoding", "gzip")
-			} else if body, err = gunzip(body); err != nil {
+			if encode = acceptsGzip(r); encode {
+				etag += "-gzip"
+			}
+		}
+		etag = `"` + etag + `"`
+		h.Set("ETag", etag)
+		if matches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		switch {
+		case encode:
+			h.Set("Content-Encoding", "gzip")
+		case gzipped:
+			if body, err = gunzip(body); err != nil {
+				h.Del("ETag")
 				http.Error(w, "the playground's engine is damaged", http.StatusInternalServerError)
 				return
 			}
@@ -100,10 +133,38 @@ func Serve(files fs.FS) http.Handler {
 	})
 }
 
+// matches reports whether an If-None-Match header names etag, comparing
+// weakly as RFC 9110 says it must, or is *.
+func matches(header, etag string) bool {
+	for t := range strings.SplitSeq(header, ",") {
+		t = strings.TrimPrefix(strings.TrimSpace(t), "W/")
+		if t == "*" || t == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// acceptsGzip reports whether the request's Accept-Encoding takes gzip: it
+// names gzip with a quality above 0 (q=0, q=0.0 and q=0.000 all refuse it,
+// as does a quality that doesn't parse).
 func acceptsGzip(r *http.Request) bool {
 	for part := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
-		enc, q, _ := strings.Cut(strings.TrimSpace(part), ";")
-		if strings.EqualFold(strings.TrimSpace(enc), "gzip") && strings.TrimSpace(q) != "q=0" {
+		enc, params, _ := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(enc), "gzip") {
+			continue
+		}
+		q := 1.0
+		for param := range strings.SplitSeq(params, ";") {
+			k, v, _ := strings.Cut(param, "=")
+			if strings.EqualFold(strings.TrimSpace(k), "q") {
+				var err error
+				if q, err = strconv.ParseFloat(strings.TrimSpace(v), 64); err != nil {
+					q = 0
+				}
+			}
+		}
+		if q > 0 {
 			return true
 		}
 	}

@@ -56,6 +56,11 @@ func TestServe(t *testing.T) {
 		{"GET", "/zbar.wasm", "gzip, deflate, br", 200, "application/wasm", "gzip", packed},
 		{"GET", "/zbar.wasm", "", 200, "application/wasm", "", engine},
 		{"GET", "/zbar.wasm", "br, gzip;q=0", 200, "application/wasm", "", engine},
+		{"GET", "/zbar.wasm", "gzip;q=0.0", 200, "application/wasm", "", engine},
+		{"GET", "/zbar.wasm", "gzip;q=0.000", 200, "application/wasm", "", engine},
+		{"GET", "/zbar.wasm", "gzip; q=0", 200, "application/wasm", "", engine},
+		{"GET", "/zbar.wasm", "gzip;q=bogus", 200, "application/wasm", "", engine},
+		{"GET", "/zbar.wasm", "GZIP;Q=0.5", 200, "application/wasm", "gzip", packed},
 		{"HEAD", "/zbar.wasm", "gzip", 200, "application/wasm", "gzip", nil},
 		{"GET", "/zbar.wasm.gz", "", 404, "", "", nil},
 		{"GET", "/notes.txt", "", 404, "", "", nil},
@@ -105,6 +110,67 @@ func TestServe(t *testing.T) {
 	bad.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/zbar.wasm", nil))
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("a damaged engine: %d", w.Code)
+	}
+}
+
+// Each file has a strong ETag, the engine one for each encoding, and a
+// request whose If-None-Match names it gets 304 with no body.
+func TestServeETag(t *testing.T) {
+	engine := bytes.Repeat([]byte("\x00asm engine "), 100)
+	h := Serve(fstest.MapFS{
+		"index.html":   {Data: []byte("<title>Playground</title>")},
+		"zbar.wasm.gz": {Data: gz(t, engine)},
+	})
+	get := func(path, accept, ifNoneMatch string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if accept != "" {
+			r.Header.Set("Accept-Encoding", accept)
+		}
+		if ifNoneMatch != "" {
+			r.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	page := get("/", "", "")
+	tag := page.Header().Get("ETag")
+	if page.Code != 200 || !strings.HasPrefix(tag, `"`) || !strings.HasSuffix(tag, `"`) || len(tag) < 10 {
+		t.Fatalf("the page: %d, ETag %q", page.Code, tag)
+	}
+	for _, c := range []struct {
+		inm  string
+		code int
+	}{
+		{tag, http.StatusNotModified},
+		{"W/" + tag, http.StatusNotModified},
+		{`"stale", ` + tag, http.StatusNotModified},
+		{"*", http.StatusNotModified},
+		{`"stale"`, http.StatusOK},
+	} {
+		w := get("/", "", c.inm)
+		if w.Code != c.code || w.Header().Get("ETag") != tag {
+			t.Errorf("If-None-Match %s: %d, ETag %q; want %d", c.inm, w.Code, w.Header().Get("ETag"), c.code)
+		}
+		if c.code == http.StatusNotModified && w.Body.Len() != 0 {
+			t.Errorf("If-None-Match %s: a 304 with %d bytes", c.inm, w.Body.Len())
+		}
+	}
+	zipped, plain := get("/zbar.wasm", "gzip", ""), get("/zbar.wasm", "", "")
+	zt, pt := zipped.Header().Get("ETag"), plain.Header().Get("ETag")
+	if zt == "" || pt == "" || zt == pt || zt == tag {
+		t.Fatalf("the engine's tags: gzip %q, identity %q, the page's %q", zt, pt, tag)
+	}
+	if w := get("/zbar.wasm", "gzip", zt); w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+		t.Fatalf("the gzipped engine revalidated: %d, %d bytes", w.Code, w.Body.Len())
+	}
+	// The gzipped one's tag doesn't stand for the inflated one.
+	if w := get("/zbar.wasm", "", zt); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), engine) {
+		t.Fatalf("the inflated engine with the gzip tag: %d", w.Code)
+	}
+	// The tags are the same from one request to the next.
+	if again := get("/zbar.wasm", "gzip", ""); again.Header().Get("ETag") != zt {
+		t.Fatalf("the tag changed: %q, then %q", zt, again.Header().Get("ETag"))
 	}
 }
 
