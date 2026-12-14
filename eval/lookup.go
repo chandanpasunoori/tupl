@@ -9,68 +9,38 @@ import (
 	"example.com/zbar/tuple"
 )
 
-// Lookups are correct before they are fast: they enumerate candidates from
-// the store and check each one. A candidate whose answer is undefined fails
-// the whole lookup with ErrCycle, as Check would.
-
 // LookupResources returns the ids of objects of type typ on which sub has
 // permission, in id order, after the id after, at most limit of them. next
 // is the last id returned when the page is full, and "" when there are no
-// more.
+// more. Its candidates are what Reach finds walking back from sub, so its
+// cost grows with what sub can reach, not with how many objects of typ
+// there are; each candidate is then checked. A candidate whose answer is
+// undefined fails the whole lookup with ErrCycle, as Check would.
 func (e *Evaluator) LookupResources(ctx context.Context, typ, permission string, sub tuple.Subject, after string, limit int) (ids []string, next string, err error) {
 	if err := e.validateLookup(typ, permission, sub, limit); err != nil {
 		return nil, "", err
 	}
-	// The subject's own object is a candidate even without relationships: a
-	// subject set has the relation it names.
-	extra := ""
-	if sub.Type == typ && sub.Relation != "" && sub.ID > after {
-		extra = sub.ID
+	var candidates []string
+	err = e.Reach(ctx, sub, func(o tuple.Object, rel string) {
+		if o.Type == typ && rel == permission && o.ID > after {
+			candidates = append(candidates, o.ID)
+		}
+	})
+	if err != nil {
+		return nil, "", err
 	}
-	check := func(id string) (bool, error) {
+	slices.Sort(candidates)
+	for _, id := range candidates {
 		res, err := e.Check(ctx, Request{Resource: tuple.Object{Type: typ, ID: id}, Permission: permission, Subject: sub})
-		return res == Allowed, err
-	}
-	take := func(id string) (bool, error) {
-		ok, err := check(id)
-		if err != nil || !ok {
-			return false, err
-		}
-		ids = append(ids, id)
-		return len(ids) == limit, nil
-	}
-	start := ""
-	if after != "" {
-		// Skip every key of the object after: '#' ends an id, and no
-		// relation contains a character above '~'.
-		start = typ + ":" + after + "#\x7f"
-	}
-	last := ""
-	for r, err := range e.reader.Query(ctx, datastore.Filter{ResourceType: typ}, datastore.Page{After: start}) {
 		if err != nil {
-			return nil, "", err
-		}
-		id := r.Resource.ID
-		if id == last {
-			continue
-		}
-		last = id
-		if extra != "" && extra < id {
-			if full, err := take(extra); err != nil || full {
-				return ids, pageEnd(ids, limit), err
-			}
-			extra = ""
-		}
-		if id == extra {
-			extra = ""
-		}
-		if full, err := take(id); err != nil || full {
 			return ids, pageEnd(ids, limit), err
 		}
-	}
-	if extra != "" {
-		if _, err := take(extra); err != nil {
-			return nil, "", err
+		if res != Allowed {
+			continue
+		}
+		ids = append(ids, id)
+		if len(ids) == limit {
+			break
 		}
 	}
 	return ids, pageEnd(ids, limit), nil

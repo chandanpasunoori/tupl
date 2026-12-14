@@ -34,7 +34,7 @@ Services: PermissionsService (Check, BulkCheck, Expand, LookupResources, LookupS
 
 ## Lookups
 
-LookupResources returns the ids of the objects of a type on which a subject has a permission. LookupSubjects returns the ids of the subjects of a type, among those the store mentions, that have a permission on an object. It also returns `everyoneElse`, which says whether a subject the store never mentions has it, for example through a wildcard. Both page with `limit` and `cursor`, and the cursor pins the revision of the first page. They are correct but not yet fast: they check every candidate the store holds, so their cost grows with the number of objects of the type.
+LookupResources returns the ids of the objects of a type on which a subject has a permission. LookupSubjects returns the ids of the subjects of a type, among those the store mentions, that have a permission on an object. It also returns `everyoneElse`, which says whether a subject the store never mentions has it, for example through a wildcard. Both page with `limit` and `cursor`, and the cursor pins the revision of the first page. LookupResources finds its candidates by walking back from the subject: the relationships that name it or its type's wildcard, the subject sets those give it, the permissions that use what it reached, and the objects whose arrows lead there. It then checks each candidate, so exclusions and intersections are applied exactly as in Check. Its cost grows with what the subject can reach, not with the number of objects of the type; each page walks again, so a subject that reaches many objects pays for the walk on every page. (Before this, it checked every object of the type.) LookupSubjects still checks every subject the store mentions.
 
 ## Streams
 

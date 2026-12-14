@@ -84,6 +84,8 @@ type Evaluator struct {
 	opts   Options
 	memo   map[memoKey]memoVal
 	stats  Stats
+	// uses is built from schema the first time Reach needs it.
+	uses *uses
 }
 
 // Stats counts an evaluator's work.

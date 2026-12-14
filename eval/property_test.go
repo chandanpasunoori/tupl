@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,7 +124,7 @@ func TestMatchesReferenceRedis(t *testing.T) {
 
 func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Datastore) {
 	ctx := context.Background()
-	solverCases, undefined, checks := 0, 0, 0
+	solverCases, undefined, checks, reached, lookups := 0, 0, 0, 0, 0
 	for i := range cases {
 		seed := *propSeed + uint64(i)
 		r := rand.New(rand.NewPCG(seed, seed))
@@ -156,8 +157,10 @@ func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Dat
 		subjects := c.Subjects(r, 12)
 		var reqs []Request
 		var wants []refeval.Value
-		for _, sub := range subjects {
+		models := make([]map[refeval.Node]refeval.Value, len(subjects))
+		for si, sub := range subjects {
 			model := refeval.Solve(c.Schema, all, sub, c.Objects()...)
+			models[si] = model
 			for _, obj := range c.Objects() {
 				for _, m := range c.Schema.Definition(obj.Type).Members {
 					reqs = append(reqs, Request{Resource: obj, Permission: m.Name, Subject: sub})
@@ -172,6 +175,70 @@ func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Dat
 			}
 		}
 		checks += len(reqs)
+		// Walking back from a subject finds everything it has, or may have.
+		for si, sub := range subjects {
+			found := map[refeval.Node]bool{}
+			if err := New(c.Schema, reader, opts).Reach(ctx, sub, func(o tuple.Object, rel string) {
+				found[refeval.Node{Object: o, Rel: rel}] = true
+			}); err != nil {
+				t.Fatalf("seed %d: reach from %s: %v", seed, sub, err)
+			}
+			for n, v := range models[si] {
+				if v != refeval.False && !found[n] {
+					t.Fatalf("seed %d: rerun with go test ./eval -run TestMatchesReference -seed=%d -cases=1\n%s\nreach from %s missed %s#%s, which is %v",
+						seed, seed, c.Text, sub, n.Object, n.Rel, v)
+				}
+			}
+			reached += len(found)
+			// Lookups give exactly the allowed objects, whole or in pages,
+			// and fail when one they meet is undefined.
+			for _, d := range c.Schema.File.Definitions {
+				for _, m := range d.Members {
+					var want []string
+					undef := false
+					for n, v := range models[si] {
+						if n.Object.Type != d.Name || n.Rel != m.Name {
+							continue
+						}
+						switch v {
+						case refeval.True:
+							want = append(want, n.Object.ID)
+						case refeval.Undefined:
+							undef = true
+						}
+					}
+					slices.Sort(want)
+					var got []string
+					after, pages := "", 0
+					var err error
+					for {
+						var ids []string
+						ids, after, err = New(c.Schema, reader, opts).LookupResources(ctx, d.Name, m.Name, sub, after, 2)
+						got = append(got, ids...)
+						pages++
+						if err != nil || after == "" {
+							break
+						}
+					}
+					whole, _, wholeErr := New(c.Schema, reader, opts).LookupResources(ctx, d.Name, m.Name, sub, "", 1_000_000)
+					switch {
+					case errors.Is(wholeErr, datastore.ErrInvalid):
+						// A subject the permission can't have: both ways refuse it.
+						if !errors.Is(err, datastore.ErrInvalid) {
+							t.Fatalf("seed %d: lookup %s#%s for %s: whole refused (%v), pages gave %v", seed, d.Name, m.Name, sub, wholeErr, err)
+						}
+					case undef:
+						if !errors.Is(wholeErr, ErrCycle) {
+							t.Fatalf("seed %d: lookup %s#%s for %s meets an undefined object but gave %v, %v", seed, d.Name, m.Name, sub, whole, wholeErr)
+						}
+					case wholeErr != nil || err != nil || !slices.Equal(whole, want) || !slices.Equal(got, want):
+						t.Fatalf("seed %d: rerun with go test ./eval -run TestMatchesReference -args -seed=%d -cases=1\n%s\nlookup %s#%s for %s: whole %v (%v), in pages of 2 %v (%v), reference %v",
+							seed, seed, c.Text, d.Name, m.Name, sub, whole, wholeErr, got, err, want)
+					}
+					lookups++
+				}
+			}
+		}
 		if shared.Stats().Solved > 0 {
 			solverCases++
 		}
@@ -188,7 +255,7 @@ func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Dat
 			}
 		}
 	}
-	t.Logf("%d cases, %d checks; the fixpoint solver ran in %d cases; %d checks were undefined", cases, checks, solverCases, undefined)
+	t.Logf("%d cases, %d checks; the fixpoint solver ran in %d cases; %d checks were undefined; reach found %d nodes; %d lookups", cases, checks, solverCases, undefined, reached, lookups)
 	if cases >= 20 && (solverCases == 0 || undefined == 0) {
 		t.Fatalf("the generator never reached the fixpoint solver or an undefined answer")
 	}

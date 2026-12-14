@@ -554,3 +554,12 @@ denied intersection hides the terms it had @@ eval/check.go @@ ./eval @@ 					ex
 serve ignores ZBAR_MISMATCH_LOG_PER_SECOND @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ 		"mismatch_log_per_second": floatVar(&cfg.MismatchLogRate), @@ 		"mismatch_log_per_second": func(string) error { return nil },
 engine CheckAll stops reporting at an error @@ zbar.go @@ . @@ 			first = o.Err<NL><TAB><TAB>} @@ 			first = o.Err<NL><TAB><TAB><TAB>break<NL><TAB><TAB>}
 unknown subject ignores the subject relation @@ eval/cause.go @@ ./eval @@ Relation: &rel}}, CauseUnknownSubject}, @@ Relation: map[bool]*string{true: nil, false: &rel}[true]}}, CauseUnknownSubject},
+reach skips wildcards @@ eval/reach.go @@ ./eval @@ 	if sub.ID != tuple.Wildcard { @@ 	if sub.ID != tuple.Wildcard && false {
+reach skips subject sets @@ eval/reach.go @@ ./eval @@ Relation: &r}}, direct); err != nil { @@ Relation: &r}}, func(tuple.Relationship) {}); err != nil {
+reach skips self @@ eval/reach.go @@ ./eval @@ 		push(node{sub.Object(), sub.Relation}) @@ 		_ = node{sub.Object(), sub.Relation}
+reach follows arrows one step only @@ eval/reach.go @@ ./eval @@ func(r tuple.Relationship) { push(node{r.Resource, perm}) } @@ func(r tuple.Relationship) {<NL><TAB><TAB><TAB><TAB>if k := (node{r.Resource, perm}); !seen[k] {<NL><TAB><TAB><TAB><TAB><TAB>seen[k] = true<NL><TAB><TAB><TAB><TAB><TAB>found(r.Resource, perm)<NL><TAB><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>}
+reach skips arrows @@ eval/reach.go @@ ./eval @@ for _, a := range u.arrows[member{n.obj.Type, n.rel}] { @@ for _, a := range u.arrows[member{n.obj.Type, n.rel}][:0] {
+reach skips computed permissions @@ eval/reach.go @@ ./eval @@ for _, p := range u.computed[member{n.obj.Type, n.rel}] { @@ for _, p := range u.computed[member{n.obj.Type, n.rel}][:0] {
+lookup trusts the walk without checking @@ eval/lookup.go @@ ./eval @@ 		if res != Allowed {<NL><TAB><TAB><TAB>continue<NL><TAB><TAB>} @@ 		_ = res
+reach indexes subject sets under the wrong key @@ eval/reach.go @@ ./eval @@ u.sets[member{t.Type, t.Relation}] = true @@ u.sets[member{t.Relation, t.Type}] = true
+reach indexes arrows by the arrow's own type @@ eval/reach.go @@ ./eval @@ k := member{t.Type, e.Right} @@ k := member{d.Name, e.Right}
