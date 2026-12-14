@@ -113,7 +113,7 @@ func (c *check) member(n node) (outcome, *Explanation, error) {
 	}
 	var exp *Explanation
 	if c.explain {
-		exp = &Explanation{Object: n.obj, Relation: n.rel, Kind: KindPermission, Expr: schema.FormatExpr(m.Expr), Allowed: out.ok}
+		exp = &Explanation{Object: n.obj, Relation: n.rel, Kind: KindPermission, Expr: schema.FormatExprShort(m.Expr, maxExprText), Allowed: out.ok}
 		exp.add(child)
 	}
 	return out, exp, nil
@@ -304,7 +304,7 @@ func (c *check) op(kind Kind, e schema.Expr, allowed bool) *Explanation {
 	if !c.explain {
 		return nil
 	}
-	return &Explanation{Kind: kind, Expr: schema.FormatExpr(e), Allowed: allowed}
+	return &Explanation{Kind: kind, Expr: schema.FormatExprShort(e, maxExprText), Allowed: allowed}
 }
 
 func (c *check) leaf(n node, kind Kind, allowed bool, note string) *Explanation {

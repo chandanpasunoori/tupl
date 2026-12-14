@@ -32,6 +32,15 @@ func before(a, b Pos) bool {
 	return a.Line < b.Line || a.Line == b.Line && a.Col < b.Col
 }
 
+// Limits on one permission's expression. Real schemas come nowhere near
+// them. They keep a schema from making the parser recurse without end, and
+// keep the work of checking, formatting and explaining it bounded. The lexer
+// enforces the depth, so a schema of nothing but "(" stops after 33 tokens.
+const (
+	MaxExprDepth = 32  // parentheses inside parentheses
+	MaxExprTerms = 256 // relations, arrows and nils
+)
+
 type parser struct {
 	toks     []token
 	i        int
@@ -40,6 +49,7 @@ type parser struct {
 	lastLine int
 	grouped  map[Expr]bool
 	warnings Errors
+	terms    int // in the expression being parsed
 }
 
 func (p *parser) cur() token { return p.toks[p.i] }
@@ -263,6 +273,7 @@ func (p *parser) member(first bool) (*Member, error) {
 		if _, err := p.expectPunct("="); err != nil {
 			return nil, err
 		}
+		p.terms = 0
 		e, err := p.exclude()
 		if err != nil {
 			return nil, err
@@ -437,6 +448,11 @@ func sameOp(a, b Expr) bool {
 
 func (p *parser) arrow() (Expr, error) {
 	t := p.cur()
+	if t.kind == tIdent || p.isKeyword("nil") {
+		if p.terms++; p.terms > MaxExprTerms {
+			return nil, errAt(t, "the expression has more than %d terms; split it into permissions that use each other", MaxExprTerms)
+		}
+	}
 	switch {
 	case p.isPunct("("):
 		p.next()

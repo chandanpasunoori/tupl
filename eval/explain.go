@@ -25,9 +25,20 @@ const (
 	KindFixpoint     Kind = "fixpoint"     // solved by the fixpoint solver
 )
 
-// maxChildren caps the children listed under one node; the rest are counted
-// in More.
-const maxChildren = 10
+// What an explanation lists, so that its size doesn't grow with the square
+// of a long expression, or with how often a shared subtree appears in it.
+const (
+	// maxChildren caps the children listed under one node; the rest are
+	// counted in More.
+	maxChildren = 10
+	// maxNodes caps the nodes of a whole explanation, counted each time a
+	// shared subtree appears. The levels nearest the root are kept; what's
+	// left out is counted in its parent's More.
+	maxNodes = 10000
+	// maxExprText caps the expression text of one node, in bytes; a longer
+	// one ends in "…".
+	maxExprText = 120
+)
 
 // Explanation is a tree that shows how a check was decided. For an allowed
 // check it is a proof: one granting branch of each union, every branch of an
@@ -53,6 +64,40 @@ func (e *Explanation) add(child *Explanation) {
 		return
 	}
 	e.Children = append(e.Children, child)
+}
+
+// bound copies the explanation, keeping at most budget nodes, breadth
+// first. Each appearance of a shared subtree counts, so the copy is never
+// bigger than budget however much the tree shares, and the copy costs no
+// more than the nodes it keeps.
+func bound(root *Explanation, budget int) *Explanation {
+	if root == nil {
+		return nil
+	}
+	cp := func(e *Explanation) *Explanation {
+		c := *e
+		c.Children = nil
+		return &c
+	}
+	out := cp(root)
+	budget--
+	type pair struct{ from, to *Explanation }
+	queue := []pair{{root, out}}
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		for _, c := range p.from.Children {
+			if budget <= 0 {
+				p.to.More++
+				continue
+			}
+			budget--
+			d := cp(c)
+			p.to.Children = append(p.to.Children, d)
+			queue = append(queue, pair{c, d})
+		}
+	}
+	return out
 }
 
 // String renders the tree, one node per line.

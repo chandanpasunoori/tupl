@@ -212,5 +212,5 @@ func (e *Evaluator) run(ctx context.Context, req Request, explain bool) (bool, *
 	if err != nil {
 		return false, nil, fmt.Errorf("check %s: %w", req, err)
 	}
-	return out.ok, exp, nil
+	return out.ok, bound(exp, maxNodes), nil
 }

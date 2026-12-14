@@ -1,8 +1,10 @@
 package schema
 
 import (
+	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -139,6 +141,82 @@ func TestParseErrors(t *testing.T) {
 		if !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("%q:\n got %q\nwant %q", c.src, err, c.want)
 		}
+	}
+}
+
+// An expression may nest parentheses 32 deep and hold 256 terms. Past that
+// the parser stops with an error where the limit was crossed, before it
+// recurses any deeper: 2,000,000 parentheses once overflowed the stack and
+// killed the process.
+func TestExpressionLimits(t *testing.T) {
+	def := func(e string) string {
+		return "definition user {}\ndefinition doc {\n\trelation x: user\n\tpermission p = " + e + "\n}\n"
+	}
+	nest := func(n int) string { return strings.Repeat("(", n) + "x" + strings.Repeat(")", n) }
+	chain := func(op string, n int) string { return "x" + strings.Repeat(" "+op+" x", n-1) }
+	for _, ok := range []string{nest(MaxExprDepth), chain("-", MaxExprTerms), chain("+", MaxExprTerms), chain("&", MaxExprTerms),
+		"(" + chain("-", MaxExprTerms/2) + ") + " + chain("+", MaxExprTerms/2),
+		// Depth is nesting, not a count: many groups side by side are fine.
+		strings.Repeat("(x - x) + ", 3*MaxExprDepth) + "x"} {
+		if _, err := Load(def(ok)); err != nil {
+			t.Errorf("%.60s…: %v", ok, err)
+		}
+	}
+	for _, c := range []struct{ expr, want string }{
+		{nest(MaxExprDepth + 1), "4:49: the expression nests parentheses more than 32 deep"},
+		{nest(2_000_000), "4:49: the expression nests parentheses more than 32 deep"},
+		{chain("-", MaxExprTerms+1), "4:1041: the expression has more than 256 terms"},
+		{chain("+", 400_000), "4:1041: the expression has more than 256 terms"},
+		{"(" + chain("&", MaxExprTerms) + ") - y", "4:1043: the expression has more than 256 terms"},
+	} {
+		_, err := Parse(def(c.expr))
+		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("%.40s…: %v, want %q", c.expr, err, c.want)
+		}
+	}
+	// The limits are per expression, not per schema.
+	var b strings.Builder
+	b.WriteString("definition user {}\ndefinition doc {\n\trelation x: user\n")
+	for i := range 20 {
+		fmt.Fprintf(&b, "\tpermission p%d = %s\n", i, chain("+", MaxExprTerms))
+	}
+	b.WriteString("}\n")
+	if _, err := Load(b.String()); err != nil {
+		t.Errorf("20 permissions at the limit: %v", err)
+	}
+}
+
+// Refusing a schema of 2,000,000 nested parentheses costs a few tokens, not
+// a token per character: it once allocated over a gigabyte per request.
+func TestDeepNestingStopsEarly(t *testing.T) {
+	src := "definition doc {\n permission p = " + strings.Repeat("(", 2_000_000) + "x" + strings.Repeat(")", 2_000_000) + "\n}\n"
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err := Parse(src)
+	runtime.ReadMemStats(&after)
+	if err == nil || !strings.Contains(err.Error(), "more than 32 deep") {
+		t.Fatal(err)
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
+		t.Errorf("refusing it allocated %d bytes", n)
+	}
+}
+
+func TestFormatExprShort(t *testing.T) {
+	f, err := Parse("definition user {}\ndefinition doc { relation viewer: user\n permission p = " + strings.Repeat("viewer - ", 255) + "viewer }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := f.Definitions[1].Members[1].Expr
+	if got := FormatExprShort(e, 30); got != "viewer - viewer - viewer - vie…" {
+		t.Errorf("%q", got)
+	}
+	if got, full := FormatExprShort(e, 1<<20), FormatExpr(e); got != full {
+		t.Errorf("under the limit it's FormatExpr: %d vs %d bytes", len(got), len(full))
+	}
+	if got := FormatExprShort(&Ref{Name: "é"}, 1); got != "…" {
+		t.Errorf("a cut never splits a character: %q", got)
 	}
 }
 
@@ -338,6 +416,11 @@ func FuzzParseFormat(f *testing.F) {
 	f.Add("definition a { permission p = x + y & z - w->v }")
 	f.Add("definition a { relation r: a#b | a:* }\n/* x */\n// y\n")
 	f.Add("definition a/b { permission p = (nil) - (a - b) }")
+	// At and over the limits on one expression.
+	f.Add("definition a { permission p = " + strings.Repeat("(", MaxExprDepth) + "x" + strings.Repeat(")", MaxExprDepth) + " }")
+	f.Add("definition a { permission p = " + strings.Repeat("(", MaxExprDepth+1) + "x" + strings.Repeat(")", MaxExprDepth+1) + " }")
+	f.Add("definition a { permission p = x" + strings.Repeat(" - x", MaxExprTerms-1) + " }")
+	f.Add("definition a { permission p = x" + strings.Repeat(" + x", MaxExprTerms) + " }")
 	f.Fuzz(func(t *testing.T, src string) {
 		assertRoundTrip(t, src)
 		if f, err := Parse(src); err == nil {

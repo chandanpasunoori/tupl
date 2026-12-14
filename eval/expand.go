@@ -40,8 +40,14 @@ func (e *Evaluator) Expand(ctx context.Context, obj tuple.Object, rel string) (*
 	return t, nil
 }
 
+// maxTreeNodes caps the operator and permission nodes of an expansion.
+// Unlike an explanation, a tree has nowhere to say what it left out, so an
+// expansion past it fails instead.
+const maxTreeNodes = 100000
+
 type expander struct {
 	check
+	nodes int
 }
 
 func (x *expander) node(n node) (*Tree, error) {
@@ -81,11 +87,27 @@ func (x *expander) node(n node) (*Tree, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Tree{Kind: KindPermission, Object: n.obj, Relation: n.rel, Expr: schema.FormatExpr(m.Expr), Children: []*Tree{child}}, nil
+	if err := x.grow(); err != nil {
+		return nil, err
+	}
+	return &Tree{Kind: KindPermission, Object: n.obj, Relation: n.rel, Expr: schema.FormatExprShort(m.Expr, maxExprText), Children: []*Tree{child}}, nil
+}
+
+// grow counts a node of the tree, and fails past maxTreeNodes.
+func (x *expander) grow() error {
+	if x.nodes++; x.nodes > maxTreeNodes {
+		return fmt.Errorf("%w: the tree has more than %d nodes; expand a narrower relation", ErrMaxWork, maxTreeNodes)
+	}
+	return nil
 }
 
 func (x *expander) expr(n node, e schema.Expr) (*Tree, error) {
-	t := &Tree{Expr: schema.FormatExpr(e)}
+	if _, ok := e.(*schema.Ref); !ok {
+		if err := x.grow(); err != nil {
+			return nil, err
+		}
+	}
+	t := &Tree{Expr: schema.FormatExprShort(e, maxExprText)}
 	var items []schema.Expr
 	switch e := e.(type) {
 	case *schema.Ref:

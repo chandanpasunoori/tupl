@@ -49,6 +49,7 @@ type lexer struct {
 	col      int
 	toks     []token
 	comments []comment
+	depth    int // of open parentheses
 }
 
 // lex splits src into tokens and comments. On an error it still returns the
@@ -111,6 +112,16 @@ func (l *lexer) run() ([]token, []comment, *Error) {
 			l.advance()
 			l.toks = append(l.toks, token{kind: tPunct, text: "->", pos: pos, off: start, end: l.off})
 		case strings.IndexByte("{}()|:#*+&-=.,;/<>[]", c) >= 0:
+			// Stop at a parenthesis too deep, before lexing the rest: the
+			// parser then can't recurse past the limit, and a schema of
+			// nothing but "(" costs no more than the limit's worth of tokens.
+			if c == '(' {
+				if l.depth++; l.depth > MaxExprDepth {
+					return nil, nil, &Error{Pos: pos, Msg: fmt.Sprintf("the expression nests parentheses more than %d deep", MaxExprDepth)}
+				}
+			} else if c == ')' && l.depth > 0 {
+				l.depth--
+			}
 			l.advance()
 			l.toks = append(l.toks, token{kind: tPunct, text: string(c), pos: pos, off: start, end: l.off})
 		default:

@@ -59,6 +59,8 @@ A subject set may name a relation or a permission of its type. `user#...` is acc
 
 Precedence, from tightest to loosest: `->`, then `+`, then `&`, then `-`. Every operator is left-associative. So `viewer + editor - banned` means `(viewer + editor) - banned`, and `a - b + c` means `a - (b + c)`. This is SpiceDB's precedence, but it isn't the order most people expect, so the formatter writes parentheses wherever operators mix, and the type checker warns when a permission mixes them without parentheses.
 
+One permission's expression holds at most 256 terms (relations, arrows and `nil`), and nests parentheses at most 32 deep. Past either, the schema is refused with an error where the limit was crossed. Real schemas come nowhere near them; split a longer expression into permissions that use each other.
+
 ## Comments and formatting
 
 `// line` and `/* block */` comments are allowed anywhere whitespace is. `zbar schema fmt` keeps them. A comment inside an expression moves above its relation or permission. The formatter indents with tabs, writes one member per line and one blank line between definitions, and keeps a single blank line between members where you had one or more. Formatting is idempotent, and formatting never changes what a schema means.
@@ -202,6 +204,7 @@ Each of these gives a "not supported yet" error, not a generic parse failure:
 | Relationships the schema doesn't allow | ignored by Check | refused at write; unverified whether stored ones are read | unverified |
 | Schema change that strands relationships | refused unless forced; force keeps them stored and inert | refused, with no force option | unverified |
 | Postconditions | checked against the state the write produces | only preconditions | unverified |
+| Size of one expression | at most 256 terms and 32 levels of parentheses | no limit known | unverified |
 | `user#...` in a relation's types | accepted, means `user` | accepted | unverified |
 | Expected relations: entry syntax `[subject] is <object#relation>/...`, `[...]` caveat marker, ` - {...}` wildcard exclusions | the same | the same | verified (pkg/validationfile/blocks/expectedrelations.go) |
 | Expected relations: comparison (exact set of subjects, subject sets listed with their members, the relations each was found through) | as described above | not found in the docs or the parsing code | unverified |

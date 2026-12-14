@@ -1,6 +1,9 @@
 package schema
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // Format prints a schema in canonical layout, keeping comments. Operands that
 // use a different operator get parentheses, so precedence is always explicit.
@@ -44,12 +47,47 @@ func FormatMember(m *Member) string {
 
 // FormatExpr prints a permission expression.
 func FormatExpr(e Expr) string {
-	var b strings.Builder
-	writeExpr(&b, e)
-	return b.String()
+	var w exprWriter
+	writeExpr(&w, e)
+	return w.b.String()
 }
 
-func writeExpr(b *strings.Builder, e Expr) {
+// FormatExprShort is FormatExpr cut to at most max bytes, with "…" for the
+// rest. It stops writing once it has enough, so a long expression costs no
+// more than a short one.
+func FormatExprShort(e Expr, max int) string {
+	w := exprWriter{max: max}
+	writeExpr(&w, e)
+	s := w.b.String()
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+// exprWriter writes an expression, and with max set stops once it holds
+// more than max bytes.
+type exprWriter struct {
+	b   strings.Builder
+	max int
+}
+
+func (w *exprWriter) WriteString(s string) {
+	if !w.full() {
+		w.b.WriteString(s)
+	}
+}
+
+func (w *exprWriter) full() bool { return w.max > 0 && w.b.Len() > w.max }
+
+func writeExpr(b *exprWriter, e Expr) {
+	if b.full() {
+		return
+	}
 	switch e := e.(type) {
 	case *Union:
 		for i, x := range e.Items {
@@ -80,7 +118,7 @@ func writeExpr(b *strings.Builder, e Expr) {
 	}
 }
 
-func writeOperand(b *strings.Builder, e Expr, parens bool) {
+func writeOperand(b *exprWriter, e Expr, parens bool) {
 	if parens {
 		b.WriteString("(")
 	}
