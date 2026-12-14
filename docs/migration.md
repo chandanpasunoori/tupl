@@ -5,6 +5,7 @@ Moving an application's access control from another system to zbar is safe when 
 - **Shadow mode**: the application sends the old system's decision with each check, and the server counts every outcome and logs each disagreement with its cause. See [comparing with another system](server.md#comparing-with-another-system).
 - **Replay**: check a file of the old system's past decisions against zbar, offline.
 - **Compare**: list all the access two sources give, and report every difference: the old system's complete access against zbar, or the schema in use against a new one.
+- **A guarded import**: plan an import of translated relationships before writing it, and refuse one that would give access the old system doesn't.
 
 Replay and compare run on a snapshot in memory: a validation file, a listing, or a server's schema and relationships read at one revision. They never put their work on a production server.
 
@@ -45,6 +46,28 @@ Its control compares A with B stripped of every permission, which must differ by
 
 Subjects are compared in parallel (`-j`, one per CPU by default), and the report is the same byte for byte whatever the number. At the spec's target size, 5,000 users and 199,564 relationships (`internal/workload`), comparing the schema with one that no longer subtracts banned users takes **3 min 40 s** on an Apple M1 Max with 10 workers. That covers 6,002 subjects and about 59.9 million accesses on each side, and finds 235 differences in 9 groups. Peak memory is 2.2 GB. The time grows with the access the sources give, not with the number of objects.
 
+## Importing and backfilling
+
+`zbar rel import` writes relationships in batches. Each is written as a touch, so a rerun, after an interruption say, writes nothing twice and ends in the same state. Before writing a translation of the old system's grants, plan it:
+
+```
+zbar rel import translated.txt --dry-run                         # what it would give and take away
+zbar rel import translated.txt --legacy old-system.txt           # refuse if anything widens
+zbar rel import translated.txt --legacy old-system.txt --allow-widening
+```
+
+A plan reads the server's schema and relationships at one revision and applies the file in memory, writing nothing. It reports the relationships that are new and those already stored, then the access the import gives and the access it takes away, grouped by cause as in compare. An import can take access away: a new relationship in the subtracted side of an exclusion does that.
+
+`--legacy` names a listing of all the access the old system allows, as for compare. The whole store after the import is compared with it, for the types and permissions it mentions. Anything zbar would allow that the listing doesn't is **widening**, and the import is refused, writing nothing, with exit status 1. Widening is never silent:
+
+- A translation that widens is refused until it's fixed, or until you choose to accept it with `--allow-widening`, which writes and then reports what widens.
+- Widening is judged on the whole store, not on what an import adds. Widening let through once, or written by any other means, keeps every later guarded import refused until it's fixed or accepted again. A rerun of an accepted import is refused too.
+- The access the old system allows that zbar still doesn't give is listed as well, as what's left to import.
+
+With `--dry-run`, the plan is all that happens: exit 1 if anything widens, 0 if not. The plan judges the snapshot it read. A write made between the plan and the import isn't in it, so plan and import when nothing else is writing.
+
+There is no option yet to delete, during an import, the relationships a file no longer has (a sync). Deleting first would narrow access mid-run, and that is an outage on a large store.
+
 ## Causes
 
 Shadow mode, replay and compare word causes the same way:
@@ -55,4 +78,4 @@ Shadow mode, replay and compare word causes the same way:
 
 ## Exit status
 
-0 when nothing differs, 1 when something does (a report follows), 2 when the tool couldn't run, a record was bad, or a control or cross-check failed.
+For replay and compare: 0 when nothing differs, 1 when something does (a report follows), 2 when the tool couldn't run, a record was bad, or a control or cross-check failed. For a guarded import: 0 when it was written, or for a dry run when nothing widens; 1 when it widens and was refused, or for a dry run when it would widen; 2 when it couldn't run.

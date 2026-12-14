@@ -105,6 +105,7 @@ zbar rel delete --where document --subject user:alice --dry-run
 zbar rel export > backup.txt
 zbar replay decisions.txt server       # the old system's decisions against zbar; exit 1 on a difference
 zbar compare server server --b-schema new.zed   # every access a schema change would change
+zbar rel import translated.txt --legacy old-system.txt   # refused, writing nothing, if access widens
 ```
 
 ## Running it in containers

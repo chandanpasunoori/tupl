@@ -582,3 +582,8 @@ reach stops one node early @@ eval/reach.go @@ ./eval @@ if len(seen) > reachWor
 compare counts A-only access as agreeing @@ migrate/compare.go @@ ./migrate @@ 			out.differ++<NL><TAB><TAB><TAB>g.add(OnlyA, k.obj.Type, k.perm, why(x, req, true), why(y, req, false), ex) @@ 			out.agree++
 replay drops zbar_denies differences @@ migrate/replay.go @@ ./migrate @@ 	case zbar.ZbarDenies:<NL><TAB><TAB>rep.Differ++<NL><TAB><TAB>g.add(ZbarDenies, typ, perm, why(), "", ex) @@ 	case zbar.ZbarDenies:<NL><TAB><TAB>rep.Agree++
 listing ignores the permission scope @@ migrate/compare.go @@ ./migrate @@ 			if scope[pair{obj.Type, perm}] { @@ 			if true {
+import judges widening on the store before it @@ migrate/importplan.go @@ ./migrate @@ 		if p.Legacy, err = Compare(ctx, after, legacy, o); err != nil { @@ 		if p.Legacy, err = Compare(ctx, before, legacy, o); err != nil {
+import counts widening only in what it adds @@ migrate/importplan.go @@ ./cmd/zbar @@ func (p *ImportPlan) Widening() int { return count(p.Legacy, OnlyA) } @@ func (p *ImportPlan) Widening() int { return min(count(p.Legacy, OnlyA), count(p.Change, OnlyA)) }
+import plan swaps what it gives and takes @@ migrate/importplan.go @@ ./migrate @@ 		OnlyA:  "gives",<NL><TAB><TAB>OnlyB:  "takes away", @@ 		OnlyA:  "takes away",<NL><TAB><TAB>OnlyB:  "gives",
+refused import still writes @@ cmd/zbar/client.go @@ ./cmd/zbar @@ 			case plan.Widening() > 0 && !*allowWidening: @@ 			case plan.Widening() > 0 && !*allowWidening && false:
+dry-run import writes @@ cmd/zbar/client.go @@ ./cmd/zbar @@ 			case *dryRun: @@ 			case false:

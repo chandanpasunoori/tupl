@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	zb "example.com/zbar"
 	zclient "example.com/zbar/client"
 	"example.com/zbar/datastore/memory"
 	"example.com/zbar/server"
@@ -128,5 +129,85 @@ func TestReplayCommandFromServer(t *testing.T) {
 	code, out, errOut := runZbar("replay", filepath.Join(dir, "agree.txt"), "server", "--server", ts.URL)
 	if code != 0 || !strings.Contains(out, "cross-check on the server at") || !strings.Contains(out, "2 of 2 sampled records agree") {
 		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// rel import with --legacy refuses an import that widens access beyond the
+// old system, and keeps refusing on a rerun after one was let through: the
+// whole store is judged, not just what an import adds.
+func TestImportGuard(t *testing.T) {
+	ctx := context.Background()
+	srv, err := server.New(ctx, server.Config{Datastore: memory.New(), AllowUnauthenticated: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	c := zclient.New(ts.URL, "")
+	if _, err := c.WriteSchema(ctx, migrateSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Grant(ctx, tuple.MustParse("document:a#viewer@user:ann")); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	file, legacy, more := filepath.Join(dir, "import.txt"), filepath.Join(dir, "legacy.txt"), filepath.Join(dir, "more.txt")
+	for name, body := range map[string]string{
+		// cy on c is what the old system allows; ann on b is not.
+		file:   "document:c#viewer@user:cy\ndocument:b#viewer@user:ann\n",
+		legacy: "document:a#view@user:ann\ndocument:c#view@user:cy\n",
+		more:   "document:d#viewer@user:dee\n",
+	} {
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	annOnB := func() bool {
+		ok, err := c.Using(zb.Full()).Check(ctx, zb.User("ann").Can("view").On("document", "b"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	srvFlag := []string{"--server", ts.URL, "--quiet"}
+	rel := func(args ...string) (int, string, string) {
+		return runZbar(append(append([]string{"rel", "import"}, args...), srvFlag...)...)
+	}
+
+	code, out, errOut := rel(file, "--dry-run", "--legacy", legacy)
+	if code != 1 || !strings.Contains(out, "2 relationships, 2 new") || !strings.Contains(out, "1 accesses it doesn't allow (widening)") ||
+		!strings.Contains(out, "e.g. user:ann document:b") || annOnB() {
+		t.Fatalf("dry run: exit %d\n%s\n%s", code, out, errOut)
+	}
+	code, out, errOut = rel(file, "--legacy", legacy)
+	if code != 1 || !strings.Contains(errOut, "refused: after this import, 1 accesses would widen beyond") || strings.Contains(out, "imported") || annOnB() {
+		t.Fatalf("refused: exit %d\n%s\n%s", code, out, errOut)
+	}
+	code, out, errOut = rel(file, "--legacy", legacy, "--allow-widening")
+	if code != 0 || !strings.Contains(out, "imported 2") || !strings.Contains(out, "imported with 1 accesses widening") || !annOnB() {
+		t.Fatalf("allowed: exit %d\n%s\n%s", code, out, errOut)
+	}
+	code, out, errOut = rel(file, "--legacy", legacy)
+	if code != 1 || !strings.Contains(out, "0 new, 2 already stored") || !strings.Contains(errOut, "refused") {
+		t.Fatalf("a rerun without --allow-widening: exit %d\n%s\n%s", code, out, errOut)
+	}
+	// Another import, of nothing that widens, is still refused: the store
+	// already widens beyond the listing.
+	code, _, errOut = rel(more, "--legacy", legacy)
+	if code != 1 || !strings.Contains(errOut, "refused") {
+		t.Fatalf("an import after the widening: exit %d\n%s", code, errOut)
+	}
+	code, out, _ = rel(more, "--dry-run")
+	if code != 0 || !strings.Contains(out, "access the import gives: 1") || strings.Contains(out, "widening") {
+		t.Fatalf("a dry run without a listing: exit %d\n%s", code, out)
+	}
+	if ok, err := c.Using(zb.Full()).Check(ctx, zb.User("dee").Can("view").On("document", "d")); err != nil || ok {
+		t.Fatalf("the dry run wrote: dee can view d (%v)", err)
+	}
+	if code, _, errOut := rel(more, "--allow-widening"); code != 2 || !strings.Contains(errOut, "--allow-widening needs --legacy") {
+		t.Fatalf("--allow-widening alone: exit %d\n%s", code, errOut)
+	}
+	if code, out, _ := rel(more); code != 0 || !strings.Contains(out, "imported 1") {
+		t.Fatalf("a plain import: exit %d\n%s", code, out)
 	}
 }

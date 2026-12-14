@@ -179,42 +179,52 @@ func (r *Report) WriteText(w io.Writer) error {
 			fmt.Fprintf(&b, "only B has, not compared: %s\n", strings.Join(r.OnlyInB, " "))
 		}
 	}
-	titles := map[string]string{
+	writeGroups(&b, r.Groups, map[string]string{
 		ZbarAllows: "zbar allows, the records deny",
 		ZbarDenies: "zbar denies, the records allow",
 		OnlyA:      "A allows, B denies",
 		OnlyB:      "B allows, A denies",
 		Failed:     "zbar couldn't answer",
-	}
-	last := ""
-	for _, g := range r.Groups {
-		if g.Direction != last {
-			n := 0
-			for _, h := range r.Groups {
-				if h.Direction == g.Direction {
-					n += h.Count
-				}
-			}
-			fmt.Fprintf(&b, "%s: %d\n", titles[g.Direction], n)
-			last = g.Direction
-		}
-		cause := g.Cause
-		if g.Denial != "" {
-			cause += "; denied: " + g.Denial
-		}
-		fmt.Fprintf(&b, "  %6d  %s %s  %s\n", g.Count, g.ResourceType, g.Permission, cause)
-		for _, ex := range g.Examples {
-			at := ""
-			if ex.Line > 0 {
-				at = fmt.Sprintf("line %d: ", ex.Line)
-			}
-			fmt.Fprintf(&b, "          e.g. %s%s %s\n", at, ex.Subject, ex.Resource)
-		}
-	}
+	})
 	fmt.Fprintf(&b, "control, every permission stripped: %d differences, as there must be %d\n", r.Control.Found, r.Control.Expected)
 	if c := r.CrossCheck; c != nil {
 		fmt.Fprintf(&b, "cross-check on the server at %s: %d of %d sampled records agree\n", c.Revision, c.Agreed, c.Sampled)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// writeGroups writes groups under a heading for each direction, from
+// titles, with each direction's total; a direction without a title is left
+// out.
+func writeGroups(b *strings.Builder, groups []*Group, titles map[string]string) {
+	last := ""
+	for _, g := range groups {
+		title, ok := titles[g.Direction]
+		if !ok {
+			continue
+		}
+		if g.Direction != last {
+			n := 0
+			for _, h := range groups {
+				if h.Direction == g.Direction {
+					n += h.Count
+				}
+			}
+			fmt.Fprintf(b, "%s: %d\n", title, n)
+			last = g.Direction
+		}
+		cause := g.Cause
+		if g.Denial != "" {
+			cause += "; denied: " + g.Denial
+		}
+		fmt.Fprintf(b, "  %6d  %s %s  %s\n", g.Count, g.ResourceType, g.Permission, cause)
+		for _, ex := range g.Examples {
+			at := ""
+			if ex.Line > 0 {
+				at = fmt.Sprintf("line %d: ", ex.Line)
+			}
+			fmt.Fprintf(b, "          e.g. %s%s %s\n", at, ex.Subject, ex.Resource)
+		}
+	}
 }

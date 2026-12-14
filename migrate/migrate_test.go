@@ -538,3 +538,90 @@ func TestCompareSubjectTypeOnOneSide(t *testing.T) {
 		}
 	}
 }
+
+// The old system's complete access: what v1 gives over the fixture, and zed
+// on the two folders, but not on document q3 inside them.
+const legacyListing = `folder:root#view@user:carol
+folder:q#view@user:carol
+document:q3#view@user:carol
+folder:root#view@user:mallory
+folder:q#view@user:mallory
+document:d#edit@user:fay
+document:d#view@user:fay
+document:solo#view@user:dan
+folder:root#view@user:zed
+folder:q#view@user:zed
+`
+
+// A translated grant on a folder reaches a document the old system
+// restricts: the plan shows what the import gives and that it widens.
+func TestPlanImport(t *testing.T) {
+	ctx := context.Background()
+	legacy, err := FromListing("legacy.txt", strings.NewReader(legacyListing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := []tuple.Relationship{tuple.MustParse("folder:root#viewer@user:zed"), tuple.MustParse("document:solo#viewer@user:dan")}
+	p, err := PlanImport(ctx, snapshot(t, "v1", v1), "import.txt", file, legacy, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := p.WriteText(&b); err != nil {
+		t.Fatal(err)
+	}
+	want := `import of import.txt into v1: 2 relationships, 1 new, 1 already stored
+access the import gives: 3; takes away: 0
+gives: 3
+       1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@user; denied: unknown_subject
+          e.g. user:zed document:q3
+       1  folder view  via folder#parent@folder > folder#viewer@user; denied: unknown_subject
+          e.g. user:zed folder:q
+       1  folder view  via folder#viewer@user; denied: unknown_subject
+          e.g. user:zed folder:root
+after the import, against legacy.txt: 1 accesses it doesn't allow (widening); 0 it allows that zbar doesn't give
+widens beyond legacy.txt: 1
+       1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@user; denied: not listed
+          e.g. user:zed document:q3
+`
+	if b.String() != want {
+		t.Fatalf("plan:\n%s\nwant:\n%s", b.String(), want)
+	}
+	if p.Widening() != 1 {
+		t.Fatalf("widening %d, want 1", p.Widening())
+	}
+
+	// Once the import is stored, planning it again adds nothing, but the
+	// widening it left is still there and still counts.
+	stored, err := Snapshot(ctx, "v1 with the import", v1, rels(t, append(append([]string{}, fixture...), "folder:root#viewer@user:zed")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := PlanImport(ctx, stored, "import.txt", file, legacy, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.New != 0 || count(again.Change, OnlyA) != 0 || count(again.Change, OnlyB) != 0 || again.Widening() != 1 {
+		t.Fatalf("again: %d new, gives %d, takes %d, widening %d", again.New, count(again.Change, OnlyA), count(again.Change, OnlyB), again.Widening())
+	}
+
+	// An import into an empty store, its first backfill, is planned too.
+	empty, err := Snapshot(ctx, "empty", v1, slicePairs(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := PlanImport(ctx, empty, "all.txt", func() []tuple.Relationship {
+		var out []tuple.Relationship
+		for _, s := range fixture {
+			out = append(out, tuple.MustParse(s))
+		}
+		return out
+	}(), legacy, CompareOptions{})
+	if err != nil || first.New != len(fixture) || count(first.Change, OnlyA) != 8 || first.Widening() != 0 {
+		t.Fatalf("first backfill: %v, %+v", err, first)
+	}
+	// A relationship the schema doesn't allow fails the plan.
+	if _, err := PlanImport(ctx, empty, "bad.txt", []tuple.Relationship{tuple.MustParse("document:x#viewer@folder:f")}, nil, CompareOptions{}); err == nil || !strings.Contains(err.Error(), "bad.txt") {
+		t.Fatalf("a bad relationship: %v", err)
+	}
+}

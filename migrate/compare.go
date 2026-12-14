@@ -38,6 +38,10 @@ type CompareOptions struct {
 	// Workers is how many subjects are compared at once. Default
 	// GOMAXPROCS. The report is the same whatever it is.
 	Workers int
+	// allowEmpty accepts an A that allows nothing, for an import's plan:
+	// a store before its first backfill does. The control must still
+	// find exactly what A allows.
+	allowEmpty bool
 }
 
 // access is one permission on one object.
@@ -162,7 +166,7 @@ func Compare(ctx context.Context, a, b *Source, o CompareOptions) (*Report, erro
 	rep.Control.Found = ctrlRep.Differ
 	onlyA, onlyB := count(ctrlRep, OnlyA), count(ctrlRep, OnlyB)
 	switch {
-	case rep.Control.Expected == 0:
+	case rep.Control.Expected == 0 && !o.allowEmpty:
 		return rep, fmt.Errorf("%w: A allows nothing in what is compared, so a working comparison and a broken one look the same", ErrControl)
 	case ctrlRep.Differ != rep.Control.Expected || onlyA != rep.Control.Expected || onlyB != 0 || ctrlErrors != 0:
 		return rep, fmt.Errorf("%w: against B with every permission stripped, %d accesses differ (%d that only A allows, %d that only B does, and %d errors), but A allows %d, and exactly those must differ, all of them only in A",

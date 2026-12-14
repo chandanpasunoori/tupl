@@ -13,8 +13,10 @@ import (
 
 	"connectrpc.com/connect"
 
+	zclient "example.com/zbar/client"
 	zbarv1 "example.com/zbar/gen/zbar/v1"
 	"example.com/zbar/gen/zbar/v1/zbarv1connect"
+	"example.com/zbar/migrate"
 	"example.com/zbar/tuple"
 )
 
@@ -32,7 +34,14 @@ a revision token printed by an earlier command.
   zbar rel delete <relationship>... | -
   zbar rel delete --where <type[:id][#relation]> [--subject <type[:id][#relation]>] [--limit N] [--allow-partial] [--dry-run]
   zbar rel read <type[:id][#relation]> [--subject <type[:id][#relation]>]
-  zbar rel import <file> | -
+  zbar rel import <file> | - [--dry-run] [--legacy <listing>] [--allow-widening] [--json] [-j N] [--quiet]
+      --dry-run plans the import on a snapshot and writes nothing: the
+      relationships that are new, and the access the import gives and takes
+      away. --legacy judges the whole store after the import against a listing
+      of all the access the old system allows (one resource#permission@subject
+      a line), and refuses, writing nothing, when anything widens beyond it,
+      unless --allow-widening, which imports and reports the widening. Exit 1
+      on widening.
   zbar rel export
 `
 
@@ -426,7 +435,12 @@ func cmdRel(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	subject := c.fs.String("subject", "", "filter on the subject: type[:id][#relation]")
 	limit := c.fs.Int("limit", 0, "delete at most this many")
 	partial := c.fs.Bool("allow-partial", false, "with --limit, delete the first ones when more match")
-	dryRun := c.fs.Bool("dry-run", false, "count what would be deleted")
+	dryRun := c.fs.Bool("dry-run", false, "delete: count what would be deleted; import: plan it and write nothing")
+	legacyFile := c.fs.String("legacy", "", "import: a listing of all the access the old system allows")
+	allowWidening := c.fs.Bool("allow-widening", false, "import: write even when access widens beyond --legacy")
+	asJSON := c.fs.Bool("json", false, "import: the plan as JSON")
+	workers := c.fs.Int("j", 0, "import: subjects compared at once")
+	quiet := c.fs.Bool("quiet", false, "import: no progress lines")
 	pos, ok := c.parse(args[1:])
 	if !ok {
 		return 2
@@ -523,6 +537,37 @@ func cmdRel(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		if err != nil {
 			return c.fail(err)
 		}
+		if *allowWidening && *legacyFile == "" {
+			fmt.Fprintln(stderr, "zbar: --allow-widening needs --legacy")
+			return 2
+		}
+		var plan *migrate.ImportPlan
+		if *dryRun || *legacyFile != "" {
+			name := pos[0]
+			if name == "-" {
+				name = "stdin"
+			}
+			if plan, err = c.planImport(ctx, name, rels, *legacyFile, *workers, *quiet); err != nil {
+				return c.fail(err)
+			}
+			write := plan.WriteText
+			if *asJSON {
+				write = plan.WriteJSON
+			}
+			if err := write(stdout); err != nil {
+				return c.fail(err)
+			}
+			switch {
+			case *dryRun && plan.Widening() > 0:
+				return 1
+			case *dryRun:
+				return 0
+			case plan.Widening() > 0 && !*allowWidening:
+				fmt.Fprintf(stderr, "zbar: refused: after this import, %d accesses would widen beyond %s; nothing was written. Fix the translation, or pass --allow-widening to import anyway.\n",
+					plan.Widening(), *legacyFile)
+				return 1
+			}
+		}
 		total := 0
 		for start := 0; start < len(rels); start += importBatch {
 			req := &zbarv1.ImportRelationshipsRequest{}
@@ -540,6 +585,9 @@ func cmdRel(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			total += int(resp.Msg.GetCount())
 		}
 		fmt.Fprintf(stdout, "imported %d\n", total)
+		if plan != nil && plan.Widening() > 0 {
+			fmt.Fprintf(stdout, "imported with %d accesses widening beyond %s, as --allow-widening allows\n", plan.Widening(), *legacyFile)
+		}
 		return 0
 	case "export":
 		stream, err := c.rels.ExportRelationships(ctx, connect.NewRequest(&zbarv1.ExportRelationshipsRequest{Consistency: c.cons()}))
@@ -558,4 +606,37 @@ func cmdRel(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	}
 	fmt.Fprint(stderr, clientUsage)
 	return 2
+}
+
+// planImport plans an import of rels on a snapshot of the server, judged
+// against the listing in legacy if it is set.
+func (c *client) planImport(ctx context.Context, name string, lines []string, legacy string, workers int, quiet bool) (*migrate.ImportPlan, error) {
+	rels := make([]tuple.Relationship, 0, len(lines))
+	for i, s := range lines {
+		r, err := tuple.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("%s: relationship %d: %w", name, i+1, err)
+		}
+		rels = append(rels, r)
+	}
+	before, err := migrate.FromServer(ctx, c.server, zclient.New(c.server, c.key))
+	if err != nil {
+		return nil, err
+	}
+	var listing *migrate.Source
+	if legacy != "" {
+		f, err := os.Open(legacy)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = f.Close() }()
+		if listing, err = migrate.FromListing(legacy, f); err != nil {
+			return nil, err
+		}
+	}
+	o := migrate.CompareOptions{Workers: workers}
+	if !quiet {
+		o.Progress = c.stderr
+	}
+	return migrate.PlanImport(ctx, before, name, rels, listing, o)
 }
