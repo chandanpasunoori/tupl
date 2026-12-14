@@ -1,10 +1,12 @@
 # zbar
 
-zbar is relationship-based access control (ReBAC) in the style of Zanzibar and SpiceDB, built for applications with a few thousand users and plenty of traffic. You can embed it as a Go library or, from milestone 2, run it as a server.
+zbar is relationship-based access control (ReBAC) in the style of Zanzibar and SpiceDB, built for applications with a few thousand users and plenty of traffic. You can embed it as a Go library or run it as a server.
+
+Website, docs and a playground in the browser: [chandanpasunoori.github.io/zbar](https://chandanpasunoori.github.io/zbar/).
 
 You describe your types, relations and permissions in a schema, store relationships such as "alice is an editor of the readme", and ask questions such as "can alice edit the readme?".
 
-Status: done are the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API and the Go client, one interface over both; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); the `zbar` CLI, locally and against a server; SDKs for TypeScript, Python, Rust, Java, C, C++ and Zig; and the website, with a playground that runs the engine in the browser. Caveats, expiring relationships, migration tooling and benchmarks at the target size come next.
+Status: done are the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API and the Go client, one interface over both; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); the `zbar` CLI, locally and against a server; SDKs for TypeScript, Python, Rust, Java, C, C++ and Zig; the website, with a playground that runs the engine in the browser and in the `zbar` binary; migration tools (shadow mode, replay, exhaustive compare and a guarded import); and benchmarks at the target size. Caveats and expiring relationships come next.
 
 ## Quick start
 
