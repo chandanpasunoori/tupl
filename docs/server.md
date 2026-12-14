@@ -26,6 +26,8 @@ Authorization: Bearer zbar_...
 
 A failure has an HTTP error status and a body of `{"code":"invalid_argument","message":"..."}`. Ids travel only in JSON bodies, never in URL paths. gRPC clients use the same paths over HTTP/2; the public listener accepts unencrypted HTTP/2 for plaintext gRPC.
 
+**Browsers:** zbar doesn't answer CORS, so a page can call it only on the page's own origin: route `/zbar.v1.*` to zbar in the reverse proxy that serves the page. A browser refuses a page on any other origin at the preflight, before the request reaches zbar. Keep API keys out of pages served to the public: anyone can read them there.
+
 **The client rule:** treat anything except an explicit `RESULT_HAS_PERMISSION` as a denial. That includes `RESULT_UNSPECIFIED`, a value your client doesn't know, a missing field and any error. `allowed` is true exactly when the result is `RESULT_HAS_PERMISSION`.
 
 Services: PermissionsService (Check, BulkCheck, Expand, LookupResources, LookupSubjects), RelationshipsService (WriteRelationships, DeleteRelationships, ReadRelationships, ImportRelationships, ExportRelationships), SchemaService (ReadSchema, WriteSchema, ValidateSchema, DiffSchema) and WatchService (Watch). The protos are in `proto/zbar/v1`.

@@ -1,6 +1,6 @@
 # zbar for TypeScript and JavaScript
 
-A client for a zbar server, over its HTTP/JSON API. No runtime dependencies: it uses the global `fetch`, so it runs on Node 20 and later, Bun, Deno and in browsers. It ships ESM and CommonJS builds with types.
+A client for a zbar server, over its HTTP/JSON API. No runtime dependencies: it uses the global `fetch`, so it runs on Node 20 and later, Bun, Deno and in browsers, where a page reaches zbar on its own origin (see [Browsers](#browsers)). It ships ESM and CommonJS builds with types.
 
 The package isn't published yet; `zbar` is a placeholder name.
 
@@ -24,11 +24,13 @@ await z.write([op.delete(user("alice").as("owner").on("document", "readme")), op
 
 ## Node.js
 
-The same package serves Node.js 20 and later, from TypeScript or JavaScript, as an ES module (`import { Client } from "zbar"`) or as CommonJS (`const { Client } = require("zbar")`). `examples/quickstart.cjs` is the quickstart in CommonJS JavaScript: `ZBAR_URL=... ZBAR_KEY=... node examples/quickstart.cjs`. The tests run both quickstarts against a real server.
+The same package serves Node.js 20 and later, from TypeScript or JavaScript, as an ES module (`import { Client } from "zbar"`) or as CommonJS (`const { Client } = require("zbar")`). `examples/quickstart.cjs` is the quickstart in CommonJS JavaScript: `ZBAR_URL=... ZBAR_KEY=... node examples/quickstart.cjs`. The tests run both quickstarts against a real server, on Node.js, Bun and Deno.
 
-## Keys in browsers
+## Browsers
 
-The client runs in a browser, but **never put an API key in a page served to the public.** Anyone can read it out of the page. Even a check-scope key lets its holder ask any question about anyone's access. Call zbar from your backend, or from internal tools whose users may see the key.
+zbar doesn't answer CORS, so a page can call it only on the page's own origin. Route `/zbar.v1.*` to zbar in the reverse proxy that serves the page, and give the client that origin: `new Client({ url: location.origin, key })`. A browser refuses a page on any other origin at the preflight, before the request reaches zbar. The tests check both in headless Chrome: the quickstart's steps through such a proxy, and the refusal.
+
+**Never put an API key in a page served to the public.** Anyone can read it out of the page. Even a check-scope key lets its holder ask any question about anyone's access. Call zbar from your backend, or from internal tools whose users may see the key.
 
 ## The API
 
@@ -69,3 +71,5 @@ make sdk-ts        # npm ci, both builds, type-check tests and examples, run the
 ```
 
 The tests include the SDK conformance cases (`sdk/conformance/cases`) and the table of error replies (`sdk/conformance/http-errors.json`), run against a real `zbar serve` that `$ZBAR_TESTSERVER` starts. `make sdk-check` sets it; without it, the tests build the helper with `go`.
+
+The examples also run on Bun and Deno, and the browser tests in the installed Chrome, headless with a throwaway profile. All three must be installed, because a skipped run would prove nothing. `ZBAR_BUN`, `ZBAR_DENO` and `ZBAR_CHROME` name other binaries.

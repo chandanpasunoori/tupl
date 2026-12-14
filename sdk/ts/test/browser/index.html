@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>zbar in a browser</title>
+<script>
+  // A script that fails to load or parse reports too, so the test fails at
+  // once with the reason instead of waiting out its timeout.
+  addEventListener("error", (e) => {
+    const message = e.message || `couldn't load ${e.target && e.target.src}`;
+    fetch("./result", { method: "POST", body: JSON.stringify({ out: "", error: { code: "", message } }) });
+  }, true);
+</script>
+<script type="module" src="./page.js"></script>

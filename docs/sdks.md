@@ -1,6 +1,6 @@
 # SDKs
 
-Every SDK has the same concepts and names, idiomatic to its language, and runs the same conformance cases (`sdk/conformance`) against a real server. Go, TypeScript and JavaScript for Node.js, Bun, Deno and browsers ([sdk/ts](../sdk/ts/README.md), as ES modules or CommonJS), Python ([sdk/python](../sdk/python/README.md)), Rust ([sdk/rust](../sdk/rust/README.md)), Java ([sdk/java](../sdk/java/README.md)), C ([sdk/c](../sdk/c/README.md)), and C++ ([sdk/cpp](../sdk/cpp/README.md)) and Zig ([sdk/zig](../sdk/zig/README.md)), both wrappers over C, are done.
+Every SDK has the same concepts and names, idiomatic to its language, and runs the same conformance cases (`sdk/conformance`) against a real server. Go, TypeScript and JavaScript for Node.js, Bun, Deno and browsers ([sdk/ts](../sdk/ts/README.md), as ES modules or CommonJS; a browser page reaches zbar on its own origin), Python ([sdk/python](../sdk/python/README.md)), Rust ([sdk/rust](../sdk/rust/README.md)), Java ([sdk/java](../sdk/java/README.md)), C ([sdk/c](../sdk/c/README.md)), and C++ ([sdk/cpp](../sdk/cpp/README.md)) and Zig ([sdk/zig](../sdk/zig/README.md)), both wrappers over C, are done.
 
 ## Go: one interface, embedded or remote
 

@@ -20,6 +20,9 @@ function build(): string {
 
 export const helper: string = process.env.ZBAR_TESTSERVER || build();
 
+// What the quickstart prints, on every runtime and in a browser.
+export const quickstartOutput = "alice can edit readme: true\nbob can edit readme: false\ncarol can edit readme: false\nbob can view document:readme\n";
+
 export interface Server {
   url: string;
   keys: Record<string, string>;

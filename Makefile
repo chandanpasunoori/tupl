@@ -89,7 +89,8 @@ sdk-python-test: ; cd sdk/python && $(PY_ENV) UV_PROJECT_ENVIRONMENT=.venv-3.12 
 	$(PY_ENV) UV_PROJECT_ENVIRONMENT=.venv-3.12 uv run --locked --no-sync ruff check . && \
 	for v in $(PY_VERSIONS); do $(PY_ENV) UV_PROJECT_ENVIRONMENT=.venv-$$v uv run --locked --no-sync --python $$v pytest -q -p no:cacheprovider || exit 1; done
 # TypeScript: exactly the locked dev dependencies, no install scripts; then
-# both builds, the type check of tests and examples, and the tests.
+# both builds, the type check of tests and examples, and the tests: the
+# examples on Node.js, Bun and Deno, and the browser tests in headless Chrome.
 sdk-ts: ; cd sdk/ts && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && $(MAKE) -s -C ../.. sdk-ts-test
 sdk-ts-test: ; cd sdk/ts && npm run -s build && npm run -s check && npm test
 

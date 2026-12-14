@@ -325,6 +325,7 @@ client drops read_schema's token @@ client/client.go @@ ./client @@ return resp.
 ts client sends the whole timeout in Connect-Timeout-Ms @@ sdk/ts/src/index.ts @@ ts @@ headers.set("Connect-Timeout-Ms", String(ms)); @@ headers.set("Connect-Timeout-Ms", String(this.#s.timeoutMs));
 ts client keeps a trailing slash @@ sdk/ts/src/index.ts @@ ts @@ url: opts.url.replace(/\/+$/, ""), @@ url: opts.url,
 ts client drops readSchema's token @@ sdk/ts/src/index.ts @@ ts @@ return { schema: m.schema ?? "", token: m.readAt ?? "" }; @@ return { schema: m.schema ?? "", token: "" };
+ts client calls fetch unbound, which only browsers refuse @@ sdk/ts/src/index.ts @@ ts @@ fetch: opts.fetch ?? globalThis.fetch.bind(globalThis), @@ fetch: opts.fetch ?? globalThis.fetch,
 py client sends the whole timeout in Connect-Timeout-Ms @@ sdk/python/src/zbar/_client.py @@ py @@ request.headers["Connect-Timeout-Ms"] = str(ms) @@ request.headers["Connect-Timeout-Ms"] = str(math.ceil(self._timeout * 1000))
 py client keeps a trailing slash @@ sdk/python/src/zbar/_client.py @@ py @@ self._url = url.rstrip("/") @@ self._url = url
 py client drops read_schema's token @@ sdk/python/src/zbar/_client.py @@ py @@ return m.get("schema", ""), m.get("readAt", "") @@ return m.get("schema", ""), ""
