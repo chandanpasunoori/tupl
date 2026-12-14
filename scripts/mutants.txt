@@ -564,14 +564,14 @@ lookup trusts the walk without checking @@ eval/lookup.go @@ ./eval @@ 		if res 
 reach indexes subject sets under the wrong key @@ eval/reach.go @@ ./eval @@ u.sets[member{t.Type, t.Relation}] = true @@ u.sets[member{t.Relation, t.Type}] = true
 reach indexes arrows by the arrow's own type @@ eval/reach.go @@ ./eval @@ k := member{t.Type, e.Right} @@ k := member{d.Name, e.Right}
 replay controls against the source itself @@ migrate/replay.go @@ ./migrate @@ 	ctrl, err := src.stripped(ctx) @@ 	ctrl, err := src, error(nil)
-replay ignores a failed control @@ migrate/replay.go @@ ./migrate @@ 	case rep.Control.Found != rep.Control.Expected: @@ 	case false:
+replay ignores a failed control @@ migrate/replay.go @@ ./migrate @@ 	case ctrlRep.Differ != rep.Control.Expected || denies != rep.Control.Expected || allows != 0 || ctrlRep.Errors != 0: @@ 	case false:
 replay passes with no allowed record @@ migrate/replay.go @@ ./migrate @@ 	case rep.Control.Expected == 0: @@ 	case false:
 replay never cross-checks @@ migrate/replay.go @@ ./migrate @@ 		if src.Server != nil && o.CrossCheck > 0 { @@ 		if false {
 cross-check ignores disagreements @@ migrate/replay.go @@ ./migrate @@ 		if first != nil { @@ 		if false {
 snapshot from a server drops a relationship @@ migrate/source.go @@ ./migrate @@ text, slicePairs(rels)) @@ text, slicePairs(rels[1:]))
 stripped control keeps the relationships @@ migrate/source.go @@ ./migrate @@ return Snapshot(ctx, s.Name+", stripped", schema.Format(f), slicePairs(nil)) @@ return Snapshot(ctx, s.Name+", stripped", schema.Format(f), slicePairs(s.rels))
 compare controls against B itself @@ migrate/compare.go @@ ./migrate @@ 	ctrl, err := strip(b, ctx) @@ 	ctrl, err := b, error(nil)
-compare ignores a failed control @@ migrate/compare.go @@ ./migrate @@ 	case rep.Control.Found != rep.Control.Expected: @@ 	case false:
+compare ignores a failed control @@ migrate/compare.go @@ ./migrate @@ 	case ctrlRep.Differ != rep.Control.Expected || onlyA != rep.Control.Expected || onlyB != 0 || ctrlErrors != 0: @@ 	case false:
 compare passes when A allows nothing @@ migrate/compare.go @@ ./migrate @@ 	case rep.Control.Expected == 0: @@ 	case false:
 compare forgets the unseen subjects @@ migrate/compare.go @@ ./migrate @@ 		set[tuple.Subject{Type: typ, ID: id}] = true @@ 		_ = id
 compare drops what only B allows @@ migrate/compare.go @@ ./migrate @@ 			g.add(OnlyB, k.obj.Type @@ 			_ = g.add<NL><TAB><TAB><TAB>g.add(OnlyA, k.obj.Type
@@ -579,3 +579,6 @@ records take any decision @@ migrate/records.go @@ ./migrate @@ 	case "deny": @@
 records take unknown JSON fields @@ migrate/records.go @@ ./migrate @@ 	d.DisallowUnknownFields() @@ 	_ = d
 reach never hits its work limit @@ eval/reach.go @@ ./eval @@ if len(seen) > reachWork*e.opts.MaxWork { @@ if false && len(seen) > reachWork*e.opts.MaxWork {
 reach stops one node early @@ eval/reach.go @@ ./eval @@ if len(seen) > reachWork*e.opts.MaxWork { @@ if len(seen) >= reachWork*e.opts.MaxWork {
+compare counts A-only access as agreeing @@ migrate/compare.go @@ ./migrate @@ 			out.differ++<NL><TAB><TAB><TAB>g.add(OnlyA, k.obj.Type, k.perm, why(x, req, true), why(y, req, false), ex) @@ 			out.agree++
+replay drops zbar_denies differences @@ migrate/replay.go @@ ./migrate @@ 	case zbar.ZbarDenies:<NL><TAB><TAB>rep.Differ++<NL><TAB><TAB>g.add(ZbarDenies, typ, perm, why(), "", ex) @@ 	case zbar.ZbarDenies:<NL><TAB><TAB>rep.Agree++
+listing ignores the permission scope @@ migrate/compare.go @@ ./migrate @@ 			if scope[pair{obj.Type, perm}] { @@ 			if true {

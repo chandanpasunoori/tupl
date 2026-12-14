@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"example.com/zbar/datastore"
 	"example.com/zbar/eval"
 	"example.com/zbar/tuple"
 )
@@ -112,6 +111,11 @@ func Compare(ctx context.Context, a, b *Source, o CompareOptions) (*Report, erro
 		return nil, err
 	}
 	g := newGroups(o.Examples)
+	// The control is tallied through exactly the code that builds the
+	// report, into a report of its own, so that a fault in counting or
+	// grouping differences fails the control too.
+	ctrlRep, cg := &Report{}, newGroups(0)
+	ctrlErrors := 0
 	start, shown := time.Now(), time.Now()
 	// Subjects are independent: workers compare a window of them at a
 	// time, and their outcomes are merged in subject order, so the report
@@ -127,13 +131,13 @@ func Compare(ctx context.Context, a, b *Source, o CompareOptions) (*Report, erro
 			fmt.Fprintf(o.Progress, "compare: %d of %d subjects, %s\n", lo, len(subs), time.Since(start).Round(time.Second))
 		}
 		part := subs[lo:min(lo+window, len(subs))]
-		outs := make([]*outcome, len(part))
+		outs := make([][2]*outcome, len(part))
 		next := make(chan int)
 		var wg sync.WaitGroup
 		for range workers {
 			wg.Go(func() {
 				for i := range next {
-					outs[i] = compareSubject(ctx, a, b, ctrl, part[i], scope)
+					outs[i] = compareSubject(ctx, a, b, ctrl, part[i], scope, o.Examples)
 				}
 			})
 		}
@@ -143,91 +147,112 @@ func Compare(ctx context.Context, a, b *Source, o CompareOptions) (*Report, erro
 		close(next)
 		wg.Wait()
 		for _, out := range outs {
-			if out.err != nil {
-				return nil, out.err
+			real, control := out[0], out[1]
+			if real.err != nil {
+				return nil, real.err
 			}
-			rep.AllowedA += out.allowedA
-			rep.AllowedB += out.allowedB
-			rep.Control.Expected += out.allowedA
-			rep.Control.Found += out.ctrlFound
-			rep.Total += out.total
-			rep.Agree += out.agree
-			rep.Errors += out.errors
-			for _, d := range out.items {
-				if d.direction != Failed {
-					rep.Differ++
-				}
-				g.add(d.direction, d.typ, d.perm, d.cause, d.denial, d.ex)
-			}
+			merge(rep, g, real)
+			merge(ctrlRep, cg, control)
+			ctrlErrors += control.errorsB
 		}
 	}
 	rep.Groups = g.sorted()
+	ctrlRep.Groups = cg.sorted()
+	rep.Control.Expected = rep.AllowedA
+	rep.Control.Found = ctrlRep.Differ
+	onlyA, onlyB := count(ctrlRep, OnlyA), count(ctrlRep, OnlyB)
 	switch {
 	case rep.Control.Expected == 0:
 		return rep, fmt.Errorf("%w: A allows nothing in what is compared, so a working comparison and a broken one look the same", ErrControl)
-	case rep.Control.Found != rep.Control.Expected:
-		return rep, fmt.Errorf("%w: against B with every permission stripped, %d accesses differ, but A allows %d, and exactly those must differ",
-			ErrControl, rep.Control.Found, rep.Control.Expected)
+	case ctrlRep.Differ != rep.Control.Expected || onlyA != rep.Control.Expected || onlyB != 0 || ctrlErrors != 0:
+		return rep, fmt.Errorf("%w: against B with every permission stripped, %d accesses differ (%d that only A allows, %d that only B does, and %d errors), but A allows %d, and exactly those must differ, all of them only in A",
+			ErrControl, ctrlRep.Differ, onlyA, onlyB, ctrlErrors, rep.Control.Expected)
 	}
 	return rep, nil
 }
 
-// outcome is how the two sides and the control compare for one subject.
+// outcome is one subject's comparison of two sides: its counts, and its
+// differences and failures grouped as a report groups them, in the order
+// they were found.
 type outcome struct {
-	allowedA, allowedB, ctrlFound, total, agree, errors int
-	// items are the subject's differences and failures, in order.
-	items []item
-	err   error
+	allowedA, allowedB, total, agree, differ, errorsA, errorsB int
+	groups                                                     []*Group
+	err                                                        error
 }
 
-type item struct {
-	direction, typ, perm, cause, denial string
-	ex                                  Example
-}
-
-// compareSubject compares what a, b and the control allow sub. It words
-// each difference while the sides' evaluators are at hand, and keeps no
-// evaluator, whose memo can be large.
-func compareSubject(ctx context.Context, a, b, ctrl *Source, sub tuple.Subject, scope map[pair]bool) *outcome {
-	out := &outcome{}
+// compareSubject compares what a and b allow sub, and what a and the
+// control do. Both go through collect. It words the real differences while
+// the sides' evaluators are at hand, and keeps no evaluator, whose memo
+// can be large.
+func compareSubject(ctx context.Context, a, b, ctrl *Source, sub tuple.Subject, scope map[pair]bool, examples int) [2]*outcome {
+	fail := func(err error) [2]*outcome { return [2]*outcome{{err: err}, {err: err}} }
 	sa, err := a.side(ctx, sub, scope)
 	if err != nil {
-		return &outcome{err: err}
+		return fail(err)
 	}
 	sb, err := b.side(ctx, sub, scope)
 	if err != nil {
-		return &outcome{err: err}
+		return fail(err)
 	}
 	sc, err := ctrl.side(ctx, sub, scope)
 	if err != nil {
-		return &outcome{err: err}
+		return fail(err)
 	}
-	out.allowedA, out.allowedB = len(sa.allowed), len(sb.allowed)
-	out.ctrlFound = diff(sa.allowed, sc.allowed) + diff(sc.allowed, sa.allowed)
-	for _, f := range []*side{sa, sb} {
-		name := "A"
-		if f == sb {
-			name = "B"
+	return [2]*outcome{collect(ctx, sa, sb, sub, true, examples), collect(ctx, sa, sc, sub, false, 0)}
+}
+
+// collect compares what sides x and y allow sub: every access either
+// allows, and every check that failed. Causes are worded only when
+// explain is set; the control needs none, as they count nothing.
+func collect(ctx context.Context, x, y *side, sub tuple.Subject, explain bool, examples int) *outcome {
+	out := &outcome{allowedA: len(x.allowed), allowedB: len(y.allowed)}
+	g := newGroups(examples)
+	why := func(s *side, req eval.Request, allowed bool) string {
+		if !explain {
+			return ""
+		}
+		return s.why(ctx, req, allowed)
+	}
+	for _, f := range []*side{x, y} {
+		name, n := "A", &out.errorsA
+		if f == y {
+			name, n = "B", &out.errorsB
 		}
 		for _, k := range sortedKeys(f.failed) {
-			out.errors++
-			out.items = append(out.items, item{Failed, k.obj.Type, k.perm, name + ": " + f.failed[k], "", Example{Subject: sub.String(), Resource: k.obj.String()}})
+			*n++
+			g.add(Failed, k.obj.Type, k.perm, name+": "+f.failed[k], "", Example{Subject: sub.String(), Resource: k.obj.String()})
 		}
 	}
-	for _, k := range sortedKeys(union(sa.allowed, sb.allowed)) {
+	for _, k := range sortedKeys(union(x.allowed, y.allowed)) {
 		out.total++
 		ex := Example{Subject: sub.String(), Resource: k.obj.String()}
 		req := eval.Request{Resource: k.obj, Permission: k.perm, Subject: sub}
 		switch {
-		case sa.allowed[k] && sb.allowed[k]:
+		case x.allowed[k] && y.allowed[k]:
 			out.agree++
-		case sa.allowed[k]:
-			out.items = append(out.items, item{OnlyA, k.obj.Type, k.perm, sa.why(ctx, req, true), sb.why(ctx, req, false), ex})
+		case x.allowed[k]:
+			out.differ++
+			g.add(OnlyA, k.obj.Type, k.perm, why(x, req, true), why(y, req, false), ex)
 		default:
-			out.items = append(out.items, item{OnlyB, k.obj.Type, k.perm, sb.why(ctx, req, true), sa.why(ctx, req, false), ex})
+			out.differ++
+			g.add(OnlyB, k.obj.Type, k.perm, why(y, req, true), why(x, req, false), ex)
 		}
 	}
+	out.groups = g.inOrder()
 	return out
+}
+
+// merge adds one subject's outcome to a report and its groups.
+func merge(rep *Report, g *groups, out *outcome) {
+	rep.AllowedA += out.allowedA
+	rep.AllowedB += out.allowedB
+	rep.Total += out.total
+	rep.Agree += out.agree
+	rep.Differ += out.differ
+	rep.Errors += out.errorsA + out.errorsB
+	for _, sg := range out.groups {
+		g.merge(sg)
+	}
 }
 
 // subjectsOf returns the subjects to enumerate, sorted.
@@ -256,8 +281,11 @@ func subjectsOf(srcs ...*Source) []tuple.Subject {
 }
 
 // side finds what s allows sub, within scope. A snapshot checks every
-// candidate its walk back from sub finds; a check refused as invalid, for
-// a subject the permission can never have, is a denial.
+// candidate its walk back from sub finds, and a check that fails counts as
+// a failure. None is refused as invalid: the type and permission are in
+// scope on both sides, the subject is never a wildcard, and a subject whose
+// type the schema lacks is named by none of the relationships, which fit
+// the schema, so the walk finds nothing to check.
 func (s *Source) side(ctx context.Context, sub tuple.Subject, scope map[pair]bool) (*side, error) {
 	out := &side{src: s, allowed: map[access]bool{}, failed: map[access]string{}}
 	if s.listing != nil {
@@ -296,7 +324,6 @@ func (s *Source) side(ctx context.Context, sub tuple.Subject, scope map[pair]boo
 			}
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
-		case errors.Is(err, datastore.ErrInvalid):
 		default:
 			out.failed[c] = errorKind(err)
 		}
@@ -314,16 +341,6 @@ func (s *side) why(ctx context.Context, req eval.Request, allowed bool) string {
 		return "not listed"
 	}
 	return cause(ctx, s.ev, req)
-}
-
-func diff(x, y map[access]bool) int {
-	n := 0
-	for k := range x {
-		if !y[k] {
-			n++
-		}
-	}
-	return n
 }
 
 func union(x, y map[access]bool) map[access]bool {

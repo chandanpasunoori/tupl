@@ -489,3 +489,52 @@ func TestCompareMatchesBruteForce(t *testing.T) {
 		t.Fatalf("only %d cases allowed anything", compared)
 	}
 }
+
+// A listing's pairs outside what is compared count nowhere: one A doesn't
+// have, and the ones Permissions leaves out.
+func TestCompareListingScope(t *testing.T) {
+	ctx := context.Background()
+	a := snapshot(t, "v1", v1)
+	b, err := FromListing("listing", strings.NewReader(`document:solo#view@user:dan
+folder:root#view@user:carol
+document:d#edit@user:fay
+document:x#share@user:ann
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Compare(ctx, a, b, CompareOptions{})
+	if err != nil || rep.AllowedA != 8 || rep.AllowedB != 3 || rep.Agree != 3 || rep.Differ != 5 ||
+		strings.Join(rep.OnlyInB, " ") != "document#share" || len(rep.OnlyInA) != 0 || rep.Control.Expected != 8 {
+		t.Fatalf("all pairs: %v\n%s", err, text(t, rep))
+	}
+	// Of document#view, A allows carol on q3, fay on d and dan on solo.
+	rep, err = Compare(ctx, a, b, CompareOptions{Permissions: []string{"document#view"}})
+	if err != nil || rep.AllowedA != 3 || rep.AllowedB != 1 || rep.Agree != 1 || rep.Differ != 2 || rep.Control.Expected != 3 {
+		t.Fatalf("document#view only: %v\n%s", err, text(t, rep))
+	}
+}
+
+// A subject type only one side has can't be checked on the other. Each
+// side's subjects are denied on the other, worded not_in_schema, and that's
+// a difference, not an error.
+func TestCompareSubjectTypeOnOneSide(t *testing.T) {
+	ctx := context.Background()
+	var persons []string
+	for _, s := range fixture {
+		persons = append(persons, strings.ReplaceAll(s, "user:", "person:"))
+	}
+	b, err := Snapshot(ctx, "person", strings.ReplaceAll(v1, "user", "person"), rels(t, persons))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Compare(ctx, snapshot(t, "v1", v1), b, CompareOptions{})
+	if err != nil || rep.Errors != 0 || rep.AllowedA != 8 || rep.AllowedB != 8 || rep.Differ != 16 || count(rep, OnlyA) != 8 || count(rep, OnlyB) != 8 {
+		t.Fatalf("%v\n%s", err, text(t, rep))
+	}
+	for _, g := range rep.Groups {
+		if g.Denial != "not_in_schema" {
+			t.Fatalf("a denial worded %q, want not_in_schema\n%s", g.Denial, text(t, rep))
+		}
+	}
+}

@@ -87,6 +87,7 @@ type CrossCheck struct {
 type groups struct {
 	examples int
 	byKey    map[[5]string]*Group
+	order    []*Group
 }
 
 func newGroups(examples int) *groups {
@@ -94,16 +95,43 @@ func newGroups(examples int) *groups {
 }
 
 func (g *groups) add(direction, typ, perm, cause, denial string, ex Example) {
-	k := [5]string{direction, typ, perm, cause, denial}
+	g.merge(&Group{Direction: direction, ResourceType: typ, Permission: perm, Cause: cause, Denial: denial, Count: 1, Examples: []Example{ex}})
+}
+
+// merge adds a group's count, and as many of its examples as there's room
+// for, to the group with its key.
+func (g *groups) merge(from *Group) {
+	k := [5]string{from.Direction, from.ResourceType, from.Permission, from.Cause, from.Denial}
 	gr := g.byKey[k]
 	if gr == nil {
-		gr = &Group{Direction: direction, ResourceType: typ, Permission: perm, Cause: cause, Denial: denial, Examples: []Example{}}
+		gr = &Group{Direction: from.Direction, ResourceType: from.ResourceType, Permission: from.Permission, Cause: from.Cause, Denial: from.Denial, Examples: []Example{}}
 		g.byKey[k] = gr
+		g.order = append(g.order, gr)
 	}
-	gr.Count++
-	if len(gr.Examples) < g.examples {
+	gr.Count += from.Count
+	for _, ex := range from.Examples {
+		if len(gr.Examples) == g.examples {
+			break
+		}
 		gr.Examples = append(gr.Examples, ex)
 	}
+}
+
+// inOrder returns the groups in the order they were first added.
+func (g *groups) inOrder() []*Group { return g.order }
+
+// count totals the differences of a report in one direction.
+func count(r *Report, direction string) int {
+	if r == nil {
+		return 0
+	}
+	n := 0
+	for _, g := range r.Groups {
+		if g.Direction == direction {
+			n += g.Count
+		}
+	}
+	return n
 }
 
 // directionOrder puts the differences that widen access first.

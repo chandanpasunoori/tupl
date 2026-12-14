@@ -78,6 +78,10 @@ func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], 
 	}
 	rep := &Report{Kind: "replay", A: o.Name, B: src.Name}
 	g := newGroups(o.Examples)
+	// The control is tallied through exactly the code that builds the
+	// report, into a report of its own, so that a fault in counting or
+	// grouping differences fails the control too.
+	ctrlRep, cg := &Report{}, newGroups(0)
 	rng := rand.New(rand.NewPCG(o.Seed, o.Seed))
 	var sample []sampled
 	var ev, cev *eval.Evaluator
@@ -109,12 +113,13 @@ func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], 
 		allowed := res == eval.Allowed
 		checked++
 
-		cres, cerr := cev.Check(ctx, req)
 		if rec.Allowed {
 			rep.Control.Expected++
 		}
-		if compareOutcome(cerr == nil && cres == eval.Allowed, cerr, rec.Allowed) != zbar.Agree {
-			rep.Control.Found++
+		if cres, err := cev.Check(ctx, req); err != nil {
+			ctrlRep.Errors++
+		} else {
+			tally(ctrlRep, cg, rec, cres == eval.Allowed, func() string { return "" }, ex)
 		}
 
 		if src.Server != nil && o.CrossCheck > 0 {
@@ -125,18 +130,11 @@ func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], 
 			}
 		}
 
-		switch compareOutcome(allowed, nil, rec.Allowed) {
-		case zbar.Agree:
-			rep.Agree++
-		case zbar.ZbarAllows:
-			rep.Differ++
-			g.add(ZbarAllows, req.Resource.Type, req.Permission, cause(ctx, ev, req), "", ex)
-		case zbar.ZbarDenies:
-			rep.Differ++
-			g.add(ZbarDenies, req.Resource.Type, req.Permission, cause(ctx, ev, req), "", ex)
-		}
+		tally(rep, g, rec, allowed, func() string { return cause(ctx, ev, req) }, ex)
 	}
 	rep.Groups = g.sorted()
+	ctrlRep.Groups = cg.sorted()
+	rep.Control.Found = ctrlRep.Differ
 
 	if len(sample) > 0 {
 		rep.CrossCheck = &CrossCheck{Revision: string(src.Token), Sampled: len(sample)}
@@ -167,25 +165,44 @@ func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], 
 		}
 	}
 
+	denies, allows := count(ctrlRep, ZbarDenies), count(ctrlRep, ZbarAllows)
 	switch {
 	case rep.Control.Expected == 0:
 		return rep, fmt.Errorf("%w: no record that zbar could check was allowed by the other system, so a working zbar and an empty one look the same", ErrControl)
-	case rep.Control.Found != rep.Control.Expected:
-		return rep, fmt.Errorf("%w: with every permission stripped, %d records differ, but %d were allowed by the other system, and exactly those must differ",
-			ErrControl, rep.Control.Found, rep.Control.Expected)
+	case ctrlRep.Differ != rep.Control.Expected || denies != rep.Control.Expected || allows != 0 || ctrlRep.Errors != 0:
+		return rep, fmt.Errorf("%w: with every permission stripped, %d records differ (%d where zbar denies, %d where it allows, and %d errors), but %d were allowed by the other system, and exactly those must differ, all where zbar denies",
+			ErrControl, ctrlRep.Differ, denies, allows, ctrlRep.Errors, rep.Control.Expected)
 	}
 	return rep, nil
+}
+
+// tally adds one checked record to a report: zbar's answer, allowed, against
+// the record's. why words zbar's cause, and is called only for a
+// difference.
+func tally(rep *Report, g *groups, rec Record, allowed bool, why func() string, ex Example) {
+	typ, perm := rec.Check.Resource.Type, rec.Check.Permission
+	switch compareOutcome(allowed, nil, rec.Allowed) {
+	case zbar.Agree:
+		rep.Agree++
+	case zbar.ZbarAllows:
+		rep.Differ++
+		g.add(ZbarAllows, typ, perm, why(), "", ex)
+	case zbar.ZbarDenies:
+		rep.Differ++
+		g.add(ZbarDenies, typ, perm, why(), "", ex)
+	}
 }
 
 func request(c zbar.CheckRequest) eval.Request {
 	return eval.Request{Resource: c.Resource, Permission: c.Permission, Subject: c.Subject}
 }
 
-// cause words why ev decided req.
+// cause words why ev decided req; a check that failed, as one refused as
+// invalid on one side, is worded by its kind.
 func cause(ctx context.Context, ev *eval.Evaluator, req eval.Request) string {
 	_, c, _, err := ev.Cause(ctx, req)
 	if err != nil {
-		return "no cause: " + err.Error()
+		return errorKind(err)
 	}
 	return c
 }
