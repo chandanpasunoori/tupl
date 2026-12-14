@@ -1,6 +1,6 @@
 # zbar for TypeScript and JavaScript
 
-A client for a zbar server, over its HTTP/JSON API. No runtime dependencies: it uses the global `fetch`, so it runs on Node 20 and later, Bun, Deno and in browsers, where a page reaches zbar on its own origin (see [Browsers](#browsers)). It ships ESM and CommonJS builds with types.
+A client for a zbar server, over its HTTP/JSON API. No runtime dependencies: it uses the global `fetch`, so it runs on Node 20.3 and later, Bun, Deno and in browsers, where a page reaches zbar on its own origin (see [Browsers](#browsers)). It ships ESM and CommonJS builds with types.
 
 The package isn't published yet; `zbar` is a placeholder name.
 
@@ -24,7 +24,7 @@ await z.write([op.delete(user("alice").as("owner").on("document", "readme")), op
 
 ## Node.js
 
-The same package serves Node.js 20 and later, from TypeScript or JavaScript, as an ES module (`import { Client } from "zbar"`) or as CommonJS (`const { Client } = require("zbar")`). `examples/quickstart.cjs` is the quickstart in CommonJS JavaScript: `ZBAR_URL=... ZBAR_KEY=... node examples/quickstart.cjs`. The tests run both quickstarts against a real server, on Node.js, Bun and Deno.
+The same package serves Node.js 20.3 and later, from TypeScript or JavaScript, as an ES module (`import { Client } from "zbar"`) or as CommonJS (`const { Client } = require("zbar")`). `examples/quickstart.cjs` is the quickstart in CommonJS JavaScript: `ZBAR_URL=... ZBAR_KEY=... node examples/quickstart.cjs`. The tests run both quickstarts against a real server, on Node.js, Bun and Deno.
 
 ## Browsers
 
