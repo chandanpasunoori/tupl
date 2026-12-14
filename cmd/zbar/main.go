@@ -26,6 +26,8 @@ Usage:
   zbar validate [--skip-expected] <file.yaml>...   run validation files: schema, relationships, assertions, expected relations
   zbar schema validate [--strict] <file>...        type-check schema files; --strict fails on warnings
   zbar schema fmt [-w] [--check] [<file>...]       format schema files (stdin when no file is given)
+  zbar replay <records> <source>                   replay another system's decisions against zbar (zbar replay --help)
+  zbar compare <a> <b>                             compare all the access two sources give (zbar compare --help)
 
 Exit status: 0 when everything passes, 1 on any failure, 2 on bad usage.
 
@@ -60,6 +62,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	case "validate":
 		return validate(args[1:], stdout, stderr)
+	case "replay":
+		return cmdReplay(ctx, args[1:], stdin, stdout, stderr)
+	case "compare":
+		return cmdCompare(ctx, args[1:], stdout, stderr)
 	case "schema":
 		if len(args) < 2 {
 			fmt.Fprint(stderr, usage)

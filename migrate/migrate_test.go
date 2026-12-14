@@ -1,0 +1,491 @@
+package migrate
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"math/rand/v2"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"example.com/zbar"
+	"example.com/zbar/client"
+	"example.com/zbar/datastore"
+	"example.com/zbar/datastore/memory"
+	"example.com/zbar/eval"
+	"example.com/zbar/internal/randgen"
+	"example.com/zbar/server"
+	"example.com/zbar/tuple"
+)
+
+const v1 = `definition user {}
+
+definition group {
+	relation member: user | group#member
+}
+
+definition folder {
+	relation viewer: user | group#member
+	relation parent: folder
+	permission view = viewer + parent->view
+}
+
+definition document {
+	relation parent: folder
+	relation viewer: user | group#member
+	relation editor: user
+	relation approved: user
+	relation banned: user
+	relation public: user:*
+	permission edit = editor & approved
+	permission view = (viewer + edit + parent->view) - banned
+}
+`
+
+// v2 drops edit from view, and makes public documents viewable.
+var v2 = strings.Replace(v1, "permission view = (viewer + edit + parent->view) - banned", "permission view = (viewer + parent->view + public) - banned", 1)
+
+var fixture = []string{
+	"group:eng#member@user:carol",
+	"group:eng#member@user:mallory",
+	"folder:root#viewer@group:eng#member",
+	"folder:q#parent@folder:root",
+	"document:q3#parent@folder:q",
+	"document:q3#banned@user:mallory",
+	"document:d#editor@user:erin",
+	"document:d#editor@user:fay",
+	"document:d#approved@user:fay",
+	"document:pub#public@user:*",
+	"document:solo#viewer@user:dan",
+}
+
+// One record for each cause, an error, and agreements; line 9 is JSON, and
+// line 11 names a relation, which the control must deny too.
+const records = `document:q3#view@user:carol deny
+document:q3#view@user:mallory allow
+document:d#view@user:erin allow
+document:solo#view@user:nobody allow
+document:missing#view@user:carol allow
+document:solo#view@user:carol allow
+document:q3#nope@user:carol allow
+document:solo#view@user:dan allow
+{"resource": "document:d", "permission": "view", "subject": "user:fay", "allowed": true}
+document:q3#view@user:dan deny
+document:solo#viewer@user:dan allow
+`
+
+func rels(t *testing.T, ss []string) func(func(tuple.Relationship, error) bool) {
+	t.Helper()
+	var out []tuple.Relationship
+	for _, s := range ss {
+		out = append(out, tuple.MustParse(s))
+	}
+	return slicePairs(out)
+}
+
+func snapshot(t *testing.T, name, text string) *Source {
+	t.Helper()
+	s, err := Snapshot(context.Background(), name, text, rels(t, fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func text(t *testing.T, r *Report) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := r.WriteText(&b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func TestReadRecords(t *testing.T) {
+	var got []string
+	for r, err := range ReadRecords(strings.NewReader(records)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r.Check.String()+" "+map[bool]string{true: "allow", false: "deny"}[r.Allowed])
+	}
+	if len(got) != 11 || got[8] != "document:d#view@user:fay allow" {
+		t.Fatalf("records: %q", got)
+	}
+	for _, c := range []struct{ in, err string }{
+		{"\n// a comment\ndocument:d#view@user:a maybe\n", "line 3: the decision is \"maybe\""},
+		{"document:d#view@user:a\n", "line 1: want resource#permission@subject and allow or deny, got 1 fields"},
+		{"document:d#view@user:a allow extra\n", "line 1: want resource#permission@subject and allow or deny, got 3 fields"},
+		{"document:d#view allow\n", "line 1: "},
+		{"document:d#view@user:* allow\n", "line 1: document:d#view@user:*: the subject is a wildcard"},
+		{`{"resource": "document:d", "permission": "view", "subject": "user:a"}` + "\n", `line 1: no "allowed"`},
+		{`{"resource": "document:d", "permission": "view", "subject": "user:a", "allowed": true, "why": 1}` + "\n", "line 1: bad JSON"},
+		{`{"resource": "document:d", "permission": "view", "subject": "user:a", "allowed": "yes"}` + "\n", "line 1: bad JSON"},
+		{`{"resource": "document:d", "subject": "user:a", "allowed": true}` + "\n", `line 1: want "resource", "permission" and "subject"`},
+		{"document:d#view@user:a allow\n" + strings.Repeat("x", maxLine+1) + "\n", "line 2: "},
+	} {
+		var err error
+		n := 0
+		for _, e := range ReadRecords(strings.NewReader(c.in)) {
+			if e != nil {
+				err = e
+				break
+			}
+			n++
+		}
+		if err == nil || !strings.HasPrefix(err.Error(), c.err) {
+			t.Errorf("%q: got %v after %d records, want an error starting %q", c.in, err, n, c.err)
+		}
+	}
+}
+
+func TestReplay(t *testing.T) {
+	rep, err := Replay(context.Background(), snapshot(t, "fixture", v1), ReadRecords(strings.NewReader(records)), ReplayOptions{Name: "records.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `replayed 11 records of records.txt against fixture: 4 agree, 6 differ, 1 errors
+zbar allows, the records deny: 1
+       1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@group#member > group#member@user
+          e.g. line 1: user:carol document:q3
+zbar denies, the records allow: 5
+       1  document view  excluded document#banned
+          e.g. line 2: user:mallory document:q3
+       1  document view  intersection document#approved
+          e.g. line 3: user:erin document:d
+       1  document view  no_grant
+          e.g. line 6: user:carol document:solo
+       1  document view  unknown_resource
+          e.g. line 5: user:carol document:missing
+       1  document view  unknown_subject
+          e.g. line 4: user:nobody document:solo
+zbar couldn't answer: 1
+       1  document nope  not_in_schema
+          e.g. line 7: user:carol document:q3
+control, every permission stripped: 8 differences, as there must be 8
+`
+	if got := text(t, rep); got != want {
+		t.Fatalf("report:\n%s\nwant:\n%s", got, want)
+	}
+	if rep.CrossCheck != nil {
+		t.Fatal("a cross-check without a server")
+	}
+}
+
+// A comparer that always agrees finds nothing, and the control says so.
+func TestReplayControlCatchesABrokenComparer(t *testing.T) {
+	defer func(f func(bool, error, bool) zbar.Outcome) { compareOutcome = f }(compareOutcome)
+	compareOutcome = func(bool, error, bool) zbar.Outcome { return zbar.Agree }
+	rep, err := Replay(context.Background(), snapshot(t, "fixture", v1), ReadRecords(strings.NewReader(records)), ReplayOptions{})
+	if !errors.Is(err, ErrControl) || rep == nil || rep.Differ != 0 {
+		t.Fatalf("got %v, with %+v", err, rep)
+	}
+	t.Log(err)
+}
+
+// With no allowed records, an empty zbar would agree with every one.
+func TestReplayNeedsAnAllow(t *testing.T) {
+	_, err := Replay(context.Background(), snapshot(t, "fixture", v1),
+		ReadRecords(strings.NewReader("document:q3#view@user:dan deny\ndocument:q3#nope@user:dan allow\n")), ReplayOptions{})
+	if !errors.Is(err, ErrControl) || !strings.Contains(err.Error(), "no record that zbar could check was allowed") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestReplayStopsAtABadLine(t *testing.T) {
+	_, err := Replay(context.Background(), snapshot(t, "fixture", v1),
+		ReadRecords(strings.NewReader("document:solo#view@user:dan allow\ndocument:solo#view@user:dan yes\n")), ReplayOptions{})
+	if err == nil || !strings.HasPrefix(err.Error(), "line 2: ") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A snapshot read from a server is cross-checked there. A snapshot that
+// lost a relationship on the way disagrees with the server, and the replay
+// fails rather than test what won't enforce.
+func TestReplayCrossCheck(t *testing.T) {
+	ctx := context.Background()
+	srv, err := server.New(ctx, server.Config{Datastore: memory.New(), AllowUnauthenticated: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	c := client.New(ts.URL, "")
+	if _, err := c.WriteSchema(ctx, v1); err != nil {
+		t.Fatal(err)
+	}
+	var all []zbar.Relationship
+	for _, s := range fixture {
+		all = append(all, tuple.MustParse(s))
+	}
+	if _, err := c.Grant(ctx, all...); err != nil {
+		t.Fatal(err)
+	}
+	src, err := FromServer(ctx, "test", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Replay(ctx, src, ReadRecords(strings.NewReader(records)), ReplayOptions{CrossCheck: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cc := rep.CrossCheck; cc == nil || cc.Sampled != 10 || cc.Agreed != 10 || cc.Revision != string(src.Token) || src.Token == "" {
+		t.Fatalf("cross-check: %+v, token %q", rep.CrossCheck, src.Token)
+	}
+	if !strings.Contains(text(t, rep), "cross-check on the server at "+string(src.Token)+": 10 of 10 sampled records agree") {
+		t.Fatalf("report:\n%s", text(t, rep))
+	}
+
+	lost := tuple.MustParse("document:solo#viewer@user:dan")
+	if _, err := src.store.Write(ctx, datastore.WriteRequest{Updates: []datastore.Update{{Op: datastore.Delete, Rel: lost}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Replay(ctx, src, ReadRecords(strings.NewReader(records)), ReplayOptions{CrossCheck: 1000})
+	if !errors.Is(err, ErrDisagree) || !strings.Contains(err.Error(), "line 8, document:solo#view@user:dan, is false in the snapshot and true on the server") {
+		t.Fatalf("got %v", err)
+	}
+	t.Log(err)
+}
+
+func TestCompareSchemaChange(t *testing.T) {
+	ctx := context.Background()
+	a := snapshot(t, "v1", v1)
+	b, err := a.WithSchema(ctx, "v2", v2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Compare(ctx, a, b, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `compared v1 (A) with v2 (B) over 9 subjects: A allows 8, B allows 13; 7 agree, 7 differ, 0 errors
+B allows, A denies: 6
+       5  document view  via document#public@user:*; denied: no_grant
+          e.g. user:carol document:pub
+          e.g. user:dan document:pub
+          e.g. user:erin document:pub
+       1  document view  via document#public@user:*; denied: unknown_subject
+          e.g. user:zbar-unseen document:pub
+A allows, B denies: 1
+       1  document view  via (document#editor@user & document#approved@user); denied: no_grant
+          e.g. user:fay document:d
+control, every permission stripped: 8 differences, as there must be 8
+`
+	if got := text(t, rep); got != want {
+		t.Fatalf("report:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The same schema, written differently, gives the same access.
+func TestCompareSameSchema(t *testing.T) {
+	ctx := context.Background()
+	a := snapshot(t, "v1", v1)
+	b, err := a.WithSchema(ctx, "v1 again", strings.ReplaceAll(v1, "\t", "    "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Compare(ctx, a, b, CompareOptions{})
+	if err != nil || rep.Differ != 0 || rep.Agree != 8 || len(rep.Groups) != 0 {
+		t.Fatalf("got %v:\n%s", err, text(t, rep))
+	}
+}
+
+// A listing is complete: what it doesn't list is denied.
+func TestCompareListing(t *testing.T) {
+	ctx := context.Background()
+	a := snapshot(t, "v1", v1)
+	listing := `folder:root#view@user:carol
+folder:q#view@user:carol
+document:q3#view@user:carol
+folder:root#view@user:mallory
+folder:q#view@user:mallory
+document:d#edit@user:fay
+document:d#view@user:fay
+document:solo#view@user:dan
+`
+	same, err := FromListing("listing", strings.NewReader(listing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Compare(ctx, a, same, CompareOptions{})
+	if err != nil || rep.Differ != 0 || rep.Agree != 8 {
+		t.Fatalf("got %v:\n%s", err, text(t, rep))
+	}
+	// One access missing, one too many.
+	other := strings.Replace(listing, "document:solo#view@user:dan\n", "document:solo#view@user:erin\n", 1)
+	b, err := FromListing("other", strings.NewReader(other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err = Compare(ctx, a, b, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `compared v1 (A) with other (B) over 9 subjects: A allows 8, B allows 8; 7 agree, 2 differ, 0 errors
+B allows, A denies: 1
+       1  document view  listed; denied: no_grant
+          e.g. user:erin document:solo
+A allows, B denies: 1
+       1  document view  via document#viewer@user; denied: not listed
+          e.g. user:dan document:solo
+control, every permission stripped: 8 differences, as there must be 8
+`
+	if got := text(t, rep); got != want {
+		t.Fatalf("report:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A control that strips nothing finds no differences, and fails.
+func TestCompareControlCatchesABrokenStrip(t *testing.T) {
+	defer func(f func(*Source, context.Context) (*Source, error)) { strip = f }(strip)
+	strip = func(s *Source, _ context.Context) (*Source, error) { return s, nil }
+	a := snapshot(t, "v1", v1)
+	rep, err := Compare(context.Background(), a, a, CompareOptions{})
+	if !errors.Is(err, ErrControl) || rep == nil || rep.Control.Found != 0 || rep.Control.Expected != 8 {
+		t.Fatalf("got %v, with %+v", err, rep)
+	}
+	t.Log(err)
+}
+
+// The report is byte for byte the same whatever the number of workers, on
+// random schemas with differences in both directions.
+func TestCompareWorkers(t *testing.T) {
+	ctx := context.Background()
+	tried := 0
+	for i := range 40 {
+		seed := uint64(1000 + i)
+		ca := randgen.New(rand.New(rand.NewPCG(seed, seed)))
+		a, err := Snapshot(ctx, "a", ca.Text, slicePairs(ca.Rels))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// B drops a third of A's relationships, so the two differ.
+		var some []tuple.Relationship
+		for j, r := range ca.Rels {
+			if j%3 != 0 {
+				some = append(some, r)
+			}
+		}
+		b, err := Snapshot(ctx, "b", ca.Text, slicePairs(some))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reports []string
+		for _, n := range []int{1, 8} {
+			rep, err := Compare(ctx, a, b, CompareOptions{Workers: n, Examples: 1000})
+			if errors.Is(err, ErrControl) && rep.AllowedA == 0 {
+				break
+			}
+			if err != nil {
+				t.Fatalf("seed %d, %d workers: %v", seed, n, err)
+			}
+			var j bytes.Buffer
+			if err := rep.WriteJSON(&j); err != nil {
+				t.Fatal(err)
+			}
+			reports = append(reports, text(t, rep)+j.String())
+		}
+		if len(reports) < 2 {
+			continue
+		}
+		tried++
+		if reports[0] != reports[1] {
+			t.Fatalf("seed %d: 1 worker and 8 workers differ:\n%s\n---\n%s", seed, reports[0], reports[1])
+		}
+	}
+	if tried < 25 {
+		t.Fatalf("only %d cases compared", tried)
+	}
+}
+
+func TestCompareNeedsAccess(t *testing.T) {
+	ctx := context.Background()
+	empty, err := Snapshot(ctx, "empty", v1, slicePairs(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Compare(ctx, empty, snapshot(t, "v1", v1), CompareOptions{})
+	if !errors.Is(err, ErrControl) || !strings.Contains(err.Error(), "A allows nothing") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestComparePermissionsOption(t *testing.T) {
+	ctx := context.Background()
+	a := snapshot(t, "v1", v1)
+	b, err := a.WithSchema(ctx, "v2", v2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Compare(ctx, a, b, CompareOptions{Permissions: []string{"folder#view"}})
+	if err != nil || rep.Differ != 0 || rep.AllowedA != 4 {
+		t.Fatalf("got %v:\n%s", err, text(t, rep))
+	}
+	if _, err := Compare(ctx, a, b, CompareOptions{Permissions: []string{"folder#edit"}}); err == nil {
+		t.Fatal("a pair neither side has was accepted")
+	}
+}
+
+// On random schemas, Compare finds exactly what checking every subject it
+// enumerates against every object and permission finds: A against itself
+// differs nowhere, and against itself stripped differs everywhere A allows.
+func TestCompareMatchesBruteForce(t *testing.T) {
+	ctx := context.Background()
+	compared, empty := 0, 0
+	for i := range 150 {
+		seed := uint64(i + 1)
+		c := randgen.New(rand.New(rand.NewPCG(seed, seed)))
+		a, err := Snapshot(ctx, "a", c.Text, slicePairs(c.Rels))
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		allowed, failed := 0, 0
+		for _, sub := range subjectsOf(a) {
+			ev, err := a.evaluator(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range a.permissions() {
+				for _, obj := range c.Objects() {
+					if obj.Type != p.typ {
+						continue
+					}
+					res, err := ev.Check(ctx, eval.Request{Resource: obj, Permission: p.perm, Subject: sub})
+					switch {
+					case errors.Is(err, datastore.ErrInvalid):
+					case err != nil:
+						failed++
+					case res == eval.Allowed:
+						allowed++
+					}
+				}
+			}
+		}
+		rep, err := Compare(ctx, a, a, CompareOptions{})
+		if allowed == 0 {
+			if !errors.Is(err, ErrControl) {
+				t.Fatalf("seed %d: nothing is allowed, but the control passed: %v", seed, err)
+			}
+			empty++
+			continue
+		}
+		if err != nil || rep.AllowedA != allowed || rep.AllowedB != allowed || rep.Differ != 0 || rep.Errors != 2*failed {
+			t.Fatalf("seed %d: %v; brute force allows %d and fails %d\n%s\n%s", seed, err, allowed, failed, c.Text, text(t, rep))
+		}
+		stripped, err := a.stripped(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, err = Compare(ctx, a, stripped, CompareOptions{})
+		if err != nil || rep.Differ != allowed || rep.AllowedB != 0 {
+			t.Fatalf("seed %d: against itself stripped: %v\n%s", seed, err, text(t, rep))
+		}
+		compared++
+	}
+	t.Logf("%d cases compared, %d allowed nothing", compared, empty)
+	if compared < 100 {
+		t.Fatalf("only %d cases allowed anything", compared)
+	}
+}

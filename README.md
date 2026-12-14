@@ -103,6 +103,8 @@ zbar expand document:readme view
 zbar rel read document:readme          # or --subject user:alice
 zbar rel delete --where document --subject user:alice --dry-run
 zbar rel export > backup.txt
+zbar replay decisions.txt server       # the old system's decisions against zbar; exit 1 on a difference
+zbar compare server server --b-schema new.zed   # every access a schema change would change
 ```
 
 ## Running it in containers
@@ -115,6 +117,7 @@ zbar rel export > backup.txt
 - [Server](docs/server.md): the API over HTTP/JSON and gRPC, consistency, API keys, limits, metrics, decision logs, configuration.
 - [Datastores](docs/datastore.md): the backend contract, the backends, benchmarks, and testing against PostgreSQL.
 - [SDKs](docs/sdks.md): the API every SDK shares, the rules they all follow (deny unless explicit, retries, timeouts, keys), and the Go client.
+- [Migrating to zbar](docs/migration.md): shadow mode, replaying the old system's decisions, and comparing all the access two sources give.
 - [Compared with SpiceDB and OpenFGA](docs/comparison.md): what each does today, and what zbar doesn't have yet.
 
 ## Development

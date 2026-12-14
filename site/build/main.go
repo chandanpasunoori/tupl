@@ -62,6 +62,7 @@ var docs = []doc{
 	{"docs/schema.md", "docs/schema/", "Schema language", "Reference"},
 	{"docs/server.md", "docs/server/", "Server", "Reference"},
 	{"docs/datastore.md", "docs/datastores/", "Datastores", "Reference"},
+	{"docs/migration.md", "docs/migration/", "Migrating to zbar", "Reference"},
 	{"docs/comparison.md", "docs/comparison/", "Compared with others", "Reference"},
 	{"docs/sdks.md", "docs/sdks/", "SDKs and Go", "SDKs"},
 	{"sdk/ts/README.md", "docs/sdks/ts/", "TypeScript", "SDKs"},

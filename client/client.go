@@ -436,6 +436,35 @@ func (c *Client) Expand(ctx context.Context, typ, id, rel string) (*zbar.Tree, e
 	return treeIn(resp.Msg.GetTree()), nil
 }
 
+// Export calls fn with every relationship at one revision, the view's, and
+// returns that revision's token, or "" when there are no relationships. It
+// needs a read key. It isn't retried, and only ctx bounds it, as an export
+// of a large store takes a while.
+func (c *Client) Export(ctx context.Context, fn func(zbar.Relationship) error) (zbar.Token, error) {
+	if c.bad != nil {
+		return "", c.bad
+	}
+	stream, err := c.rels.ExportRelationships(ctx, connect.NewRequest(&zbarv1.ExportRelationshipsRequest{Consistency: consistencyPB(c.cons)}))
+	if err != nil {
+		return "", toError(err)
+	}
+	defer func() { _ = stream.Close() }()
+	var tok zbar.Token
+	for stream.Receive() {
+		m := stream.Msg()
+		tok = zbar.Token(m.GetReadAt())
+		for _, r := range m.GetRelationships() {
+			if err := fn(relationshipIn(r)); err != nil {
+				return "", err
+			}
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return "", toError(err)
+	}
+	return tok, nil
+}
+
 // ReadSchema returns the schema's text and the token it was read at.
 func (c *Client) ReadSchema(ctx context.Context) (string, zbar.Token, error) {
 	var resp *connect.Response[zbarv1.ReadSchemaResponse]

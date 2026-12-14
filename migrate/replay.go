@@ -1,0 +1,206 @@
+package migrate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"iter"
+	"math/rand/v2"
+
+	"example.com/zbar"
+	"example.com/zbar/datastore"
+	"example.com/zbar/eval"
+)
+
+var (
+	// ErrControl means the control run didn't find the differences it must:
+	// the comparison couldn't have failed, so its report proves nothing.
+	ErrControl = errors.New("the control failed")
+	// ErrDisagree means the server a snapshot was read from answered some
+	// sampled records differently from the snapshot.
+	ErrDisagree = errors.New("the snapshot and the server disagree")
+)
+
+// compareOutcome compares zbar's answer with a record's. Tests replace it
+// with a broken one, which the control must catch.
+var compareOutcome = zbar.CompareOutcome
+
+// refresh is how many checks one evaluator answers before a new one is
+// made, which bounds its memo.
+const refresh = 1000
+
+// crossBatch is how many records one cross-check request carries.
+const crossBatch = 100
+
+// ReplayOptions control Replay.
+type ReplayOptions struct {
+	// Name names the records in the report.
+	Name string
+	// Examples is how many examples each group keeps. Default 3.
+	Examples int
+	// CrossCheck is how many checked records, drawn at random, are checked
+	// on the server a snapshot was read from as well, at its revision.
+	// Default 100; negative for none. Other sources have no server.
+	CrossCheck int
+	// Seed seeds that draw.
+	Seed uint64
+}
+
+type sampled struct {
+	rec     Record
+	allowed bool
+}
+
+// Replay checks each record against src, a snapshot, and reports where
+// zbar's answer differs from the record's, grouped by cause. Records are
+// read as they come, never all at once.
+//
+// The control always runs with it: the same records against src with
+// every permission stripped, where every record the other system allowed
+// must differ, and no other. It fails, with ErrControl, when they don't,
+// and when no record that zbar could check was allowed, since then a
+// working zbar and an empty one look the same. A cross-check that
+// disagrees fails with ErrDisagree. Either way the report is returned
+// too, but it proves nothing.
+func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], o ReplayOptions) (*Report, error) {
+	if src.listing != nil {
+		return nil, fmt.Errorf("%s is a listing; replay needs a schema and relationships", src.Name)
+	}
+	if o.Examples == 0 {
+		o.Examples = 3
+	}
+	if o.CrossCheck == 0 {
+		o.CrossCheck = 100
+	}
+	ctrl, err := src.stripped(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rep := &Report{Kind: "replay", A: o.Name, B: src.Name}
+	g := newGroups(o.Examples)
+	rng := rand.New(rand.NewPCG(o.Seed, o.Seed))
+	var sample []sampled
+	var ev, cev *eval.Evaluator
+	checked := 0
+	for rec, err := range records {
+		if err != nil {
+			return nil, err
+		}
+		if rep.Total%refresh == 0 {
+			if ev, err = src.evaluator(ctx); err != nil {
+				return nil, err
+			}
+			if cev, err = ctrl.evaluator(ctx); err != nil {
+				return nil, err
+			}
+		}
+		rep.Total++
+		req := request(rec.Check)
+		ex := Example{Line: rec.Line, Subject: req.Subject.String(), Resource: req.Resource.String()}
+		res, err := ev.Check(ctx, req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			rep.Errors++
+			g.add(Failed, req.Resource.Type, req.Permission, errorKind(err), "", ex)
+			continue
+		}
+		allowed := res == eval.Allowed
+		checked++
+
+		cres, cerr := cev.Check(ctx, req)
+		if rec.Allowed {
+			rep.Control.Expected++
+		}
+		if compareOutcome(cerr == nil && cres == eval.Allowed, cerr, rec.Allowed) != zbar.Agree {
+			rep.Control.Found++
+		}
+
+		if src.Server != nil && o.CrossCheck > 0 {
+			if len(sample) < o.CrossCheck {
+				sample = append(sample, sampled{rec, allowed})
+			} else if j := rng.IntN(checked); j < o.CrossCheck {
+				sample[j] = sampled{rec, allowed}
+			}
+		}
+
+		switch compareOutcome(allowed, nil, rec.Allowed) {
+		case zbar.Agree:
+			rep.Agree++
+		case zbar.ZbarAllows:
+			rep.Differ++
+			g.add(ZbarAllows, req.Resource.Type, req.Permission, cause(ctx, ev, req), "", ex)
+		case zbar.ZbarDenies:
+			rep.Differ++
+			g.add(ZbarDenies, req.Resource.Type, req.Permission, cause(ctx, ev, req), "", ex)
+		}
+	}
+	rep.Groups = g.sorted()
+
+	if len(sample) > 0 {
+		rep.CrossCheck = &CrossCheck{Revision: string(src.Token), Sampled: len(sample)}
+		view := src.Server.Using(zbar.Exact(src.Token))
+		var first *sampled
+		for start := 0; start < len(sample); start += crossBatch {
+			part := sample[start:min(start+crossBatch, len(sample))]
+			reqs := make([]zbar.CheckRequest, len(part))
+			for i, s := range part {
+				reqs[i] = s.rec.Check
+			}
+			got, err := view.CheckAll(ctx, reqs...)
+			if err != nil {
+				return rep, fmt.Errorf("cross-checking on the server: %w", err)
+			}
+			for i, s := range part {
+				if got[i] == s.allowed {
+					rep.CrossCheck.Agreed++
+				} else if first == nil {
+					first = &part[i]
+				}
+			}
+		}
+		if first != nil {
+			return rep, fmt.Errorf("%w: %d of %d sampled records differ; line %d, %s, is %v in the snapshot and %v on the server",
+				ErrDisagree, rep.CrossCheck.Sampled-rep.CrossCheck.Agreed, rep.CrossCheck.Sampled,
+				first.rec.Line, first.rec.Check, first.allowed, !first.allowed)
+		}
+	}
+
+	switch {
+	case rep.Control.Expected == 0:
+		return rep, fmt.Errorf("%w: no record that zbar could check was allowed by the other system, so a working zbar and an empty one look the same", ErrControl)
+	case rep.Control.Found != rep.Control.Expected:
+		return rep, fmt.Errorf("%w: with every permission stripped, %d records differ, but %d were allowed by the other system, and exactly those must differ",
+			ErrControl, rep.Control.Found, rep.Control.Expected)
+	}
+	return rep, nil
+}
+
+func request(c zbar.CheckRequest) eval.Request {
+	return eval.Request{Resource: c.Resource, Permission: c.Permission, Subject: c.Subject}
+}
+
+// cause words why ev decided req.
+func cause(ctx context.Context, ev *eval.Evaluator, req eval.Request) string {
+	_, c, _, err := ev.Cause(ctx, req)
+	if err != nil {
+		return "no cause: " + err.Error()
+	}
+	return c
+}
+
+// errorKind names an error zbar gave instead of an answer.
+func errorKind(err error) string {
+	switch {
+	case errors.Is(err, datastore.ErrInvalid):
+		return "not_in_schema"
+	case errors.Is(err, eval.ErrCycle):
+		return "cycle"
+	case errors.Is(err, eval.ErrMaxWork):
+		return "max_work"
+	case errors.Is(err, eval.ErrMaxDepth):
+		return "max_depth"
+	}
+	return "error: " + err.Error()
+}
