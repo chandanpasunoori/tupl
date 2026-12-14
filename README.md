@@ -119,6 +119,7 @@ zbar playground model.yaml             # the browser playground, opened with a v
 - [Server](docs/server.md): the API over HTTP/JSON and gRPC, consistency, API keys, limits, metrics, decision logs, configuration.
 - [Datastores](docs/datastore.md): the backend contract, the backends, benchmarks, and testing against PostgreSQL.
 - [SDKs](docs/sdks.md): the API every SDK shares, the rules they all follow (deny unless explicit, retries, timeouts, keys), and the Go client.
+- [Benchmarks](docs/benchmarks.md): Check, cached and cold, and Lookup on every datastore at the target size, and compare's run time.
 - [Migrating to zbar](docs/migration.md): shadow mode, replaying the old system's decisions, and comparing all the access two sources give.
 - [Compared with SpiceDB and OpenFGA](docs/comparison.md): what each does today, and what zbar doesn't have yet.
 

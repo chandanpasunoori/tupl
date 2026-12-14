@@ -117,6 +117,11 @@ zbar: site ; go build -tags playground -o bin/zbar ./cmd/zbar
 site-check: zbar ; go test -count=1 ./site/... && go test -count=1 -tags playground ./internal/playground ./server ./cmd/zbar && \
 	ZBAR_BIN=$(CURDIR)/bin/zbar node --test site/test/engine.test.mjs site/test/e2e.test.mjs
 
+# Benchmarks at the target size on every datastore (scripts/bench), with
+# throwaway databases. The report goes to stdout; docs/benchmarks.md holds
+# the last one published, with its machine and commit.
+bench: dbs-start ; $(TEST_ENV) go run ./scripts/bench -lookups 20; s=$$?; $(MAKE) -s dbs-stop; exit $$s
+
 check: ; go mod tidy -diff && golangci-lint fmt --diff ./... && go vet ./... && golangci-lint run ./... && buf lint && $(MAKE) -s breaking && $(MAKE) -s gen-check && go build ./... && $(MAKE) -s test-all && $(MAKE) -s sdk-check && $(MAKE) -s site-check
 
-.PHONY: site zbar site-check sdk-bin sdk-check sdk-c sdk-cpp sdk-zig sdk-ts sdk-ts-test sdk-python sdk-python-test sdk-rust sdk-rust-test sdk-java breaking fmt tidy lint build test test-all fuzz mutants generate gen-check check pg-start pg-stop pg-dsn mongo-start mongo-stop redis-start redis-stop dbs-start dbs-stop
+.PHONY: bench site zbar site-check sdk-bin sdk-check sdk-c sdk-cpp sdk-zig sdk-ts sdk-ts-test sdk-python sdk-python-test sdk-rust sdk-rust-test sdk-java breaking fmt tidy lint build test test-all fuzz mutants generate gen-check check pg-start pg-stop pg-dsn mongo-start mongo-stop redis-start redis-stop dbs-start dbs-stop
