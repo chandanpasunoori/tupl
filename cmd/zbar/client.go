@@ -17,6 +17,7 @@ import (
 	zbarv1 "example.com/zbar/gen/zbar/v1"
 	"example.com/zbar/gen/zbar/v1/zbarv1connect"
 	"example.com/zbar/migrate"
+	"example.com/zbar/schema"
 	"example.com/zbar/tuple"
 )
 
@@ -421,7 +422,13 @@ func writeOrphans(w io.Writer, os []*zbarv1.Orphans) {
 	}
 }
 
-const importBatch = 1000
+// importBatch is how many relationships one import request carries, and
+// afterBatch, if set, is called after each: tests use them to stop an
+// import partway.
+var (
+	importBatch = 1000
+	afterBatch  func(batches int) error
+)
 
 func cmdRel(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -568,10 +575,14 @@ func cmdRel(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 				return 1
 			}
 		}
+		ordered, err := c.importOrder(ctx, rels)
+		if err != nil {
+			return c.fail(err)
+		}
 		total := 0
-		for start := 0; start < len(rels); start += importBatch {
+		for start, n := 0, 1; start < len(ordered); start, n = start+importBatch, n+1 {
 			req := &zbarv1.ImportRelationshipsRequest{}
-			for _, s := range rels[start:min(start+importBatch, len(rels))] {
+			for _, s := range ordered[start:min(start+importBatch, len(ordered))] {
 				r, err := relPB(s)
 				if err != nil {
 					return c.fail(err)
@@ -579,6 +590,9 @@ func cmdRel(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 				req.Relationships = append(req.Relationships, r)
 			}
 			resp, err := c.rels.ImportRelationships(ctx, connect.NewRequest(req))
+			if err == nil && afterBatch != nil {
+				err = afterBatch(n)
+			}
 			if err != nil {
 				return c.fail(fmt.Errorf("after %d imported: %w", total, err))
 			}
@@ -639,4 +653,30 @@ func (c *client) planImport(ctx context.Context, name string, lines []string, le
 		o.Progress = c.stderr
 	}
 	return migrate.PlanImport(ctx, before, name, rels, listing, o)
+}
+
+// importOrder puts first the relationships that can take access away (see
+// migrate.ImportOrder), so that a run stopped partway never leaves access
+// the finished import wouldn't give, once they are written.
+func (c *client) importOrder(ctx context.Context, lines []string) ([]string, error) {
+	resp, err := c.schema.ReadSchema(ctx, connect.NewRequest(&zbarv1.ReadSchemaRequest{Consistency: c.cons()}))
+	if err != nil {
+		return nil, fmt.Errorf("reading the schema to order the import: %w", err)
+	}
+	s, err := schema.Load(resp.Msg.GetSchema())
+	if err != nil {
+		return nil, err
+	}
+	rels := make([]tuple.Relationship, len(lines))
+	for i, line := range lines {
+		if rels[i], err = tuple.Parse(line); err != nil {
+			return nil, fmt.Errorf("relationship %d: %w", i+1, err)
+		}
+	}
+	ordered, _ := migrate.ImportOrder(s, rels)
+	out := make([]string, len(ordered))
+	for i, r := range ordered {
+		out[i] = r.String()
+	}
+	return out, nil
 }

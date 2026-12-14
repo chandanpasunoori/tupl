@@ -48,7 +48,11 @@ Subjects are compared in parallel (`-j`, one per CPU by default), and the report
 
 ## Importing and backfilling
 
-`zbar rel import` writes relationships in batches. Each is written as a touch, so a rerun, after an interruption say, writes nothing twice and ends in the same state. Before writing a translation of the old system's grants, plan it:
+`zbar rel import` writes relationships in batches of 1,000. Each is written as a touch, so a rerun, after an interruption say, writes nothing twice and ends in the same state. An import that fits in one batch is written at once.
+
+A larger one passes through states in between, so the import orders its writes. First come the relationships that can take access away: those whose relation feeds the subtracted side of an exclusion, directly or through the permissions, arrows and subject sets that side uses, such as bans. Then come the rest, each part in file order. Once the first part is written, every state on the way is a subset of the end state. A run stopped there, by a failure or Ctrl-C, never gives access the finished import wouldn't, and a rerun completes it. While the first part is being written, states can still differ from both ends: a relationship in it may also grant access, and an exclusion nested in a subtracted side reverses again. A first part of up to 1,000 relationships is a single batch, so it has no state in between.
+
+Before writing a translation of the old system's grants, plan it:
 
 ```
 zbar rel import translated.txt --dry-run                         # what it would give and take away
@@ -56,7 +60,7 @@ zbar rel import translated.txt --legacy old-system.txt           # refuse if any
 zbar rel import translated.txt --legacy old-system.txt --allow-widening
 ```
 
-A plan reads the server's schema and relationships at one revision and applies the file in memory, writing nothing. It reports the relationships that are new and those already stored, then the access the import gives and the access it takes away, grouped by cause as in compare. An import can take access away: a new relationship in the subtracted side of an exclusion does that.
+A plan reads the server's schema and relationships at one revision and applies the file in memory, writing nothing. It reports the relationships that are new and those already stored, counting a repeated line once. Then it reports the access the import gives and the access it takes away, grouped by cause as in compare, and any check zbar couldn't answer, such as an undefined one in a cycle. A check like that denies when it happens, so it doesn't refuse an import, but the plan always shows it. An import can take access away: a new relationship in the subtracted side of an exclusion does that.
 
 `--legacy` names a listing of all the access the old system allows, as for compare. The whole store after the import is compared with it, for the types and permissions it mentions. Anything zbar would allow that the listing doesn't is **widening**, and the import is refused, writing nothing, with exit status 1. Widening is never silent:
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -209,5 +210,57 @@ func TestImportGuard(t *testing.T) {
 	}
 	if code, out, _ := rel(more); code != 0 || !strings.Contains(out, "imported 1") {
 		t.Fatalf("a plain import: exit %d\n%s", code, out)
+	}
+}
+
+// An import stopped after any batch never leaves access the finished import
+// wouldn't give: the ban, which an exclusion subtracts, goes in first. A
+// rerun then reaches the planned state.
+func TestImportStoppedPartway(t *testing.T) {
+	defer func(n int, f func(int) error) { importBatch, afterBatch = n, f }(importBatch, afterBatch)
+	importBatch = 1
+	file := filepath.Join(t.TempDir(), "import.txt")
+	// File order puts the ban last, after the grant it must outweigh.
+	body := "document:b#viewer@user:x1\ndocument:b#viewer@user:x2\ndocument:b#viewer@user:mal\ndocument:b#banned@user:mal\n"
+	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for k := 1; k <= 3; k++ {
+		srv, err := server.New(ctx, server.Config{Datastore: memory.New(), AllowUnauthenticated: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		c := zclient.New(ts.URL, "")
+		if _, err := c.WriteSchema(ctx, migrateSchema); err != nil {
+			t.Fatal(err)
+		}
+		can := func(who string) bool {
+			ok, err := c.Using(zb.Full()).Check(ctx, zb.User(who).Can("view").On("document", "b"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ok
+		}
+		afterBatch = func(n int) error {
+			if n == k {
+				return errors.New("stopped by the test")
+			}
+			return nil
+		}
+		code, _, errOut := runZbar("rel", "import", file, "--server", ts.URL)
+		if code != 2 || !strings.Contains(errOut, "stopped by the test") {
+			t.Fatalf("stopped after batch %d: exit %d, %s", k, code, errOut)
+		}
+		if can("mal") {
+			t.Fatalf("stopped after batch %d, the banned user can view", k)
+		}
+		afterBatch = nil
+		code, out, errOut := runZbar("rel", "import", file, "--server", ts.URL)
+		if code != 0 || !strings.Contains(out, "imported 4") || !can("x1") || !can("x2") || can("mal") {
+			t.Fatalf("the rerun after batch %d: exit %d, %s%s", k, code, out, errOut)
+		}
+		ts.Close()
 	}
 }

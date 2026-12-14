@@ -153,7 +153,7 @@ cli check trusts anything but a denial @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if
 cli check trusts allowed @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if m.GetResult() == zbarv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetAllowed() {
 cli lookup reads one page @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if next == "" {<NL><TAB><TAB><TAB>return 0 @@ if true {<NL><TAB><TAB><TAB>return 0
 cli read reads one page @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if cursor = resp.Msg.GetNextCursor(); cursor == "" { @@ if cursor = resp.Msg.GetNextCursor(); true {
-cli import sends one batch @@ cmd/zbar/client.go @@ ./cmd/zbar @@ for start := 0; start < len(rels); start += importBatch { @@ for start := 0; start < min(len(rels), 1); start += importBatch {
+cli import sends one batch @@ cmd/zbar/client.go @@ ./cmd/zbar @@ for start, n := 0, 1; start < len(ordered); start, n = start+importBatch, n+1 { @@ for start, n := 0, 1; start < min(len(ordered), 1); start, n = start+importBatch, n+1 {
 sqlite open never retries a busy file @@ datastore/sqlite/sqlite.go @@ ./datastore/sqlite @@ if err == nil || !busy(err) || time.Now().After(deadline) { @@ if _ = deadline; true {
 cli insecure mode on any address @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ if err != nil || host != "localhost" && !net.ParseIP(host).IsLoopback() { @@ if _, _ = host, err; false {
 cli insecure mode without a warning @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ log.Warn("authentication is off @@ log.Info("authentication is off
@@ -587,3 +587,8 @@ import counts widening only in what it adds @@ migrate/importplan.go @@ ./cmd/zb
 import plan swaps what it gives and takes @@ migrate/importplan.go @@ ./migrate @@ 		OnlyA:  "gives",<NL><TAB><TAB>OnlyB:  "takes away", @@ 		OnlyA:  "takes away",<NL><TAB><TAB>OnlyB:  "gives",
 refused import still writes @@ cmd/zbar/client.go @@ ./cmd/zbar @@ 			case plan.Widening() > 0 && !*allowWidening: @@ 			case plan.Widening() > 0 && !*allowWidening && false:
 dry-run import writes @@ cmd/zbar/client.go @@ ./cmd/zbar @@ 			case *dryRun: @@ 			case false:
+import keeps file order @@ cmd/zbar/client.go @@ ./cmd/zbar @@ 	ordered, _ := migrate.ImportOrder(s, rels) @@ 	ordered, _ := rels, s
+import order misses an arrow on a subtracted side @@ migrate/order.go @@ ./migrate @@ 			all(member{typ, e.Left}) @@ 			_ = e.Left
+import order misses a subtracted relation's subject sets @@ migrate/order.go @@ ./migrate @@ 				if t.Relation != "" { @@ 				if t.Relation != "" && false {
+plan counts a repeated line as new twice @@ migrate/importplan.go @@ ./migrate @@ 			stored[r.String()] = true<NL><TAB><TAB><TAB>all = append(all, r) @@ 			all = append(all, r)
+plan hides checks zbar couldn't answer against the listing @@ migrate/importplan.go @@ ./migrate @@ 			Failed: "zbar couldn't answer",<NL><TAB><TAB>}) @@ 		})

@@ -15,6 +15,7 @@ import (
 	"example.com/zbar/datastore/memory"
 	"example.com/zbar/eval"
 	"example.com/zbar/internal/randgen"
+	"example.com/zbar/schema"
 	"example.com/zbar/server"
 	"example.com/zbar/tuple"
 )
@@ -571,7 +572,7 @@ func TestPlanImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `import of import.txt into v1: 2 relationships, 1 new, 1 already stored
-access the import gives: 3; takes away: 0
+access the import gives: 3; takes away: 0; checks zbar couldn't answer: 0
 gives: 3
        1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@user; denied: unknown_subject
           e.g. user:zed document:q3
@@ -579,7 +580,7 @@ gives: 3
           e.g. user:zed folder:q
        1  folder view  via folder#viewer@user; denied: unknown_subject
           e.g. user:zed folder:root
-after the import, against legacy.txt: 1 accesses it doesn't allow (widening); 0 it allows that zbar doesn't give
+after the import, against legacy.txt: 1 accesses it doesn't allow (widening); 0 it allows that zbar doesn't give; 0 checks zbar couldn't answer
 widens beyond legacy.txt: 1
        1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@user; denied: not listed
           e.g. user:zed document:q3
@@ -623,5 +624,141 @@ widens beyond legacy.txt: 1
 	// A relationship the schema doesn't allow fails the plan.
 	if _, err := PlanImport(ctx, empty, "bad.txt", []tuple.Relationship{tuple.MustParse("document:x#viewer@folder:f")}, nil, CompareOptions{}); err == nil || !strings.Contains(err.Error(), "bad.txt") {
 		t.Fatalf("a bad relationship: %v", err)
+	}
+}
+
+// A file that repeats a line, as two exports joined together do, counts it
+// once, and plans the same as without the repeat.
+func TestPlanImportRepeatedLine(t *testing.T) {
+	ctx := context.Background()
+	zed := tuple.MustParse("folder:root#viewer@user:zed")
+	once, err := PlanImport(ctx, snapshot(t, "v1", v1), "once.txt", []tuple.Relationship{zed}, nil, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	twice, err := PlanImport(ctx, snapshot(t, "v1", v1), "once.txt", []tuple.Relationship{zed, zed}, nil, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if twice.New != 1 || twice.Relationships != 2 {
+		t.Fatalf("%d relationships, %d new; want 2 and 1", twice.Relationships, twice.New)
+	}
+	var a, b bytes.Buffer
+	if err := once.Change.WriteText(&a); err != nil {
+		t.Fatal(err)
+	}
+	if err := twice.Change.WriteText(&b); err != nil {
+		t.Fatal(err)
+	}
+	if a.String() != b.String() {
+		t.Fatalf("the repeat changed the plan:\n%s\n---\n%s", a.String(), b.String())
+	}
+}
+
+// A check zbar can't answer shows in both parts of the plan and their
+// counts. It denies when it happens, so it doesn't refuse the import.
+func TestPlanImportShowsUnanswerableChecks(t *testing.T) {
+	ctx := context.Background()
+	// outside subtracts member, and member takes outside as a subject set:
+	// with the relationships below, a's answer is undefined.
+	const odd = `definition user {}
+definition doc {
+	relation everyone: user
+	relation member: user | doc#outside
+	permission outside = everyone - member
+}
+`
+	before, err := Snapshot(ctx, "odd", odd, slicePairs(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := FromListing("legacy.txt", strings.NewReader("doc:x#outside@user:a\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := []tuple.Relationship{tuple.MustParse("doc:x#everyone@user:a"), tuple.MustParse("doc:x#member@doc:x#outside")}
+	p, err := PlanImport(ctx, before, "odd.txt", file, legacy, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := p.WriteText(&b); err != nil {
+		t.Fatal(err)
+	}
+	want := `import of odd.txt into odd: 2 relationships, 2 new, 0 already stored
+access the import gives: 0; takes away: 0; checks zbar couldn't answer: 1
+zbar couldn't answer: 1
+       1  doc outside  A: cycle
+          e.g. user:a doc:x
+after the import, against legacy.txt: 0 accesses it doesn't allow (widening); 1 it allows that zbar doesn't give; 1 checks zbar couldn't answer
+allowed by legacy.txt, not given: 1
+       1  doc outside  listed; denied: cycle
+          e.g. user:a doc:x
+zbar couldn't answer: 1
+       1  doc outside  A: cycle
+          e.g. user:a doc:x
+`
+	if b.String() != want {
+		t.Fatalf("plan:\n%s\nwant:\n%s", b.String(), want)
+	}
+	if p.Widening() != 0 {
+		t.Fatalf("widening %d", p.Widening())
+	}
+}
+
+// What can take access away comes first, in file order, then the rest:
+// bans, the arrows and subject sets an exclusion's subtracted side
+// reaches, and the relations a permission there uses.
+func TestImportOrder(t *testing.T) {
+	s, err := schema.Load(`definition user {}
+definition group {
+	relation member: user | group#member
+}
+definition folder {
+	relation parent: folder
+	relation blocked: user | group#member
+	permission blocked_all = blocked + parent->blocked_all
+}
+definition doc {
+	relation parent: folder
+	relation viewer: user | group#member
+	relation banned: user
+	permission view = viewer - (banned + parent->blocked_all)
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := []string{
+		"doc:a#viewer@user:x",
+		"group:g#member@user:m",
+		"doc:a#banned@user:b",
+		"doc:b#viewer@group:g#member",
+		"doc:a#parent@folder:f",
+		"folder:f#parent@folder:top",
+		"folder:f#blocked@group:g#member",
+		"doc:b#viewer@user:y",
+	}
+	var rs []tuple.Relationship
+	for _, line := range in {
+		rs = append(rs, tuple.MustParse(line))
+	}
+	out, first := ImportOrder(s, rs)
+	var got []string
+	for _, r := range out {
+		got = append(got, r.String())
+	}
+	want := []string{
+		"group:g#member@user:m",
+		"doc:a#banned@user:b",
+		"doc:a#parent@folder:f",
+		"folder:f#parent@folder:top",
+		"folder:f#blocked@group:g#member",
+		"doc:a#viewer@user:x",
+		"doc:b#viewer@group:g#member",
+		"doc:b#viewer@user:y",
+	}
+	if first != 5 || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("first %d:\n%s", first, strings.Join(got, "\n"))
 	}
 }
