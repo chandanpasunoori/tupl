@@ -11,12 +11,13 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"example.com/zbar/internal/playground"
 )
 
-// The content security policy every page carries: nothing but the site's
-// own files, no inline script or style, and WebAssembly for the engine.
-const csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
-	"connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+// csp is the content security policy every page carries; zbar serves the
+// playground with the same one.
+const csp = playground.CSP
 
 var (
 	attrRe = regexp.MustCompile(`\s(href|src)="([^"]*)"`)

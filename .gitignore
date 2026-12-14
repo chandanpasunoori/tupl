@@ -16,3 +16,5 @@
 /site/dist/
 __pycache__/
 .ruff_cache/
+/internal/playground/dist/
+/bin/

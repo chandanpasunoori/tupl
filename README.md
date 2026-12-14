@@ -106,6 +106,7 @@ zbar rel export > backup.txt
 zbar replay decisions.txt server       # the old system's decisions against zbar; exit 1 on a difference
 zbar compare server server --b-schema new.zed   # every access a schema change would change
 zbar rel import translated.txt --legacy old-system.txt   # refused, writing nothing, if access widens
+zbar playground model.yaml             # the browser playground, opened with a validation file (make zbar)
 ```
 
 ## Running it in containers
@@ -129,6 +130,7 @@ make fuzz                                         # fuzz the schema parser and t
 go test ./eval -run TestMatchesReference -v -cases=5000 -seed=7   # property tests against the naive reference
 make mutants                                      # plant each bug in scripts/mutants.txt; every one must be caught
 make site                                         # the website, in site/dist: docs, landing page, playground
+make zbar                                         # bin/zbar with the playground built in (zbar playground, serve --playground)
 make site-check                                   # its tests, the engine under Node, the pages in headless Chrome
 ```
 

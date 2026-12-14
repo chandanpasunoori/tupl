@@ -762,3 +762,48 @@ definition doc {
 		t.Fatalf("first %d:\n%s", first, strings.Join(got, "\n"))
 	}
 }
+
+// An exclusion nested in a permission's expression is found too: in a
+// union, an intersection, and the base of another exclusion. Each ban or
+// block is last in the file, and comes first.
+func TestImportOrderNested(t *testing.T) {
+	s, err := schema.Load(`definition user {}
+definition a {
+	relation owner: user
+	relation viewer: user
+	relation banned: user
+	permission view = owner + (viewer - banned)
+}
+definition b {
+	relation viewer: user
+	relation member: user
+	relation banned: user
+	permission view = (viewer - banned) & member
+}
+definition c {
+	relation viewer: user
+	relation banned: user
+	relation blocked: user
+	permission view = (viewer - banned) - blocked
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rs []tuple.Relationship
+	for _, line := range []string{
+		"a:x#owner@user:o", "a:x#viewer@user:v", "a:x#banned@user:z",
+		"b:x#viewer@user:v", "b:x#member@user:m", "b:x#banned@user:z",
+		"c:x#viewer@user:v", "c:x#banned@user:z", "c:x#blocked@user:k",
+	} {
+		rs = append(rs, tuple.MustParse(line))
+	}
+	out, first := ImportOrder(s, rs)
+	var got []string
+	for _, r := range out[:first] {
+		got = append(got, r.String())
+	}
+	if want := "a:x#banned@user:z b:x#banned@user:z c:x#banned@user:z c:x#blocked@user:k"; strings.Join(got, " ") != want {
+		t.Fatalf("first: %s\nwant:  %s", strings.Join(got, " "), want)
+	}
+}

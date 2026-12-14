@@ -7,8 +7,9 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -284,4 +285,46 @@ test("the engine loads from a host that sends the wrong type", async () => {
   assert.match(await text(page, "[data-status]"), /schema loads/);
   await clean(page, seen);
   await page.close();
+});
+
+// zbar serves the same playground from its binary: ZBAR_BIN names one built
+// with make zbar. Opened with a validation file, the link it prints carries
+// the file's state, which the page reads as it reads a share link.
+test("zbar playground serves it, opened with a validation file", async () => {
+  const bin = process.env.ZBAR_BIN;
+  assert.ok(bin && existsSync(bin), "set ZBAR_BIN to a zbar built with make zbar");
+  const dir = await mkdtemp(join(tmpdir(), "zbar-playground-e2e-"));
+  const schema = "definition user {}\n\ndefinition doc {\n\trelation viewer: user\n\tpermission view = viewer\n}";
+  const yaml = "schema: |-\n" + schema.split("\n").map((l) => "  " + l).join("\n") +
+    "\nrelationships: |-\n  doc:readme#viewer@user:ann\nassertions:\n  assertTrue:\n    - doc:readme#view@user:ann\n  assertFalse:\n    - doc:readme#view@user:bob\n";
+  await writeFile(join(dir, "model.yaml"), yaml);
+  const child = spawn(bin, ["playground", join(dir, "model.yaml")], { stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    const url = await new Promise((ok, fail) => {
+      let out = "";
+      child.stdout.on("data", (d) => {
+        out += d;
+        if (out.includes("\n")) ok(out.split("\n")[0]);
+      });
+      child.on("exit", (code) => fail(new Error(`zbar playground exited with ${code}`)));
+      setTimeout(() => fail(new Error("zbar playground printed no address in 10s")), 10000).unref();
+    });
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/#s=[A-Za-z0-9_-]+$/);
+    const origin = new URL(url).origin;
+    const res = await fetch(origin + "/");
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-security-policy") ?? "", /^default-src 'self'; script-src 'self' 'wasm-unsafe-eval'/);
+    const { page, seen } = await open(url, origin);
+    await ready(page);
+    assert.equal(await page.$eval('[data-editor="schema"] textarea', (t) => t.value), schema);
+    assert.equal(await page.$eval('[data-editor="relationships"] textarea', (t) => t.value), "doc:readme#viewer@user:ann");
+    assert.match(await page.$eval('[data-editor="assertions"] textarea', (t) => t.value), /allowed doc:readme#view@user:ann/);
+    assert.match(await text(page, "[data-status]"), /schema loads/);
+    assert.ok(!(await page.$('a[href*="docs/"]')), "the standalone playground links to docs it doesn't have");
+    await clean(page, seen);
+    await page.close();
+  } finally {
+    child.kill();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

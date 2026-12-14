@@ -16,7 +16,7 @@ mkdir "$work/src" "$work/orig"
 # live tree, so a copied one would test the real code, not the mutant.
 # Rust's target directory is left out too: it is large, and the Rust mutants
 # build into their own one (below).
-(cd "$root" && tar --exclude .git --exclude '.venv*' --exclude ./sdk/rust/target --exclude ./sdk/java/target --exclude ./sdk/c/build --exclude ./sdk/cpp/build --exclude ./sdk/zig/zig-out --exclude ./sdk/zig/.zig-cache --exclude ./site/node_modules --exclude ./site/.ts-out --exclude ./site/dist -cf - .) | (cd "$work/orig" && tar -xf -)
+(cd "$root" && tar --exclude .git --exclude '.venv*' --exclude ./sdk/rust/target --exclude ./sdk/java/target --exclude ./sdk/c/build --exclude ./sdk/cpp/build --exclude ./sdk/zig/zig-out --exclude ./sdk/zig/.zig-cache --exclude ./site/node_modules --exclude ./site/.ts-out --exclude ./site/dist --exclude ./internal/playground/dist --exclude ./bin -cf - .) | (cd "$work/orig" && tar -xf -)
 (cd "$work/orig" && tar -cf - .) | (cd "$work/src" && tar -xf -)
 cd "$work/src" || exit 1
 

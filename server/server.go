@@ -19,6 +19,7 @@ import (
 	"example.com/zbar"
 	"example.com/zbar/datastore"
 	"example.com/zbar/gen/zbar/v1/zbarv1connect"
+	"example.com/zbar/internal/playground"
 )
 
 // Limits bound what one request may ask for. Zero fields take the defaults.
@@ -88,7 +89,15 @@ type Config struct {
 	// counted in zbar_mismatches_unlogged_total, and their explanations are
 	// never computed.
 	MismatchLogPerSecond float64
+	// Playground serves the browser playground at /playground/ on the
+	// public listener: static files only, which call nothing. New fails
+	// with playground.ErrNotBuilt if this zbar was built without it.
+	Playground bool
 }
+
+// playgroundHandler is playground.Handler; tests replace it, so that the
+// mounting is tested in a build without the playground too.
+var playgroundHandler = playground.Handler
 
 // Server is the zbar API.
 type Server struct {
@@ -100,6 +109,8 @@ type Server struct {
 	metrics *metrics
 	log     *slog.Logger
 	dlog    *decisions
+	// playground serves the playground, if Config.Playground is set.
+	playground http.Handler
 	// mismatches admits disagreements to the decision log, and
 	// logExplains counts the explanations computed for it.
 	mismatches  *limiter
@@ -148,6 +159,11 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	s.cache = newCache(cfg.CacheSize)
 	s.feed = newFeed(cfg.Datastore, cfg.MaxStaleness, s.log, s.metrics, s.cache.flush)
 	s.dlog = newDecisions(cfg.Decisions, cfg.AllowedSampleRate, cfg.DeniedSampleRate)
+	if cfg.Playground {
+		if s.playground, err = playgroundHandler(); err != nil {
+			return nil, fmt.Errorf("server: %w", err)
+		}
+	}
 	s.mismatches = newLimiter(cfg.MismatchLogPerSecond)
 	return s, nil
 }
@@ -168,6 +184,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(zbarv1connect.NewRelationshipsServiceHandler(&relationships{s}, opts...))
 	mux.Handle(zbarv1connect.NewSchemaServiceHandler(&schemas{s}, opts...))
 	mux.Handle(zbarv1connect.NewWatchServiceHandler(&watcher{s}, opts...))
+	if s.playground != nil {
+		mux.Handle("/playground/", http.StripPrefix("/playground", s.playground))
+		mux.Handle("/playground", http.RedirectHandler("/playground/", http.StatusMovedPermanently))
+	}
 	return s.withRequestID(mux)
 }
 

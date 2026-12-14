@@ -104,13 +104,19 @@ test-all: dbs-start sdk-bin ; $(TEST_ENV) go test -count=1 -race ./...; s=$$?; $
 # pages from the docs and site/src, the landing page's snippets cut from
 # files the tests run, and the playground's engine built to WebAssembly with
 # this Go. The build fails on a broken link, a missing snippet source, an
-# asset from elsewhere, or inline script or style.
-site: ; cd site && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npx tsc -p tsconfig.json && cd .. && go run ./site/build
-# The site's Go tests, the engine's JavaScript API under Node, and the pages
-# in the installed Chrome: headless, with a throwaway profile, failing on
-# any request to anywhere but the local server.
-site-check: site ; go test -count=1 ./site/... && node --test site/test/engine.test.mjs site/test/e2e.test.mjs
+# asset from elsewhere, or inline script or style. It also builds the
+# standalone playground, as zbar serves it, in internal/playground/dist.
+site: ; cd site && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npx tsc -p tsconfig.json && cd .. && go run ./site/build -playground internal/playground/dist
+# bin/zbar with the playground in it (the playground build tag); a plain go
+# build or go install has none, and says so when asked for it.
+zbar: site ; go build -tags playground -o bin/zbar ./cmd/zbar
+# The site's Go tests, the packages that serve the playground built with it,
+# the engine's JavaScript API under Node, and the pages in the installed
+# Chrome, from a static server and from bin/zbar: headless, with a
+# throwaway profile, failing on any request to anywhere but the local server.
+site-check: zbar ; go test -count=1 ./site/... && go test -count=1 -tags playground ./internal/playground ./server ./cmd/zbar && \
+	ZBAR_BIN=$(CURDIR)/bin/zbar node --test site/test/engine.test.mjs site/test/e2e.test.mjs
 
 check: ; go mod tidy -diff && golangci-lint fmt --diff ./... && go vet ./... && golangci-lint run ./... && buf lint && $(MAKE) -s breaking && $(MAKE) -s gen-check && go build ./... && $(MAKE) -s test-all && $(MAKE) -s sdk-check && $(MAKE) -s site-check
 
-.PHONY: site site-check sdk-bin sdk-check sdk-c sdk-cpp sdk-zig sdk-ts sdk-ts-test sdk-python sdk-python-test sdk-rust sdk-rust-test sdk-java breaking fmt tidy lint build test test-all fuzz mutants generate gen-check check pg-start pg-stop pg-dsn mongo-start mongo-stop redis-start redis-stop dbs-start dbs-stop
+.PHONY: site zbar site-check sdk-bin sdk-check sdk-c sdk-cpp sdk-zig sdk-ts sdk-ts-test sdk-python sdk-python-test sdk-rust sdk-rust-test sdk-java breaking fmt tidy lint build test test-all fuzz mutants generate gen-check check pg-start pg-stop pg-dsn mongo-start mongo-stop redis-start redis-stop dbs-start dbs-stop

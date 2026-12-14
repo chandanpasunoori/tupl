@@ -11,6 +11,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,6 +24,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"example.com/zbar/internal/playground"
 )
 
 // Name is the project's name wherever the site shows it. Like the module
@@ -34,6 +37,8 @@ type config struct {
 	out  string
 	js   string // the compiled TypeScript
 	wasm bool   // build the engine; the tests leave it out
+	// playground, if set, is where the standalone playground goes too.
+	playground string
 }
 
 func main() {
@@ -42,6 +47,7 @@ func main() {
 	flag.StringVar(&c.out, "out", "site/dist", "where the site goes")
 	flag.StringVar(&c.js, "js", "site/.ts-out", "the compiled TypeScript")
 	flag.BoolVar(&c.wasm, "wasm", true, "build the playground's engine")
+	flag.StringVar(&c.playground, "playground", "", "also build the standalone playground, as zbar serves it, in this folder")
 	flag.Parse()
 	if err := build(c); err != nil {
 		fmt.Fprintln(os.Stderr, "site:", err)
@@ -98,6 +104,9 @@ type view struct {
 	Denials  []denial
 	Story    *story
 	Scripts  []string // modules, from assets/js
+	// Standalone is the playground on its own, as zbar serves it: no
+	// links to the docs, which aren't there.
+	Standalone bool
 }
 
 func build(c config) error {
@@ -125,7 +134,9 @@ func build(c config) error {
 	if err != nil {
 		return err
 	}
-	render := func(page, file string, v view) error {
+	var renderTo func(out, page, file string, v view) error
+	render := func(page, file string, v view) error { return renderTo(c.out, page, file, v) }
+	renderTo = func(out, page, file string, v view) error {
 		t, err := layout.Clone()
 		if err == nil {
 			_, err = t.ParseFiles(filepath.Join(src, file))
@@ -138,7 +149,7 @@ func build(c config) error {
 		if err := t.ExecuteTemplate(&b, "layout.html", v); err != nil {
 			return fmt.Errorf("%s: %w", page, err)
 		}
-		return write(filepath.Join(c.out, filepath.FromSlash(page)), b.Bytes())
+		return write(filepath.Join(out, filepath.FromSlash(page)), b.Bytes())
 	}
 
 	// The docs.
@@ -199,7 +210,65 @@ func build(c config) error {
 			return err
 		}
 	}
-	return checkSite(c.out, c.wasm)
+	if err := checkSite(c.out, c.wasm); err != nil {
+		return err
+	}
+	if c.playground != "" {
+		return standalone(c, renderTo)
+	}
+	return nil
+}
+
+// standalone builds the playground on its own, as zbar serves it, in
+// c.playground: the page at the root with no links to the docs, its
+// assets, and the engine, gzipped, from the site's build.
+func standalone(c config, renderTo func(out, page, file string, v view) error) error {
+	if !c.wasm {
+		return errors.New("the standalone playground needs the engine; don't pass -wasm=false")
+	}
+	dir := c.playground
+	old, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range old {
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	if err := renderTo(dir, "index.html", "playground.html", view{Title: "Playground", Page: "playground",
+		Scripts: []string{"playground.js"}, Standalone: true}); err != nil {
+		return err
+	}
+	if err := copyDir(filepath.Join(c.out, "assets"), filepath.Join(dir, "assets")); err != nil {
+		return err
+	}
+	loader, err := os.ReadFile(filepath.Join(c.out, "playground", "wasm_exec.js"))
+	if err != nil {
+		return err
+	}
+	if err := write(filepath.Join(dir, "wasm_exec.js"), loader); err != nil {
+		return err
+	}
+	engine, err := os.ReadFile(filepath.Join(c.out, "playground", playground.Engine))
+	if err != nil {
+		return err
+	}
+	var z bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&z, gzip.BestCompression)
+	if err != nil {
+		return err
+	}
+	if _, err := zw.Write(engine); err != nil {
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	if err := write(filepath.Join(dir, playground.Engine+".gz"), z.Bytes()); err != nil {
+		return err
+	}
+	return checkSite(dir, true)
 }
 
 // base is the way from page up to the site's root.

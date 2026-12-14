@@ -22,6 +22,7 @@ import (
 	"example.com/zbar/datastore/postgres"
 	"example.com/zbar/datastore/redis"
 	"example.com/zbar/datastore/sqlite"
+	"example.com/zbar/internal/playground"
 	"example.com/zbar/server"
 )
 
@@ -39,6 +40,7 @@ type serveConfig struct {
 	AllowedSample   float64       `yaml:"allowed_sample_rate"`
 	DeniedSample    float64       `yaml:"denied_sample_rate"`
 	MismatchLogRate float64       `yaml:"mismatch_log_per_second"`
+	Playground      bool          `yaml:"playground"`
 	LogFormat       string        `yaml:"log_format"`
 	MaxDepth        int           `yaml:"max_depth"`
 	MaxWork         int           `yaml:"max_work"`
@@ -70,6 +72,8 @@ variables (ZBAR_DATASTORE, ZBAR_LISTEN, ...), then flags.
   --allowed-sample-rate, --denied-sample-rate  sampling for the decision log (0.01, 0.1)
   --mismatch-log-per-second  disagreements with another system's decision
                       logged each second, unsampled (default 100; -1 logs none)
+  --playground        serve the browser playground at /playground/ (default
+                      off; needs a zbar built with make zbar)
   --log-format        json or text (default json)
   --max-depth, --max-work, --max-bulk-check-items, --max-page-size,
   --max-body-bytes, --max-reply-bytes, --max-schema-bytes, --max-write-updates,
@@ -128,6 +132,7 @@ func parseServe(args []string, stderr io.Writer) (serveConfig, int) {
 	fs.Float64Var(&flagCfg.AllowedSample, "allowed-sample-rate", 0, "")
 	fs.Float64Var(&flagCfg.DeniedSample, "denied-sample-rate", 0, "")
 	fs.Float64Var(&flagCfg.MismatchLogRate, "mismatch-log-per-second", 0, "")
+	fs.BoolVar(&flagCfg.Playground, "playground", false, "")
 	fs.StringVar(&flagCfg.LogFormat, "log-format", "", "")
 	fs.IntVar(&flagCfg.MaxDepth, "max-depth", 0, "")
 	fs.IntVar(&flagCfg.MaxWork, "max-work", 0, "")
@@ -160,6 +165,10 @@ func parseServe(args []string, stderr io.Writer) (serveConfig, int) {
 		return cfg, 2
 	}
 	fs.Visit(func(f *flag.Flag) { applyFlag(&cfg, &flagCfg, f.Name) })
+	if cfg.Playground && !playground.Built {
+		fmt.Fprintln(stderr, "zbar serve:", playground.ErrNotBuilt)
+		return cfg, 2
+	}
 	return cfg, 0
 }
 
@@ -175,6 +184,10 @@ func applyEnv(cfg *serveConfig) error {
 		"max_staleness": func(v string) (err error) { cfg.MaxStaleness, err = time.ParseDuration(v); return err },
 		"insecure_no_auth": func(v string) (err error) {
 			cfg.InsecureNoAuth, err = strconv.ParseBool(v)
+			return err
+		},
+		"playground": func(v string) (err error) {
+			cfg.Playground, err = strconv.ParseBool(v)
 			return err
 		},
 		"cache_size":              intVar(&cfg.CacheSize),
@@ -234,6 +247,8 @@ func applyFlag(cfg, f *serveConfig, name string) {
 		cfg.DeniedSample = f.DeniedSample
 	case "mismatch-log-per-second":
 		cfg.MismatchLogRate = f.MismatchLogRate
+	case "playground":
+		cfg.Playground = f.Playground
 	case "log-format":
 		cfg.LogFormat = f.LogFormat
 	case "max-depth":
@@ -327,6 +342,7 @@ func runServer(ctx context.Context, cfg serveConfig, log *slog.Logger, stderr io
 		AllowedSampleRate:    cfg.AllowedSample,
 		DeniedSampleRate:     cfg.DeniedSample,
 		MismatchLogPerSecond: cfg.MismatchLogRate,
+		Playground:           cfg.Playground,
 		Limits: server.Limits{
 			MaxBodyBytes: cfg.MaxBodyBytes, MaxReplyBytes: cfg.MaxReplyBytes, MaxSchemaBytes: cfg.MaxSchemaBytes,
 			MaxBulkCheckItems: cfg.MaxBulkCheck, MaxPageSize: cfg.MaxPageSize,

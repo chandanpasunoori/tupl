@@ -145,6 +145,14 @@ Every disagreement is written to the decision log, whatever the sampling rates, 
 
 Alert on any `zbar_allows`, for example `increase(zbar_compared_checks_total{outcome="zbar_allows"}[10m]) > 0`, and watch the share of `zbar_denies` fall as the import completes.
 
+## The playground
+
+With `playground` set, the public listener also serves the browser playground at `/playground/`. It is static files only: the playground runs zbar's engine, compiled to WebAssembly, in the browser, and calls nothing on the server. Its replies carry the same content security policy as the website, as a header. The engine is sent gzipped when the browser accepts that. It is off by default, so a public listener serves only the API unless asked.
+
+Only a zbar built with `make zbar` has it, because the playground's files are embedded with a build tag after the website build makes them: about 2 MB more (41,128,786 bytes against 39,129,010 on darwin/arm64, or 27.8 against 25.8 MB stripped). A plain `go build` or `go install` leaves it out. Such a zbar refuses `playground: true` at startup, and `zbar playground`, with exit status 2 and "this zbar was built without the playground; build it with make zbar".
+
+`zbar playground [file.yaml]` serves the same playground on its own, on 127.0.0.1 and a free port (`--addr` to choose), and prints its address. Given a validation file, the address carries the file's schema, relationships and assertions after the `#`, as a share link does, so they never reach the server.
+
 ## Configuration
 
 Settings come from a YAML file (`--config`), then `ZBAR_*` environment variables, then flags. Each source overrides the one before. The names are the same in all three: `listen` in YAML is `ZBAR_LISTEN` in the environment and `--listen` as a flag.
@@ -157,6 +165,7 @@ Settings come from a YAML file (`--config`), then `ZBAR_*` environment variables
 | `max_staleness`, `cache_size` | `5s`, `100000` (`-1` turns the cache off) |
 | `decision_log`, `allowed_sample_rate`, `denied_sample_rate` | none, 0.01, 0.1 |
 | `mismatch_log_per_second` | 100 (`-1` logs none; they are still counted) |
+| `playground` | false; true serves the browser playground at `/playground/` |
 | `log_format` | `json`, or `text` |
 | the limits above | as listed |
 

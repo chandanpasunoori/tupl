@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="{{.Base}}assets/site.css">
 <script src="{{.Base}}assets/js/theme.js"></script>
 {{- if eq .Page "playground"}}
-<script src="{{.Base}}playground/wasm_exec.js"></script>
+<script src="wasm_exec.js"></script>
 {{- end}}
 {{- range .Scripts}}
 <script type="module" src="{{$.Base}}assets/js/{{.}}"></script>
@@ -25,10 +25,12 @@
     {{template "mark" "mark"}}
     <span class="wordmark">{{.Name}}</span>
   </a>
+  {{- if not .Standalone}}
   <nav class="site-nav" aria-label="Site">
     <a href="{{.Base}}docs/"{{if eq .Page "docs"}} aria-current="page"{{end}}>Docs</a>
     <a href="{{.Base}}playground/"{{if eq .Page "playground"}} aria-current="page"{{end}}>Playground</a>
   </nav>
+  {{- end}}
   <button class="theme-toggle" type="button" data-theme-toggle aria-label="Use the light theme">
     <svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
   </button>
@@ -40,6 +42,7 @@
   <div class="foot-inner">
     {{template "mark" "mark small"}}
     <p>{{.Name}} is open source, under the Apache-2.0 license for now. This site is static: it loads nothing from anywhere else and sends nothing anywhere.</p>
+    {{- if not .Standalone}}
     <nav aria-label="Footer">
       <a href="{{.Base}}docs/">Overview</a>
       <a href="{{.Base}}docs/schema/">Schema language</a>
@@ -47,6 +50,7 @@
       <a href="{{.Base}}docs/comparison/">Compared with others</a>
       <a href="{{.Base}}playground/">Playground</a>
     </nav>
+    {{- end}}
   </div>
 </footer>
 </body>
