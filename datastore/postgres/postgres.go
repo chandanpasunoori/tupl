@@ -23,7 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
 
-	"example.com/zbar/datastore/internal/sqlstore"
+	"github.com/chandanpasunoori/zbar/datastore/internal/sqlstore"
 )
 
 // Option configures a Store.

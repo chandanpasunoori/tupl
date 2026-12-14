@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Parse parses a schema. It stops at the first syntax error.

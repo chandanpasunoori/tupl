@@ -4,7 +4,7 @@ package zbar.v1;
 
 import "zbar/v1/core.proto";
 
-option go_package = "example.com/zbar/gen/zbar/v1;zbarv1";
+option go_package = "github.com/chandanpasunoori/zbar/gen/zbar/v1;zbarv1";
 
 // Writes and reads of relationships.
 service RelationshipsService {

@@ -7,9 +7,9 @@ import (
 	"iter"
 	"math/rand/v2"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore"
-	"example.com/zbar/eval"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/eval"
 )
 
 var (

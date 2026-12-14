@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // ImportPlan is what importing relationships would change, judged on a

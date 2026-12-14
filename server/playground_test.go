@@ -10,8 +10,8 @@ import (
 
 	"connectrpc.com/connect"
 
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/internal/playground"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/internal/playground"
 )
 
 // With Playground set, the public listener serves the playground at

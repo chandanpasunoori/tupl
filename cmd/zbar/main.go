@@ -12,10 +12,10 @@ import (
 	"strings"
 	"syscall"
 
-	"example.com/zbar/schema"
-	"example.com/zbar/server"
-	"example.com/zbar/tuple"
-	"example.com/zbar/validation"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/server"
+	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/validation"
 )
 
 const usage = `zbar is a relationship-based access control server and toolkit.

@@ -25,11 +25,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"example.com/zbar/internal/playground"
+	"github.com/chandanpasunoori/zbar/internal/playground"
 )
 
-// Name is the project's name wherever the site shows it. Like the module
-// path, it is a placeholder until one is chosen.
+// Name is the project's name wherever the site shows it.
 const Name = "zbar"
 
 type config struct {

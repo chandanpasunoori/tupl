@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"example.com/zbar/internal/playground"
+	"github.com/chandanpasunoori/zbar/internal/playground"
 )
 
 // csp is the content security policy every page carries; zbar serves the

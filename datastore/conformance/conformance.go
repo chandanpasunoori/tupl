@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Backend tells the suite how to get stores.

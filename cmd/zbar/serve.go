@@ -16,14 +16,14 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/datastore/mongo"
-	"example.com/zbar/datastore/postgres"
-	"example.com/zbar/datastore/redis"
-	"example.com/zbar/datastore/sqlite"
-	"example.com/zbar/internal/playground"
-	"example.com/zbar/server"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/datastore/mongo"
+	"github.com/chandanpasunoori/zbar/datastore/postgres"
+	"github.com/chandanpasunoori/zbar/datastore/redis"
+	"github.com/chandanpasunoori/zbar/datastore/sqlite"
+	"github.com/chandanpasunoori/zbar/internal/playground"
+	"github.com/chandanpasunoori/zbar/server"
 )
 
 // serveConfig is the server's configuration. It comes from a YAML file, then

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"example.com/zbar/internal/workload"
+	"github.com/chandanpasunoori/zbar/internal/workload"
 )
 
 // BenchmarkCompareTarget times Compare at the spec's target size

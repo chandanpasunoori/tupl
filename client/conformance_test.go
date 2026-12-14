@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"example.com/zbar"
-	"example.com/zbar/client"
-	"example.com/zbar/sdk/conformance"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/client"
+	"github.com/chandanpasunoori/zbar/sdk/conformance"
 )
 
 // helper is the conformance test server: $ZBAR_TESTSERVER, as make sets

@@ -17,9 +17,9 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/datastore/conformance"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore/conformance"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // testURL returns the test server from ZBAR_TEST_REDIS. Tests skip only when

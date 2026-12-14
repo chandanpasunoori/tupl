@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/datastore/conformance"
-	"example.com/zbar/datastore/internal/sqlstore"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore/conformance"
+	"github.com/chandanpasunoori/zbar/datastore/internal/sqlstore"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // testDSN returns the test server from ZBAR_TEST_POSTGRES. Tests skip only

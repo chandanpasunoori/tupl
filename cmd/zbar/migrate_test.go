@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	zb "example.com/zbar"
-	zclient "example.com/zbar/client"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/server"
-	"example.com/zbar/tuple"
+	zb "github.com/chandanpasunoori/zbar"
+	zclient "github.com/chandanpasunoori/zbar/client"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/server"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 const migrateSchema = `definition user {}

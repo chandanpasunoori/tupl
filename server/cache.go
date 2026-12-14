@@ -4,7 +4,7 @@ import (
 	"container/list"
 	"sync"
 
-	"example.com/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore"
 )
 
 // cache holds check results by revision. A result at a revision never

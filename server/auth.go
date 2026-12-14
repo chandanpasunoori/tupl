@@ -12,7 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	"example.com/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
 )
 
 // Scope is what an API key may do. Each scope includes the ones below it.

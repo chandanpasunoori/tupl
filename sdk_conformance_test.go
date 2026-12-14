@@ -3,9 +3,9 @@ package zbar_test
 import (
 	"testing"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/sdk/conformance"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/sdk/conformance"
 )
 
 // The SDK conformance cases, run against the embedded engine. The client

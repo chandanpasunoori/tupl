@@ -13,12 +13,12 @@ import (
 
 	"connectrpc.com/connect"
 
-	zclient "example.com/zbar/client"
-	zbarv1 "example.com/zbar/gen/zbar/v1"
-	"example.com/zbar/gen/zbar/v1/zbarv1connect"
-	"example.com/zbar/migrate"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	zclient "github.com/chandanpasunoori/zbar/client"
+	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/zbar/migrate"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 const clientUsage = `Commands that talk to a server take --server (default $ZBAR_SERVER or

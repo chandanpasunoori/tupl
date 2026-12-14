@@ -1,8 +1,8 @@
 package migrate
 
 import (
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // ImportOrder orders relationships for writing in batches so that what can

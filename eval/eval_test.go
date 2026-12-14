@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 const sampleSchema = `

@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore"
-	"example.com/zbar/eval"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 //go:embed cases/*.json

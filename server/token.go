@@ -1,8 +1,8 @@
 package server
 
 import (
-	"example.com/zbar"
-	"example.com/zbar/datastore"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
 )
 
 // tokens are the root package's, as plain strings for the messages.

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
 )
 
 // An Engine reports each check that carries another system's decision, from

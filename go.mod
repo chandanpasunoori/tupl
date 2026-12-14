@@ -1,4 +1,4 @@
-module example.com/zbar
+module github.com/chandanpasunoori/zbar
 
 go 1.27.4
 

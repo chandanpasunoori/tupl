@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"example.com/zbar/server"
+	"github.com/chandanpasunoori/zbar/server"
 )
 
 func main() {

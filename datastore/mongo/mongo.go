@@ -28,8 +28,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 const live = math.MaxInt64

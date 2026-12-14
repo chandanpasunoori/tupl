@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Schema is the dataset's schema: groups that nest, a tree of folders, and

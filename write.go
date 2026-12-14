@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/schema"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/schema"
 )
 
 // Grant writes relationships, leaving existing ones in place.

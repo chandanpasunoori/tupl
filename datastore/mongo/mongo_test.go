@@ -17,9 +17,9 @@ import (
 	mdb "go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/datastore/conformance"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore/conformance"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // testURI returns the test server from ZBAR_TEST_MONGO. Tests skip only when

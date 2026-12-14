@@ -16,10 +16,10 @@ import (
 	"iter"
 	"sync"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/eval"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Revision identifies a committed state of the store.

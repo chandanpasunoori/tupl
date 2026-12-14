@@ -1262,7 +1262,7 @@ const file_zbar_v1_permissions_proto_rawDesc = "" +
 	"\tBulkCheck\x12\x19.zbar.v1.BulkCheckRequest\x1a\x1a.zbar.v1.BulkCheckResponse\x129\n" +
 	"\x06Expand\x12\x16.zbar.v1.ExpandRequest\x1a\x17.zbar.v1.ExpandResponse\x12T\n" +
 	"\x0fLookupResources\x12\x1f.zbar.v1.LookupResourcesRequest\x1a .zbar.v1.LookupResourcesResponse\x12Q\n" +
-	"\x0eLookupSubjects\x12\x1e.zbar.v1.LookupSubjectsRequest\x1a\x1f.zbar.v1.LookupSubjectsResponseB%Z#example.com/zbar/gen/zbar/v1;zbarv1b\x06proto3"
+	"\x0eLookupSubjects\x12\x1e.zbar.v1.LookupSubjectsRequest\x1a\x1f.zbar.v1.LookupSubjectsResponseB5Z3github.com/chandanpasunoori/zbar/gen/zbar/v1;zbarv1b\x06proto3"
 
 var (
 	file_zbar_v1_permissions_proto_rawDescOnce sync.Once

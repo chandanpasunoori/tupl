@@ -3,7 +3,7 @@ package zbar
 import (
 	"context"
 
-	"example.com/zbar/eval"
+	"github.com/chandanpasunoori/zbar/eval"
 )
 
 // Outcome is how zbar's answer to a check compares with another system's

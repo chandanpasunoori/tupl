@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"example.com/zbar/eval"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Unseen is the id Compare gives the subject it adds for each subject type,

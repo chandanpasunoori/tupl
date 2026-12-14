@@ -17,12 +17,12 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/eval"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
-	"example.com/zbar/validation"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/validation"
 )
 
 // Problem is something wrong at a line and column of an editor's text.

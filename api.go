@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"iter"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/eval"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/eval"
 )
 
 // API is what an application uses, embedded or remote: *Engine runs in the

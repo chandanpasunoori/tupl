@@ -27,14 +27,14 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/datastore/sqlite"
-	zbarv1 "example.com/zbar/gen/zbar/v1"
-	"example.com/zbar/gen/zbar/v1/zbarv1connect"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/datastore/sqlite"
+	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 const testSchema = `definition user {}

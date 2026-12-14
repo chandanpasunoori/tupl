@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Tree is the expansion of a relation or permission. A relation is a leaf

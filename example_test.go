@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
 )
 
 func Example() {

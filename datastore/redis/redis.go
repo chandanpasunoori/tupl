@@ -25,8 +25,8 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // MaxDelete is the most relationships one Delete removes. A script blocks

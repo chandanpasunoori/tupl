@@ -138,6 +138,26 @@ The website is static, so any static host serves `site/dist`. It loads nothing f
 
 New datastore backends run the shared suite in `datastore/conformance` unchanged.
 
+## How zbar is built
+
+zbar is my design. I've worked on it through several earlier versions, and this one keeps the architecture I settled on:
+
+- SpiceDB's schema language;
+- one interface over the embedded engine and the server;
+- revision tokens for consistency;
+- five datastores behind one conformance suite;
+- SDKs that deny unless the server explicitly allows.
+
+Most of the code in this version, including the SDKs and the website, was written by an AI coding assistant, working from my specification under my direction and review. I don't take that code on trust. Everything is checked by tests that can fail:
+
+- property tests against a separate, deliberately simple reference evaluator;
+- fuzzing of the schema and relationship parsers;
+- one conformance suite across all five datastores, and one set of cases that all eight SDKs run against a real server;
+- nearly 600 planted bugs that the tests must each catch (`make mutants`);
+- end-to-end tests of the website and playground in a real browser.
+
+If something is wrong, open an issue. I answer them myself.
+
 ## License
 
-Apache-2.0, as a placeholder until the owner decides. The module path `example.com/zbar` is also a placeholder.
+Apache-2.0; see the LICENSE and NOTICE files. Copyright 2026 Chandan Pasunoori.

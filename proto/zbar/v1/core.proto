@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package zbar.v1;
 
-option go_package = "example.com/zbar/gen/zbar/v1;zbarv1";
+option go_package = "github.com/chandanpasunoori/zbar/gen/zbar/v1;zbarv1";
 
 // An object, such as document:readme.
 message ObjectRef {

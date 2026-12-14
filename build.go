@@ -1,9 +1,9 @@
 package zbar
 
 import (
-	"example.com/zbar/datastore"
-	"example.com/zbar/eval"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Relationship says that a subject has a relation on a resource.

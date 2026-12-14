@@ -149,7 +149,7 @@ const file_zbar_v1_watch_proto_rawDesc = "" +
 	"\x06schema\x18\x04 \x01(\tH\x00R\x06schema\x88\x01\x01B\t\n" +
 	"\a_schema2H\n" +
 	"\fWatchService\x128\n" +
-	"\x05Watch\x12\x15.zbar.v1.WatchRequest\x1a\x16.zbar.v1.WatchResponse0\x01B%Z#example.com/zbar/gen/zbar/v1;zbarv1b\x06proto3"
+	"\x05Watch\x12\x15.zbar.v1.WatchRequest\x1a\x16.zbar.v1.WatchResponse0\x01B5Z3github.com/chandanpasunoori/zbar/gen/zbar/v1;zbarv1b\x06proto3"
 
 var (
 	file_zbar_v1_watch_proto_rawDescOnce sync.Once

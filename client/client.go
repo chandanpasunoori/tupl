@@ -35,10 +35,10 @@ import (
 
 	"connectrpc.com/connect"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore"
-	zbarv1 "example.com/zbar/gen/zbar/v1"
-	"example.com/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
+	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
 )
 
 // Version is the client's version, sent in its User-Agent.

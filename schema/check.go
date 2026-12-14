@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Schema is a type-checked schema, ready for evaluation.

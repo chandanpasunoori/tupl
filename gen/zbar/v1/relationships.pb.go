@@ -756,7 +756,7 @@ const file_zbar_v1_relationships_proto_rawDesc = "" +
 	"\x13DeleteRelationships\x12#.zbar.v1.DeleteRelationshipsRequest\x1a$.zbar.v1.DeleteRelationshipsResponse\x12Z\n" +
 	"\x11ReadRelationships\x12!.zbar.v1.ReadRelationshipsRequest\x1a\".zbar.v1.ReadRelationshipsResponse\x12`\n" +
 	"\x13ImportRelationships\x12#.zbar.v1.ImportRelationshipsRequest\x1a$.zbar.v1.ImportRelationshipsResponse\x12b\n" +
-	"\x13ExportRelationships\x12#.zbar.v1.ExportRelationshipsRequest\x1a$.zbar.v1.ExportRelationshipsResponse0\x01B%Z#example.com/zbar/gen/zbar/v1;zbarv1b\x06proto3"
+	"\x13ExportRelationships\x12#.zbar.v1.ExportRelationshipsRequest\x1a$.zbar.v1.ExportRelationshipsResponse0\x01B5Z3github.com/chandanpasunoori/zbar/gen/zbar/v1;zbarv1b\x06proto3"
 
 var (
 	file_zbar_v1_relationships_proto_rawDescOnce sync.Once

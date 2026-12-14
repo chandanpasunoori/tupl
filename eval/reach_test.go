@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // The walk stops with ErrMaxWork once it has found more than reachWork

@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"example.com/zbar"
-	"example.com/zbar/eval"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Expected is one entry of the validation section: a resource#permission and

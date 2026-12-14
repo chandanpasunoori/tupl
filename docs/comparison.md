@@ -13,7 +13,7 @@ The zbar column is checked against this repository. The other two columns were w
 
 | | zbar | SpiceDB | OpenFGA | Status |
 | :-- | :-- | :-- | :-- | :-- |
-| License | Apache-2.0, a placeholder until the owner decides | Apache-2.0 | Apache-2.0 | others unverified |
+| License | Apache-2.0 | Apache-2.0 | Apache-2.0 | others unverified |
 | Written in | Go | Go | Go | others unverified |
 | Schema | SpiceDB's language; many SpiceDB schemas load unchanged, and the differences are listed | its schema language | its own modeling language, as a DSL or JSON | others unverified |
 | Conditions at check time | not yet | caveats, in CEL | conditions, in CEL | others unverified |

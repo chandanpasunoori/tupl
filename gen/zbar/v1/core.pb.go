@@ -611,7 +611,7 @@ const file_zbar_v1_core_proto_rawDesc = "" +
 	"\x11at_least_as_fresh\x18\x02 \x01(\tH\x00R\x0eatLeastAsFresh\x12,\n" +
 	"\x11at_exact_snapshot\x18\x03 \x01(\tH\x00R\x0fatExactSnapshot\x12+\n" +
 	"\x10fully_consistent\x18\x04 \x01(\bH\x00R\x0ffullyConsistentB\r\n" +
-	"\vrequirementB%Z#example.com/zbar/gen/zbar/v1;zbarv1b\x06proto3"
+	"\vrequirementB5Z3github.com/chandanpasunoori/zbar/gen/zbar/v1;zbarv1b\x06proto3"
 
 var (
 	file_zbar_v1_core_proto_rawDescOnce sync.Once

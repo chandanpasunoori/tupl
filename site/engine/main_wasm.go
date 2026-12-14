@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"syscall/js"
 
-	"example.com/zbar/site/engine/playground"
+	"github.com/chandanpasunoori/zbar/site/engine/playground"
 )
 
 func main() {

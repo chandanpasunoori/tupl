@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/datastore/sqlite"
-	"example.com/zbar/internal/workload"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/datastore/sqlite"
+	"github.com/chandanpasunoori/zbar/internal/workload"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 var (

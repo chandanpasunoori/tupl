@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 func TestCheckSample(t *testing.T) {

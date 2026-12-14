@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/schema"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/schema"
 )
 
 // SchemaResult reports a schema write.

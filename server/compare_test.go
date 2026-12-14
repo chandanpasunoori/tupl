@@ -11,8 +11,8 @@ import (
 
 	"connectrpc.com/connect"
 
-	"example.com/zbar/datastore/memory"
-	zbarv1 "example.com/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
 )
 
 // comparedCounts returns zbar_compared_checks_total by "outcome type

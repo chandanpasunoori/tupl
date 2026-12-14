@@ -15,7 +15,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"example.com/zbar/datastore/internal/sqlstore"
+	"github.com/chandanpasunoori/zbar/datastore/internal/sqlstore"
 )
 
 // Option configures a Store.

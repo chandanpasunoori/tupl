@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // reachWork is how many times MaxWork Reach may find.

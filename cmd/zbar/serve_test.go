@@ -20,8 +20,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
-	zbarv1 "example.com/zbar/gen/zbar/v1"
-	"example.com/zbar/server"
+	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/zbar/server"
 )
 
 func TestKeyNew(t *testing.T) {

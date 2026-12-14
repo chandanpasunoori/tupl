@@ -13,8 +13,8 @@ import (
 	"iter"
 	"strings"
 
-	"example.com/zbar"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // maxLine is the longest line a record or listing file may have.

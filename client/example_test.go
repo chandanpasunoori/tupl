@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"example.com/zbar"
-	"example.com/zbar/client"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/client"
 )
 
 // Grant, then check at least as fresh as the grant, so the check sees it.

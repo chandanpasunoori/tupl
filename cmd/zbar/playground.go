@@ -14,8 +14,8 @@ import (
 	"os"
 	"time"
 
-	"example.com/zbar/internal/playground"
-	engine "example.com/zbar/site/engine/playground"
+	"github.com/chandanpasunoori/zbar/internal/playground"
+	engine "github.com/chandanpasunoori/zbar/site/engine/playground"
 )
 
 const playgroundUsage = `Usage: zbar playground [--addr HOST:PORT] [file.yaml]

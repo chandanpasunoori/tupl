@@ -1,11 +1,11 @@
 package client
 
 import (
-	"example.com/zbar"
-	"example.com/zbar/datastore"
-	"example.com/zbar/eval"
-	zbarv1 "example.com/zbar/gen/zbar/v1"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/eval"
+	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 func consistencyPB(c zbar.Consistency) *zbarv1.Consistency {

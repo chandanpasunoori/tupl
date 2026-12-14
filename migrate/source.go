@@ -11,13 +11,13 @@ import (
 	"path/filepath"
 	"slices"
 
-	"example.com/zbar"
-	"example.com/zbar/client"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/eval"
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
-	"example.com/zbar/validation"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/client"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/validation"
 )
 
 // batch is how many relationships a snapshot writes at a time.

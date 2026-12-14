@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Case is a random schema with relationships.

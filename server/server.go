@@ -16,10 +16,10 @@ import (
 
 	"connectrpc.com/connect"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore"
-	"example.com/zbar/gen/zbar/v1/zbarv1connect"
-	"example.com/zbar/internal/playground"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/zbar/internal/playground"
 )
 
 // Limits bound what one request may ask for. Zero fields take the defaults.

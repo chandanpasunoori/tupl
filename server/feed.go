@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore"
-	zbarv1 "example.com/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
+	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
 )
 
 // feed follows the store's changes. seen is the newest revision delivered

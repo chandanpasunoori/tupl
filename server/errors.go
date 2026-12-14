@@ -8,8 +8,8 @@ import (
 
 	"connectrpc.com/connect"
 
-	"example.com/zbar"
-	"example.com/zbar/datastore"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/datastore"
 )
 
 // RequestIDHeader carries the id that ties a response to the server's logs.

@@ -20,9 +20,9 @@ import (
 
 	"connectrpc.com/connect"
 
-	"example.com/zbar"
-	zbarv1 "example.com/zbar/gen/zbar/v1"
-	"example.com/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/zbar"
+	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
 )
 
 // fake is a server whose answers the test sets.

@@ -5,8 +5,8 @@ import (
 	"crypto/rand"
 	"slices"
 
-	"example.com/zbar/datastore"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // LookupResources returns the ids of objects of type typ on which sub has

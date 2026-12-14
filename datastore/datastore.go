@@ -10,7 +10,7 @@ import (
 	"iter"
 	"strings"
 
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Revision identifies a committed state of the store. Revision 0 is the empty

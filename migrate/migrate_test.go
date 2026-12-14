@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/zbar"
-	"example.com/zbar/client"
-	"example.com/zbar/datastore"
-	"example.com/zbar/datastore/memory"
-	"example.com/zbar/eval"
-	"example.com/zbar/internal/randgen"
-	"example.com/zbar/schema"
-	"example.com/zbar/server"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar"
+	"github.com/chandanpasunoori/zbar/client"
+	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/datastore/memory"
+	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/zbar/internal/randgen"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/server"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 const v1 = `definition user {}

@@ -16,7 +16,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"example.com/zbar/internal/playground"
+	"github.com/chandanpasunoori/zbar/internal/playground"
 )
 
 const playgroundFile = `schema: |-

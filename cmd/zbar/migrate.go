@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	zclient "example.com/zbar/client"
-	"example.com/zbar/migrate"
+	zclient "github.com/chandanpasunoori/zbar/client"
+	"github.com/chandanpasunoori/zbar/migrate"
 )
 
 const migrateUsage = `Usage:

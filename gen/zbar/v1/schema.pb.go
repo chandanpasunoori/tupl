@@ -606,7 +606,7 @@ const file_zbar_v1_schema_proto_rawDesc = "" +
 	"\vWriteSchema\x12\x1b.zbar.v1.WriteSchemaRequest\x1a\x1c.zbar.v1.WriteSchemaResponse\x12Q\n" +
 	"\x0eValidateSchema\x12\x1e.zbar.v1.ValidateSchemaRequest\x1a\x1f.zbar.v1.ValidateSchemaResponse\x12E\n" +
 	"\n" +
-	"DiffSchema\x12\x1a.zbar.v1.DiffSchemaRequest\x1a\x1b.zbar.v1.DiffSchemaResponseB%Z#example.com/zbar/gen/zbar/v1;zbarv1b\x06proto3"
+	"DiffSchema\x12\x1a.zbar.v1.DiffSchemaRequest\x1a\x1b.zbar.v1.DiffSchemaResponseB5Z3github.com/chandanpasunoori/zbar/gen/zbar/v1;zbarv1b\x06proto3"
 
 var (
 	file_zbar_v1_schema_proto_rawDescOnce sync.Once

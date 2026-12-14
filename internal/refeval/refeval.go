@@ -7,8 +7,8 @@ package refeval
 import (
 	"maps"
 
-	"example.com/zbar/schema"
-	"example.com/zbar/tuple"
+	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/zbar/tuple"
 )
 
 // Value is a node's value in the well-founded model.
