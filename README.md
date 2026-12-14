@@ -4,7 +4,7 @@ zbar is relationship-based access control (ReBAC) in the style of Zanzibar and S
 
 You describe your types, relations and permissions in a schema, store relationships such as "alice is an editor of the readme", and ask questions such as "can alice edit the readme?".
 
-Status: milestone 3. Done: the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); and the `zbar` CLI, locally and against a server. The SDKs and the playground come next.
+Status: done are the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API and the Go client, one interface over both; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); the `zbar` CLI, locally and against a server; SDKs for TypeScript, Python, Rust, Java, C, C++ and Zig; and the website, with a playground that runs the engine in the browser. Caveats, expiring relationships, migration tooling and benchmarks at the target size come next.
 
 ## Quick start
 
@@ -28,7 +28,7 @@ _, err := z.WriteSchema(ctx, `
 		permission view = (edit + parent->view) - banned
 	}`)
 
-err = z.Grant(ctx,
+_, err = z.Grant(ctx,
 	zbar.User("alice").As("editor").On("document", "readme"),
 	zbar.User("bob").As("viewer").On("folder", "docs"),
 	zbar.Object("folder", "docs").As("parent").On("document", "readme"),
@@ -114,6 +114,8 @@ zbar rel export > backup.txt
 - [Schema language](docs/schema.md): syntax, type checking, ids, evaluation semantics, schema changes, and every known difference from SpiceDB.
 - [Server](docs/server.md): the API over HTTP/JSON and gRPC, consistency, API keys, limits, metrics, decision logs, configuration.
 - [Datastores](docs/datastore.md): the backend contract, the backends, benchmarks, and testing against PostgreSQL.
+- [SDKs](docs/sdks.md): the API every SDK shares, the rules they all follow (deny unless explicit, retries, timeouts, keys), and the Go client.
+- [Compared with SpiceDB and OpenFGA](docs/comparison.md): what each does today, and what zbar doesn't have yet.
 
 ## Development
 
@@ -122,7 +124,11 @@ make check                                        # tidy, fmt, vet, lint, buf li
 make fuzz                                         # fuzz the schema parser and the relationship parser
 go test ./eval -run TestMatchesReference -v -cases=5000 -seed=7   # property tests against the naive reference
 make mutants                                      # plant each bug in scripts/mutants.txt; every one must be caught
+make site                                         # the website, in site/dist: docs, landing page, playground
+make site-check                                   # its tests, the engine under Node, the pages in headless Chrome
 ```
+
+The website is static, so any static host serves `site/dist`. It loads nothing from anywhere else, and works from a folder (GitHub Pages serves a project's site at `/name/`). Serve `.wasm` files as `application/wasm` if the host lets you; the playground still loads when it doesn't. Run `go run ./site/build` alone to rebuild without reinstalling the TypeScript compiler.
 
 New datastore backends run the shared suite in `datastore/conformance` unchanged.
 

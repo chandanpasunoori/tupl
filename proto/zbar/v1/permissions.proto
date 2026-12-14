@@ -92,6 +92,9 @@ message ItemError {
   // A Connect error code, such as invalid_argument.
   string code = 1;
   string message = 2;
+  // Which error it is when a code covers several, as the Zbar-Error-Reason
+  // header says for a whole request.
+  string reason = 3;
 }
 
 message ExpandRequest {

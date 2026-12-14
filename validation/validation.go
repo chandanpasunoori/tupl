@@ -294,7 +294,7 @@ func Run(ctx context.Context, f *File, opts Options) (*Result, error) {
 		return res, nil
 	}
 	if len(rels) > 0 {
-		if err := z.Grant(ctx, rels...); err != nil {
+		if _, err := z.Grant(ctx, rels...); err != nil {
 			return nil, err
 		}
 	}

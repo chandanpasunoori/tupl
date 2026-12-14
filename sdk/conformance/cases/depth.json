@@ -1,0 +1,53 @@
+{
+  "name": "the depth limit",
+  "limits": {
+    "max-depth": 3
+  },
+  "schema": "definition user {}\n\ndefinition team {\n  relation member: user | team#member\n}\n\ndefinition doc {\n  relation viewer: team#member\n  permission view = viewer\n}\n",
+  "relationships": [
+    "doc:far#viewer@team:t0#member",
+    "team:t0#member@team:t1#member",
+    "team:t1#member@team:t2#member",
+    "team:t2#member@team:t3#member",
+    "team:t3#member@team:t4#member",
+    "team:t4#member@team:t5#member",
+    "team:t5#member@team:t6#member",
+    "team:t6#member@user:deep",
+    "doc:near#viewer@team:n#member",
+    "team:n#member@user:near"
+  ],
+  "steps": [
+    {
+      "op": "check",
+      "resource": "doc:far",
+      "permission": "view",
+      "subject": "user:deep",
+      "error": "resource_exhausted",
+      "reason": "max_depth"
+    },
+    {
+      "op": "check",
+      "resource": "doc:near",
+      "permission": "view",
+      "subject": "user:near",
+      "want": true
+    },
+    {
+      "op": "check_all",
+      "checks": [
+        {
+          "resource": "doc:near",
+          "permission": "view",
+          "subject": "user:near"
+        },
+        {
+          "resource": "doc:far",
+          "permission": "view",
+          "subject": "user:deep"
+        }
+      ],
+      "error": "resource_exhausted",
+      "reason": "max_depth"
+    }
+  ]
+}

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	mdb "go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
@@ -43,6 +44,7 @@ type config struct {
 	poll      time.Duration
 	timeout   time.Duration
 	log       *slog.Logger
+	monitor   *event.CommandMonitor // tests watch the commands sent
 }
 
 // WithDatabase sets the database. Default "zbar".
@@ -129,7 +131,11 @@ func Open(ctx context.Context, uri string, opts ...Option) (*Store, error) {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	client, err := mdb.Connect(options.Client().ApplyURI(uri).SetTimeout(cfg.timeout))
+	copts := options.Client().ApplyURI(uri).SetTimeout(cfg.timeout)
+	if cfg.monitor != nil {
+		copts.SetMonitor(cfg.monitor)
+	}
+	client, err := mdb.Connect(copts)
 	if err != nil {
 		return nil, fmt.Errorf("mongo: %w", err)
 	}

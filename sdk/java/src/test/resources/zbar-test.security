@@ -1,0 +1,4 @@
+# No DNS caching in the tests, so the test resolver sees every lookup. The JDK's own
+# java.security sets these, and it wins over the sun.net.inetaddr system properties.
+networkaddress.cache.ttl=0
+networkaddress.cache.negative.ttl=0

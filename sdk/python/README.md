@@ -1,0 +1,67 @@
+# zbar for Python
+
+A client for a zbar server, sync (`Client`) and async (`AsyncClient`), over the server's HTTP/JSON API. Python 3.12 and later; the one dependency is httpx.
+
+The package isn't published yet. `zbar` is a placeholder name, and the `Private :: Do Not Upload` classifier makes PyPI refuse it.
+
+```python
+import os
+from zbar import Client, at_least, ensure, delete, match, subjects, user
+
+with Client("http://localhost:8080", key=os.environ["ZBAR_KEY"]) as z:
+    tok = z.grant(user("alice").as_("editor").on("document", "readme"))
+    # Read at least as fresh as the grant, so the check sees it.
+    ok = z.using(at_least(tok)).check(user("alice").can("edit").on("document", "readme"))
+
+    for id in z.lookup(user("alice").can("view").all("document")):
+        print(id)
+    for s in z.lookup_subjects(subjects("user").can("view").on("document", "readme")):
+        print(s)
+
+    # Atomic: remove alice only if the document keeps an owner.
+    z.write(delete(user("alice").as_("owner").on("document", "readme")), ensure(match("document", "readme", "owner")))
+```
+
+`AsyncClient` has the same methods, awaited, with `async for` over `read`, `lookup` and `lookup_subjects`.
+
+`examples/quickstart.py` runs against a server: `ZBAR_URL=... ZBAR_KEY=... uv run python examples/quickstart.py`.
+
+## The API
+
+| Concept | Python |
+|---|---|
+| check | `check(user("alice").can("edit").on("document", "readme"))`, a `bool` |
+| check many | `check_all([...])`, a `list[bool]` |
+| explain | `allowed, explanation = explain(req)` |
+| grant, revoke | `grant(*rels)`, `revoke(*rels)`, each returning a token |
+| write with conditions | `write(create(r), require(f))`; also `touch`, `delete`, `forbid`, `ensure`, `ensure_none` |
+| read | `read(match("document", "readme", "editor"))`, an iterator |
+| lookup resources | `lookup(user("alice").can("view").all("document"))`, an iterator of ids |
+| lookup subjects | `lookup_subjects(subjects("user").can("view").on("document", "readme"))`; a last `user:*` means every other user too |
+| expand | `expand("document", "readme", "view")` |
+| schema | `text, token = read_schema()`; `write_schema(text, dry_run=True, force=False)` |
+| consistency | `z.using(at_least(tok))`; also `latest()` (the default), `exact(tok)`, `full()` |
+| errors | `ZbarError` with `code`, `reason`, `request_id` |
+| options | `Client(url, key, timeout=10.0, page_size=0, retry_backoff=0.1)`; every call takes `deadline=` (a `time.time()` value) |
+
+`as_` and `obj` (for an object subject, `obj("team", "eng").rel("member")`) have the underscore and short name because `as` is a keyword and `object` is a builtin. Values are frozen dataclasses. Wherever one is taken, a dict with exactly its fields works too: `{"resource_type": "document", "relation": "owner"}` for a `Filter`.
+
+## Behaviour
+
+These rules are the same in every zbar SDK.
+
+- **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a value the client doesn't know and a missing result.
+- **Inputs are checked at run time:** an unknown write op, an unknown consistency mode, or an unknown field or a wrong type in a value or a dict is a `ZbarError` (`invalid_argument`) before anything is sent.
+- **Timeouts.** Every request has a timeout, 10 seconds by default and applied to each page of an iterator. It bounds the whole exchange, however slowly the reply comes. httpx's timeouts bound each read, so the sync client runs each exchange on a worker thread that it waits for only until the deadline, and stops the worker through httpcore's trace hook, so nothing is sent after the deadline, even when the lookup was slow; the async client uses `asyncio.timeout`. The server is told the time left (`Connect-Timeout-Ms`), so it stops work when you give up. A passed deadline is `deadline_exceeded`, and isn't retried. `deadline=` is a `time.time()` value, kept on the monotonic clock once the call starts.
+- **Retries.** Reads are retried on `unavailable` and `aborted`. Writes are retried only when nothing was written: the server answered `aborted` because the schema changed, or no connection was made. An `unavailable` after a write was sent is raised to you, because a retry could undo a revoke someone made in between. At most 3 attempts, with jittered backoff (100ms doubling, up to 2s), never past the deadline.
+- **Replies that aren't successes** are read as Connect reads them: a proxy's bare 409 is `unknown`, not `aborted`. See docs/sdks.md.
+- **Keys** never appear in a client's repr or in an error, its traceback included, even with `capture_locals`. The key lives only in a closure.
+- **User-Agent** is `zbar-python/<version>`.
+
+## Development
+
+```
+make sdk-python    # uv lock --check; a locked environment each for Python 3.12 and 3.15; ruff; pytest on both
+```
+
+uv never downloads an interpreter here (`UV_PYTHON_DOWNLOADS=never`). The tests include the SDK conformance cases (`sdk/conformance/cases`), for both clients, and the table of error replies (`sdk/conformance/http-errors.json`). They run against a real `zbar serve` that `$ZBAR_TESTSERVER` starts. `make sdk-check` sets it; without it, the tests build the helper with `go`.

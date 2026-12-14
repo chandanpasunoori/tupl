@@ -1,0 +1,28 @@
+{{define "main"}}
+<div class="docs">
+  <nav class="docs-nav" aria-label="Docs">
+    <details open>
+      <summary>Contents</summary>
+      {{range .Nav}}
+      <h2>{{.Name}}</h2>
+      <ul>
+        {{range .Items}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Title}}</a></li>
+        {{end}}
+      </ul>
+      {{end}}
+    </details>
+  </nav>
+  <article class="prose">
+{{.Main}}
+  </article>
+  {{if gt (len .TOC) 2}}
+  <nav class="toc" aria-label="On this page">
+    <h2>On this page</h2>
+    <ul>
+      {{range .TOC}}{{if eq .Level 2}}<li><a href="#{{.ID}}">{{.Text}}</a></li>
+      {{end}}{{end}}
+    </ul>
+  </nav>
+  {{end}}
+</div>
+{{end}}

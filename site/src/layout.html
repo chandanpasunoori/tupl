@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{csp}}">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="{{.Name}} is relationship-based access control in the style of Zanzibar and SpiceDB: a schema, relationships, and checks with explanations, embedded in Go or run as a server.">
+<title>{{if eq .Page "home"}}{{.Name}}: relationship-based access control{{else}}{{.Title}} – {{.Name}}{{end}}</title>
+<link rel="icon" href="{{.Base}}assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{.Base}}assets/site.css">
+<script src="{{.Base}}assets/js/theme.js"></script>
+{{- if eq .Page "playground"}}
+<script src="{{.Base}}playground/wasm_exec.js"></script>
+{{- end}}
+{{- range .Scripts}}
+<script type="module" src="{{$.Base}}assets/js/{{.}}"></script>
+{{- end}}
+</head>
+<body class="page-{{.Page}}">
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="brand" href="{{if .Base}}{{.Base}}{{else}}./{{end}}" aria-label="{{.Name}}, home">
+    {{template "mark" "mark"}}
+    <span class="wordmark">{{.Name}}</span>
+  </a>
+  <nav class="site-nav" aria-label="Site">
+    <a href="{{.Base}}docs/"{{if eq .Page "docs"}} aria-current="page"{{end}}>Docs</a>
+    <a href="{{.Base}}playground/"{{if eq .Page "playground"}} aria-current="page"{{end}}>Playground</a>
+  </nav>
+  <button class="theme-toggle" type="button" data-theme-toggle aria-label="Use the light theme">
+    <svg viewBox="0 0 24 24" aria-hidden="true" class="icon"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+  </button>
+</header>
+<main id="main" tabindex="-1">
+{{block "main" .}}{{end}}
+</main>
+<footer class="foot">
+  <div class="foot-inner">
+    {{template "mark" "mark small"}}
+    <p>{{.Name}} is open source, under the Apache-2.0 license for now. This site is static: it loads nothing from anywhere else and sends nothing anywhere.</p>
+    <nav aria-label="Footer">
+      <a href="{{.Base}}docs/">Overview</a>
+      <a href="{{.Base}}docs/schema/">Schema language</a>
+      <a href="{{.Base}}docs/sdks/">SDKs</a>
+      <a href="{{.Base}}docs/comparison/">Compared with others</a>
+      <a href="{{.Base}}playground/">Playground</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
+{{define "mark"}}<svg class="{{.}}" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-ring" d="M19.1 4.4A12 12 0 0 1 19.1 27.6M12.9 27.6A12 12 0 0 1 12.9 4.4"/><rect class="mark-bolt" x="7" y="14" width="18" height="4" rx="1"/></svg>{{end}}

@@ -1,0 +1,72 @@
+# zbar for Rust
+
+A client for a zbar server, over its HTTP/JSON API: async ([`Client`]) and, with the `blocking` feature, blocking (`zbar::blocking::Client`). Built on reqwest; edition 2024.
+
+The crate isn't published (`publish = false`); `zbar` is a placeholder name.
+
+```rust
+use zbar::{Client, Consistency, ensure, delete, match_, subjects, user};
+
+let z = Client::new("http://localhost:8080", std::env::var("ZBAR_KEY").ok().as_deref())?;
+let tok = z.grant(&[user("alice").as_("editor").on("document", "readme")]).await?;
+// Read at least as fresh as the grant, so the check sees it.
+let ok = z.using(Consistency::at_least(&tok)).check(&user("alice").can("edit").on("document", "readme")).await?;
+
+// Streams: lookup, lookup_subjects and read.
+let ids = z.lookup(&user("alice").can("view").all("document"));
+let people = z.lookup_subjects(&subjects("user").can("view").on("document", "readme"));
+
+// Atomic: remove alice only if the document keeps an owner.
+z.write(&[delete(&[user("alice").as_("owner").on("document", "readme")]), ensure(match_("document", "readme", "owner"))]).await?;
+```
+
+`examples/quickstart.rs` runs against a server: `ZBAR_URL=... ZBAR_KEY=... cargo run --example quickstart`.
+
+## The API
+
+| Concept | Rust |
+|---|---|
+| check | `check(&user("alice").can("edit").on("document", "readme")).await`, a `Result<bool>` |
+| check many | `check_all(&[...])`, a `Result<Vec<bool>>` |
+| explain | `let (allowed, explanation) = explain(&req).await?` |
+| grant, revoke | `grant(&[rels])`, `revoke(&[rels])`, each returning a token |
+| write with conditions | `write(&[create(&[r]), require(f)])`; also `touch`, `delete`, `forbid`, `ensure`, `ensure_none` |
+| read | `read(&match_("document", "readme", "editor"))`, a `Stream` |
+| lookup resources | `lookup(&user("alice").can("view").all("document"))`, a `Stream` of ids |
+| lookup subjects | `lookup_subjects(&subjects("user").can("view").on("document", "readme"))`; a last `user:*` means every other user too |
+| expand | `expand("document", "readme", "view")` |
+| schema | `let (text, token) = read_schema().await?`; `write_schema(text, SchemaOptions { dry_run, force })` |
+| consistency | `z.using(Consistency::at_least(&tok))`; also `Latest` (the default), `Exact`, `Full` |
+| deadlines | `z.with_deadline(instant)`: the calls end by then, or sooner at the timeout |
+| errors | `zbar::Error` with `code()` (a `zbar::Code`, such as `Code::FailedPrecondition`, shown as `failed_precondition`), `reason()`, `request_id()` |
+| options | `Client::builder(url).key(k).timeout(d).page_size(n).retry_backoff(d).http_client(c).build()` |
+
+`as_` and `match_` have their underscores because `as` and `match` are keywords, and fields named for a type are `typ`. In blocking code, `zbar::blocking::Client` has the same methods without `.await`, with `Iterator`s in place of `Stream`s.
+
+## The blocking client and async runtimes
+
+Use `zbar::blocking::Client` from a plain thread, or from async code through `tokio::task::spawn_blocking`, where a test builds, calls and drops one. On an async runtime's worker thread, in an async fn or inside `block_on`, reqwest's blocking client panics; use `zbar::Client` there.
+
+## Behaviour
+
+These rules are the same in every zbar SDK.
+
+- **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a value the client doesn't know and a missing result.
+- **Timeouts.** Every request has a timeout, 10 seconds by default and applied to each page of a stream. It bounds the whole exchange, however slowly the reply comes: reqwest's per-request timeout covers the body too, and a test drips a reply a byte at a time to prove it. The server is told the time left (`Connect-Timeout-Ms`). A passed deadline is `deadline_exceeded`, and isn't retried; a connect that times out is one too.
+- **Retries.** Reads are retried on `unavailable` and `aborted`. Writes are retried only when nothing was written: the server answered `aborted` because the schema changed, or no connection was made (reqwest's `is_connect()`: a refused connection or a failed lookup). An `unavailable` after a write was sent is returned to you, because a retry could undo a revoke someone made in between. At most 3 attempts, with jittered backoff (100ms doubling, up to 2s), never past the deadline.
+- **Replies that aren't successes** are read as Connect reads them: a proxy's bare 409 is `unknown`, not `aborted`. See docs/sdks.md.
+- **Keys** never appear in `{:?}`, `{:#?}` or `Display` of a client, a builder or an error. `Debug` is written by hand, and the `Authorization` header is marked sensitive, so the HTTP stack never logs it; a test captures reqwest's and hyper's TRACE logs to check.
+- **User-Agent** is `zbar-rust/<version>`.
+
+## Features
+
+- `rustls` (default): https, with rustls and its default crypto provider, aws-lc-rs.
+- `blocking`: `zbar::blocking`.
+
+## Development
+
+```
+make sdk-rust      # fmt --check, clippy -D warnings, a build without default features, cargo test --all-features --locked
+```
+
+The tests include the SDK conformance cases (`sdk/conformance/cases`), for both clients, and the table of error replies (`sdk/conformance/http-errors.json`). They run against a real `zbar serve` that `$ZBAR_TESTSERVER` starts. `make sdk-check` sets it; without it, the tests build the helper with `go`.

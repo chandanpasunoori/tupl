@@ -13,38 +13,30 @@ import (
 )
 
 // Grant writes relationships, leaving existing ones in place.
-func (z *Engine) Grant(ctx context.Context, rels ...Relationship) error {
-	_, err := z.Write(ctx, Touch(rels...))
-	return err
+func (z *Engine) Grant(ctx context.Context, rels ...Relationship) (Token, error) {
+	return z.Write(ctx, Touch(rels...))
 }
 
 // Revoke deletes relationships; missing ones are ignored.
-func (z *Engine) Revoke(ctx context.Context, rels ...Relationship) error {
-	_, err := z.Write(ctx, Delete(rels...))
-	return err
+func (z *Engine) Revoke(ctx context.Context, rels ...Relationship) (Token, error) {
+	return z.Write(ctx, Delete(rels...))
 }
 
 // Write applies updates and conditions atomically: all of them or none.
 // Written relationships must be allowed by the schema, and conditions may
-// name only its types and relations.
-func (z *Engine) Write(ctx context.Context, ops ...WriteOp) (Revision, error) {
-	var req datastore.WriteRequest
-	needsSchema := false
-	for _, op := range ops {
-		for _, u := range op.updates {
-			req.Updates = append(req.Updates, u)
-			if u.Op != datastore.Delete {
-				needsSchema = true
-			}
-		}
-		if op.cond != nil {
-			needsSchema = true
-			if op.post {
-				req.Postconditions = append(req.Postconditions, *op.cond)
-			} else {
-				req.Preconditions = append(req.Preconditions, *op.cond)
-			}
-		}
+// name only its types and relations. It returns the write's token.
+func (z *Engine) Write(ctx context.Context, ops ...WriteOp) (Token, error) {
+	rev, err := z.write(ctx, WriteRequestOf(ops...))
+	if err != nil {
+		return "", err
+	}
+	return z.token(ctx, rev)
+}
+
+func (z *Engine) write(ctx context.Context, req datastore.WriteRequest) (Revision, error) {
+	needsSchema := len(req.Preconditions)+len(req.Postconditions) > 0
+	for _, u := range req.Updates {
+		needsSchema = needsSchema || u.Op != datastore.Delete
 	}
 	if !needsSchema {
 		return z.ds.Write(ctx, req)
@@ -170,16 +162,16 @@ func (z *Engine) DeleteMatching(ctx context.Context, req datastore.DeleteRequest
 	return z.ds.Delete(ctx, req)
 }
 
-// Read yields the relationships that match f at the head, in key order. Like
+// Read yields the relationships that match f, in key order. Like
 // DeleteMatching, it doesn't check f against the schema.
 func (z *Engine) Read(ctx context.Context, f Filter) iter.Seq2[Relationship, error] {
 	return func(yield func(Relationship, error) bool) {
-		head, err := z.ds.Head(ctx)
+		rev, err := z.revision(ctx)
 		if err != nil {
 			yield(Relationship{}, err)
 			return
 		}
-		for r, err := range z.ds.At(head).Query(ctx, f, datastore.Page{}) {
+		for r, err := range z.ds.At(rev).Query(ctx, f, datastore.Page{}) {
 			if !yield(r, err) || err != nil {
 				return
 			}

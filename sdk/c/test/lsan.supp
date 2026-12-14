@@ -1,0 +1,4 @@
+# Leaks that aren't the SDK's: macOS libcurl's one-time global init, and
+# libFuzzer's own memory-watching thread.
+leak:Curl_macos_init
+leak:fuzzer::StartRssThread

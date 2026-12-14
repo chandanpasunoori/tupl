@@ -1,0 +1,37 @@
+[package]
+name = "zbar"
+version = "0.0.0"
+edition = "2024"
+description = "Rust client for zbar, a relationship-based access control server"
+license = "Apache-2.0"
+# zbar is a placeholder name; nothing is published.
+publish = false
+
+[features]
+default = ["rustls"]
+# TLS for https servers, with rustls.
+rustls = ["reqwest/rustls"]
+# The blocking client, zbar::blocking.
+blocking = ["reqwest/blocking"]
+
+[dependencies]
+futures-core = "0.3.34"
+futures-util = { version = "0.3.34", default-features = false }
+reqwest = { version = "0.13.5", default-features = false }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["time"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking"] }
+serde = { version = "1.0.230", features = ["derive"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+tracing-log = "0.2.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"

@@ -2,12 +2,12 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
+	"example.com/zbar"
 	"example.com/zbar/datastore"
 	zbarv1 "example.com/zbar/gen/zbar/v1"
 )
@@ -117,9 +117,6 @@ func (f *feed) current(ctx context.Context) (datastore.Revision, error) {
 	return head, nil
 }
 
-// errFutureToken marks a token for a revision the store hasn't reached.
-var errFutureToken = errors.New("revision token is newer than the store's head")
-
 // resolve picks the revision a read uses.
 func (s *Server) resolve(ctx context.Context, c *zbarv1.Consistency) (datastore.Revision, error) {
 	checkToken := func(tok string) (datastore.Revision, error) {
@@ -135,7 +132,7 @@ func (s *Server) resolve(ctx context.Context, c *zbarv1.Consistency) (datastore.
 			return 0, err
 		}
 		if rev > head {
-			return 0, fmt.Errorf("%w: it may be forged or from another store", errFutureToken)
+			return 0, fmt.Errorf("%w: it may be forged or from another store", zbar.ErrFutureToken)
 		}
 		return rev, nil
 	}

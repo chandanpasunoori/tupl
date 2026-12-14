@@ -2,14 +2,18 @@
 //
 //	z := zbar.New(memory.New())
 //	_, err := z.WriteSchema(ctx, schemaText)
-//	err = z.Grant(ctx, zbar.User("alice").As("editor").On("document", "readme"))
-//	ok, err := z.Check(ctx, zbar.User("alice").Can("edit").On("document", "readme"))
+//	tok, err := z.Grant(ctx, zbar.User("alice").As("editor").On("document", "readme"))
+//	ok, err := z.Using(zbar.AtLeast(tok)).Check(ctx, zbar.User("alice").Can("edit").On("document", "readme"))
+//
+// The same calls work against a server through the client package; both
+// implement API.
 package zbar
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"sync"
 
 	"example.com/zbar/datastore"
@@ -24,12 +28,22 @@ type Revision = datastore.Revision
 // Engine checks permissions and writes relationships and schemas, on top of
 // a datastore. It is safe for concurrent use.
 type Engine struct {
-	ds   datastore.Datastore
-	opts eval.Options
+	*core
+	cons Consistency
+}
+
+// core is what an engine and its Using views share.
+type core struct {
+	ds       datastore.Datastore
+	opts     eval.Options
+	pageSize int
 
 	mu     sync.Mutex
 	cached *loadedSchema
+	tokens *Tokens
 }
+
+var _ API = (*Engine)(nil)
 
 type loadedSchema struct {
 	rev    Revision
@@ -44,13 +58,87 @@ func WithLimits(maxDepth, maxWork int) Option {
 	return func(z *Engine) { z.opts = eval.Options{MaxDepth: maxDepth, MaxWork: maxWork} }
 }
 
+// WithPageSize sets how many results a lookup computes at a time. Default
+// 1000.
+func WithPageSize(n int) Option {
+	return func(z *Engine) {
+		if n > 0 {
+			z.pageSize = n
+		}
+	}
+}
+
 // New returns an engine over ds.
 func New(ds datastore.Datastore, opts ...Option) *Engine {
-	z := &Engine{ds: ds}
+	z := &Engine{core: &core{ds: ds, pageSize: 1000}}
 	for _, o := range opts {
 		o(z)
 	}
 	return z
+}
+
+// Using returns a view of the engine whose reads have consistency c. An
+// embedded engine has no feed to lag behind, so Latest and AtLeast read at
+// the head; the token of AtLeast and Exact must be this store's.
+func (z *Engine) Using(c Consistency) API { return &Engine{core: z.core, cons: c} }
+
+// token returns rev's token.
+func (z *Engine) token(ctx context.Context, rev Revision) (Token, error) {
+	t, err := z.codec(ctx)
+	if err != nil {
+		return "", err
+	}
+	return t.Encode(rev), nil
+}
+
+func (z *Engine) codec(ctx context.Context) (Tokens, error) {
+	z.mu.Lock()
+	t := z.tokens
+	z.mu.Unlock()
+	if t != nil {
+		return *t, nil
+	}
+	id, err := z.ds.ID(ctx)
+	if err != nil {
+		return Tokens{}, err
+	}
+	nt := NewTokens(id)
+	z.mu.Lock()
+	z.tokens = &nt
+	z.mu.Unlock()
+	return nt, nil
+}
+
+// revision returns the revision a read uses, from the view's consistency.
+func (z *Engine) revision(ctx context.Context) (Revision, error) {
+	head, err := z.ds.Head(ctx)
+	if err != nil || z.cons.mode == ModeLatest || z.cons.mode == ModeFull {
+		return head, err
+	}
+	t, err := z.codec(ctx)
+	if err != nil {
+		return 0, err
+	}
+	rev, err := t.Decode(z.cons.token)
+	if err != nil {
+		return 0, err
+	}
+	if rev > head {
+		return 0, fmt.Errorf("%w: it may be forged or from another store", ErrFutureToken)
+	}
+	if z.cons.mode == ModeExact {
+		return rev, nil
+	}
+	return head, nil
+}
+
+// snapshot returns the snapshot a read uses.
+func (z *Engine) snapshot(ctx context.Context) (*Snapshot, error) {
+	rev, err := z.revision(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return z.At(ctx, rev)
 }
 
 // Datastore returns the engine's datastore.
@@ -137,11 +225,93 @@ func (z *Engine) Schema(ctx context.Context) (*schema.Schema, Revision, error) {
 }
 
 func (z *Engine) evaluator(ctx context.Context) (*eval.Evaluator, error) {
-	snap, err := z.Head(ctx)
+	snap, err := z.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return snap.Evaluator(), nil
+}
+
+// ReadSchema returns the text of the schema and the token of the revision it
+// was read at.
+func (z *Engine) ReadSchema(ctx context.Context) (string, Token, error) {
+	rev, err := z.revision(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	stored, err := z.ds.At(rev).Schema(ctx)
+	if err == nil && stored.Revision == 0 {
+		err = ErrNoSchema
+	}
+	if err != nil {
+		return "", "", err
+	}
+	tok, err := z.token(ctx, rev)
+	return stored.Text, tok, err
+}
+
+// Lookup yields the ids of the resources the request's subject has the
+// permission on, in id order.
+func (z *Engine) Lookup(ctx context.Context, l LookupRequest) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		ev, err := z.evaluator(ctx)
+		if err != nil {
+			yield("", err)
+			return
+		}
+		for after := ""; ; {
+			ids, next, err := ev.LookupResources(ctx, l.ResourceType, l.Permission, l.Subject, after, z.pageSize)
+			if err != nil {
+				yield("", err)
+				return
+			}
+			for _, id := range ids {
+				if !yield(id, nil) {
+					return
+				}
+			}
+			if next == "" {
+				return
+			}
+			after = next
+		}
+	}
+}
+
+// LookupSubjects yields the subjects of the request's type that have the
+// permission on its resource, in id order, among those the store mentions.
+// A last subject with id * means every other subject of the type has it too,
+// as through a wildcard.
+func (z *Engine) LookupSubjects(ctx context.Context, l SubjectsRequest) iter.Seq2[Subject, error] {
+	return func(yield func(Subject, error) bool) {
+		ev, err := z.evaluator(ctx)
+		if err != nil {
+			yield(Subject{}, err)
+			return
+		}
+		for after := ""; ; {
+			ids, next, err := ev.LookupSubjects(ctx, l.Resource, l.Permission, l.SubjectType, after, z.pageSize)
+			if err != nil {
+				yield(Subject{}, err)
+				return
+			}
+			for _, id := range ids {
+				if !yield(Object(l.SubjectType, id), nil) {
+					return
+				}
+			}
+			if next == "" {
+				break
+			}
+			after = next
+		}
+		everyone, err := ev.EveryoneElse(ctx, l.Resource, l.Permission, l.SubjectType)
+		if err != nil {
+			yield(Subject{}, err)
+		} else if everyone {
+			yield(Everyone(l.SubjectType), nil)
+		}
+	}
 }
 
 // Check reports whether the request is allowed. On any error it returns

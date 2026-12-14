@@ -1,0 +1,402 @@
+//! The SDK conformance cases (sdk/conformance/cases) against a real server,
+//! for the async client and the blocking one. See sdk/conformance/README.md.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::{Duration, Instant};
+
+use common::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use zbar::*;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Case {
+    name: String,
+    #[serde(default)]
+    skip: HashMap<String, String>,
+    #[serde(default)]
+    server: BTreeMap<String, i64>,
+    #[serde(default)]
+    limits: BTreeMap<String, i64>,
+    #[serde(default)]
+    schema: String,
+    #[serde(default)]
+    relationships: Vec<String>,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct Step {
+    op: String,
+    key: Option<String>,
+    consistency: String,
+    expired_deadline: bool,
+    page_size: u32,
+    error: String,
+    reason: String,
+    save: String,
+    want: Option<Value>,
+    resource: String,
+    permission: String,
+    subject: String,
+    checks: Vec<CheckJson>,
+    relationships: Vec<String>,
+    touch: Vec<String>,
+    create: Vec<String>,
+    delete: Vec<String>,
+    require: Vec<FilterJson>,
+    forbid: Vec<FilterJson>,
+    ensure: Vec<FilterJson>,
+    ensure_none: Vec<FilterJson>,
+    filter: Option<FilterJson>,
+    resource_type: String,
+    subject_type: String,
+    relation: String,
+    schema: String,
+    force: bool,
+    dry_run: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckJson {
+    resource: String,
+    permission: String,
+    subject: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct FilterJson {
+    resource_type: String,
+    resource_id: String,
+    relation: String,
+    subject: Option<SubjectJson>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct SubjectJson {
+    #[serde(rename = "type")]
+    typ: String,
+    id: String,
+    relation: Option<String>,
+    non_wildcard: bool,
+}
+
+fn object(s: &str) -> ObjectRef {
+    let (t, id) = s.split_once(':').expect("an object has a ':'");
+    ObjectRef {
+        typ: t.into(),
+        id: id.into(),
+    }
+}
+
+// Splits like the Go parser: the first ':', then '#' (never in ids).
+fn subject(s: &str) -> Subject {
+    let o = object(s);
+    let (id, rel) = o.id.split_once('#').unwrap_or((&o.id, ""));
+    Subject {
+        typ: o.typ.clone(),
+        id: id.into(),
+        relation: rel.into(),
+    }
+}
+
+fn relationship(s: &str) -> Relationship {
+    // '@' may appear in a subject id, but not before the relation ends.
+    let h = s.find('#').expect("a relationship has a '#'");
+    let at = h + s[h..].find('@').expect("a relationship has an '@'");
+    Relationship {
+        resource: object(&s[..h]),
+        relation: s[h + 1..at].into(),
+        subject: subject(&s[at + 1..]),
+    }
+}
+
+fn rels(ss: &[String]) -> Vec<Relationship> {
+    ss.iter().map(|s| relationship(s)).collect()
+}
+
+fn filter(f: &FilterJson) -> Filter {
+    Filter {
+        resource_type: f.resource_type.clone(),
+        resource_id: f.resource_id.clone(),
+        relation: f.relation.clone(),
+        subject: f.subject.as_ref().map(|s| SubjectFilter {
+            typ: s.typ.clone(),
+            id: s.id.clone(),
+            relation: s.relation.clone(),
+            non_wildcard: s.non_wildcard,
+        }),
+    }
+}
+
+fn check_of(resource: &str, permission: &str, sub: &str) -> CheckRequest {
+    let r = object(resource);
+    subject(sub).can(permission).on(&r.typ, &r.id)
+}
+
+fn call(z: &dyn Api, s: &Step) -> Result<(Value, Token)> {
+    Ok(match s.op.as_str() {
+        "check" => (
+            json!(z.check(&check_of(&s.resource, &s.permission, &s.subject))?),
+            String::new(),
+        ),
+        "check_all" => {
+            let cs: Vec<CheckRequest> = s
+                .checks
+                .iter()
+                .map(|c| check_of(&c.resource, &c.permission, &c.subject))
+                .collect();
+            (json!(z.check_all(&cs)?), String::new())
+        }
+        "explain" => {
+            let (ok, exp) = z.explain(&check_of(&s.resource, &s.permission, &s.subject))?;
+            let mut found = BTreeSet::new();
+            fn walk(e: &Explanation, found: &mut BTreeSet<String>) {
+                if !e.relationship.is_empty() {
+                    found.insert(e.relationship.clone());
+                }
+                for c in &e.children {
+                    walk(c, found);
+                }
+            }
+            if let Some(e) = &exp {
+                walk(e, &mut found);
+            }
+            for r in &s.relationships {
+                assert!(
+                    found.contains(r),
+                    "the explanation doesn't show {r}; it shows {found:?}"
+                );
+            }
+            (json!(ok), String::new())
+        }
+        "grant" => (Value::Null, z.grant(&rels(&s.relationships))?),
+        "revoke" => (Value::Null, z.revoke(&rels(&s.relationships))?),
+        "write" => {
+            let mut ops = Vec::new();
+            for (v, op) in [
+                (&s.touch, touch as fn(&[Relationship]) -> WriteOp),
+                (&s.create, create),
+                (&s.delete, delete),
+            ] {
+                if !v.is_empty() {
+                    ops.push(op(&rels(v)));
+                }
+            }
+            for (v, op) in [
+                (&s.require, require as fn(Filter) -> WriteOp),
+                (&s.forbid, forbid),
+                (&s.ensure, ensure),
+                (&s.ensure_none, ensure_none),
+            ] {
+                ops.extend(v.iter().map(|f| op(filter(f))));
+            }
+            (Value::Null, z.write(&ops)?)
+        }
+        "read" => (
+            json!(
+                z.read(&filter(s.filter.as_ref().expect("read has a filter")))?
+                    .iter()
+                    .map(|r| r.to_string())
+                    .collect::<Vec<_>>()
+            ),
+            String::new(),
+        ),
+        "lookup" => (
+            json!(z.lookup(&subject(&s.subject).can(&s.permission).all(&s.resource_type))?),
+            String::new(),
+        ),
+        "lookup_subjects" => {
+            let r = object(&s.resource);
+            let got = z.lookup_subjects(
+                &subjects(&s.subject_type)
+                    .can(&s.permission)
+                    .on(&r.typ, &r.id),
+            )?;
+            (
+                json!(got.iter().map(|x| x.to_string()).collect::<Vec<_>>()),
+                String::new(),
+            )
+        }
+        "expand" => {
+            let r = object(&s.resource);
+            let tree = z.expand(&r.typ, &r.id, &s.relation)?;
+            let mut found = BTreeSet::new();
+            fn walk(t: &Tree, found: &mut BTreeSet<String>) {
+                found.extend(t.subjects.iter().map(|x| x.to_string()));
+                for c in &t.children {
+                    walk(c, found);
+                }
+            }
+            walk(&tree, &mut found);
+            (json!(found), String::new())
+        }
+        "read_schema" => {
+            let (text, tok) = z.read_schema()?;
+            (json!(text), tok)
+        }
+        "write_schema" => {
+            let r = z.write_schema(
+                &s.schema,
+                SchemaOptions {
+                    force: s.force,
+                    dry_run: s.dry_run,
+                },
+            )?;
+            (
+                json!({"orphans": r.orphans.iter().map(|o| o.count).sum::<i64>(), "warnings": r.warnings.len()}),
+                r.token,
+            )
+        }
+        other => panic!("unknown op {other}"),
+    })
+}
+
+fn run(file: &str, c: &Case, make: impl Fn(&str, u32) -> Box<dyn Api>) {
+    let mut tokens: HashMap<String, String> = HashMap::new();
+    let admin = make("admin", 0);
+    if !c.schema.is_empty() {
+        tokens.insert(
+            "schema".into(),
+            admin
+                .write_schema(&c.schema, SchemaOptions::default())
+                .unwrap()
+                .token,
+        );
+    }
+    if !c.relationships.is_empty() {
+        tokens.insert(
+            "setup".into(),
+            admin.grant(&rels(&c.relationships)).unwrap(),
+        );
+    }
+    for (i, s) in c.steps.iter().enumerate() {
+        let at = format!("{file} step {i} ({})", s.op);
+        let (mode, tok) = s
+            .consistency
+            .split_once(':')
+            .unwrap_or((&s.consistency, ""));
+        let tok = tok.strip_prefix('$').map_or(tok.to_string(), |n| {
+            tokens
+                .get(n)
+                .unwrap_or_else(|| panic!("{at}: no token {n}"))
+                .clone()
+        });
+        let cons = match mode {
+            "" | "full" => Consistency::Full,
+            "latest" => Consistency::Latest,
+            "at_least" => Consistency::AtLeast(tok),
+            "exact" => Consistency::Exact(tok),
+            m => panic!("{at}: unknown consistency {m}"),
+        };
+        let mut z = make(s.key.as_deref().unwrap_or("admin"), s.page_size).using(cons);
+        if s.expired_deadline {
+            z = z.with_deadline(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(1))
+                    .expect("a past instant"),
+            );
+        }
+        match call(z.as_ref(), s) {
+            Err(e) => {
+                assert!(!s.error.is_empty(), "{at}: {e}");
+                assert_eq!(e.code().as_str(), s.error, "{at}: {e}");
+                if !s.reason.is_empty() {
+                    assert_eq!(e.reason(), s.reason, "{at}: reason of {e}");
+                }
+            }
+            Ok((got, tok)) => {
+                assert!(
+                    s.error.is_empty(),
+                    "{at}: got {got}; want error {}",
+                    s.error
+                );
+                if !s.save.is_empty() {
+                    tokens.insert(s.save.clone(), tok);
+                }
+                let want = s
+                    .want
+                    .clone()
+                    .or_else(|| (s.op == "read_schema").then(|| json!(c.schema)));
+                if let Some(want) = want {
+                    assert_eq!(got, want, "{at}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn conformance() {
+    let dir = root().join("sdk/conformance/cases");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty());
+    let mut ran = 0;
+    for path in &files {
+        let file = path.file_name().unwrap().to_string_lossy().to_string();
+        let c: Case = serde_json::from_str(&std::fs::read_to_string(path).unwrap())
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        if c.skip.contains_key("remote") {
+            continue;
+        }
+        let flags: Vec<(String, i64)> = c
+            .server
+            .iter()
+            .chain(c.limits.iter())
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        for kind in ["async", "blocking"] {
+            let server = start(&flags);
+            run(&file, &c, |key, n| {
+                let o = Opts {
+                    key: Some(server.keys[key].clone()),
+                    page_size: n,
+                    ..Opts::default()
+                };
+                both(&server.url, &o)
+                    .into_iter()
+                    .find(|(k, _)| *k == kind)
+                    .expect("a client")
+                    .1
+            });
+            server.stop();
+            ran += 1;
+        }
+        let _ = &c.name;
+    }
+    assert_eq!(ran, files.len() * 2, "every case ran on both clients");
+}
+
+/// A test that fails with a server up leaves no server running.
+#[test]
+fn a_failing_test_leaves_no_server() {
+    let s = start(&[]);
+    let url = s.url.clone();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _s = s;
+        panic!("a failing test");
+    }));
+    assert!(r.is_err());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let addr = url.trim_start_matches("http://").to_string();
+    while std::net::TcpStream::connect(&addr).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "the server is still up 5s after the test failed"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

@@ -29,7 +29,7 @@ func Example() {
 	if err != nil {
 		panic(err)
 	}
-	err = z.Grant(ctx,
+	_, err = z.Grant(ctx,
 		zbar.User("alice").As("editor").On("document", "readme"),
 		zbar.User("bob").As("viewer").On("folder", "docs"),
 		zbar.Object("folder", "docs").As("parent").On("document", "readme"),
@@ -67,7 +67,7 @@ func ExampleEnsure() {
 		panic(err)
 	}
 	owner := func(id string) zbar.Relationship { return zbar.User(id).As("owner").On("account", "acme") }
-	if err := z.Grant(ctx, owner("alice"), owner("bob")); err != nil {
+	if _, err := z.Grant(ctx, owner("alice"), owner("bob")); err != nil {
 		panic(err)
 	}
 	keep := zbar.Ensure(zbar.Match("account", "acme", "owner"))

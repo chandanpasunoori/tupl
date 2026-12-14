@@ -144,7 +144,7 @@ func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[zbarv1
 			if ce.Code() == connect.CodeUnavailable || ce.Code() == connect.CodeCanceled || ce.Code() == connect.CodeDeadlineExceeded {
 				return nil, ce
 			}
-			r.Error = &zbarv1.ItemError{Code: ce.Code().String(), Message: ce.Message()}
+			r.Error = &zbarv1.ItemError{Code: ce.Code().String(), Message: ce.Message(), Reason: ce.Meta().Get(zbar.ReasonHeader)}
 		}
 		resp.Results = append(resp.Results, r)
 	}
@@ -261,11 +261,11 @@ func (h *relationships) WriteRelationships(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	rev, err := s.engine.Write(ctx, append(append(ops, pre...), post...)...)
+	tok, err := s.engine.Write(ctx, append(append(ops, pre...), post...)...)
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.WriteRelationshipsResponse{WrittenAt: s.tokens.encode(rev)}), nil
+	return connect.NewResponse(&zbarv1.WriteRelationshipsResponse{WrittenAt: string(tok)}), nil
 }
 
 func (h *relationships) DeleteRelationships(ctx context.Context, req *connect.Request[zbarv1.DeleteRelationshipsRequest]) (*connect.Response[zbarv1.DeleteRelationshipsResponse], error) {
@@ -349,11 +349,11 @@ func (h *relationships) ImportRelationships(ctx context.Context, req *connect.Re
 	for i, r := range m.GetRelationships() {
 		rels[i] = relIn(r)
 	}
-	rev, err := s.engine.Write(ctx, zbar.Touch(rels...))
+	tok, err := s.engine.Write(ctx, zbar.Touch(rels...))
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.ImportRelationshipsResponse{WrittenAt: s.tokens.encode(rev), Count: int32(len(rels))}), nil
+	return connect.NewResponse(&zbarv1.ImportRelationshipsResponse{WrittenAt: string(tok), Count: int32(len(rels))}), nil
 }
 
 func (h *relationships) ExportRelationships(ctx context.Context, req *connect.Request[zbarv1.ExportRelationshipsRequest], stream *connect.ServerStream[zbarv1.ExportRelationshipsResponse]) error {
@@ -400,8 +400,21 @@ func (h *schemas) ReadSchema(ctx context.Context, req *connect.Request[zbarv1.Re
 	return connect.NewResponse(&zbarv1.ReadSchemaResponse{Schema: stored.Text, ReadAt: s.tokens.encode(rev)}), nil
 }
 
+// schemaSize refuses a schema over the size limit before it's read: the
+// lexer makes a token for every few bytes, so the limit bounds the memory
+// one schema request can take.
+func (s *Server) schemaSize(text string) error {
+	if n, limit := len(text), s.cfg.Limits.MaxSchemaBytes; n > limit {
+		return limitErr("schema has %d bytes; the limit is %d", n, limit)
+	}
+	return nil
+}
+
 func (h *schemas) WriteSchema(ctx context.Context, req *connect.Request[zbarv1.WriteSchemaRequest]) (*connect.Response[zbarv1.WriteSchemaResponse], error) {
 	s, m := h.s, req.Msg
+	if err := s.schemaSize(m.GetSchema()); err != nil {
+		return nil, s.toConnect(ctx, err)
+	}
 	var opts []zbar.SchemaOption
 	if m.GetForce() {
 		opts = append(opts, zbar.Force())
@@ -413,10 +426,7 @@ func (h *schemas) WriteSchema(ctx context.Context, req *connect.Request[zbarv1.W
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	resp := &zbarv1.WriteSchemaResponse{Warnings: res.Warnings, Orphans: orphansOut(res.Orphans)}
-	if res.Revision != 0 {
-		resp.WrittenAt = s.tokens.encode(res.Revision)
-	}
+	resp := &zbarv1.WriteSchemaResponse{Warnings: res.Warnings, Orphans: orphansOut(res.Orphans), WrittenAt: string(res.Token)}
 	return connect.NewResponse(resp), nil
 }
 
@@ -437,7 +447,10 @@ func problemsOut(err error) []*zbarv1.SchemaProblem {
 	return out
 }
 
-func (h *schemas) ValidateSchema(_ context.Context, req *connect.Request[zbarv1.ValidateSchemaRequest]) (*connect.Response[zbarv1.ValidateSchemaResponse], error) {
+func (h *schemas) ValidateSchema(ctx context.Context, req *connect.Request[zbarv1.ValidateSchemaRequest]) (*connect.Response[zbarv1.ValidateSchemaResponse], error) {
+	if err := h.s.schemaSize(req.Msg.GetSchema()); err != nil {
+		return nil, h.s.toConnect(ctx, err)
+	}
 	resp := &zbarv1.ValidateSchemaResponse{}
 	sch, err := schema.Load(req.Msg.GetSchema())
 	if err != nil {
@@ -453,6 +466,9 @@ func (h *schemas) ValidateSchema(_ context.Context, req *connect.Request[zbarv1.
 
 func (h *schemas) DiffSchema(ctx context.Context, req *connect.Request[zbarv1.DiffSchemaRequest]) (*connect.Response[zbarv1.DiffSchemaResponse], error) {
 	s := h.s
+	if err := s.schemaSize(req.Msg.GetSchema()); err != nil {
+		return nil, s.toConnect(ctx, err)
+	}
 	next, err := schema.Load(req.Msg.GetSchema())
 	if err != nil {
 		return nil, s.toConnect(ctx, fmt.Errorf("%w: %w", datastore.ErrInvalid, err))

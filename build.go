@@ -53,6 +53,45 @@ func (a Asking) On(typ, id string) CheckRequest {
 	return CheckRequest{Resource: tuple.Object{Type: typ, ID: id}, Permission: a.permission, Subject: tuple.Subject(a.subject)}
 }
 
+// All completes a lookup of every resource of type typ the subject has the
+// permission on: zbar.User("alice").Can("view").All("document").
+func (a Asking) All(typ string) LookupRequest {
+	return LookupRequest{ResourceType: typ, Permission: a.permission, Subject: tuple.Subject(a.subject)}
+}
+
+// LookupRequest asks for the resources of a type Subject has Permission on.
+type LookupRequest struct {
+	ResourceType string
+	Permission   string
+	Subject      tuple.Subject
+}
+
+// Subjects starts a lookup of the subjects of type typ that have a
+// permission: zbar.Subjects("user").Can("view").On("document", "readme").
+func Subjects(typ string) SubjectsOf { return SubjectsOf{typ} }
+
+// SubjectsOf is a subject lookup without its permission.
+type SubjectsOf struct{ typ string }
+
+// Can adds the permission.
+func (s SubjectsOf) Can(permission string) SubjectsAsking { return SubjectsAsking{s.typ, permission} }
+
+// SubjectsAsking is a subject lookup without its resource.
+type SubjectsAsking struct{ typ, permission string }
+
+// On completes the lookup.
+func (a SubjectsAsking) On(typ, id string) SubjectsRequest {
+	return SubjectsRequest{Resource: tuple.Object{Type: typ, ID: id}, Permission: a.permission, SubjectType: a.typ}
+}
+
+// SubjectsRequest asks for the subjects of SubjectType that have Permission
+// on Resource.
+type SubjectsRequest struct {
+	Resource    tuple.Object
+	Permission  string
+	SubjectType string
+}
+
 // Granting is a relationship without its resource.
 type Granting struct {
 	subject  Subject
@@ -122,4 +161,21 @@ func EnsureNone(f Filter) WriteOp { return cond(f, datastore.NoMatch, true) }
 
 func cond(f Filter, must datastore.Must, post bool) WriteOp {
 	return WriteOp{cond: &datastore.Precondition{Filter: f, Must: must}, post: post}
+}
+
+// WriteRequestOf returns the updates and conditions of ops, in order, as one
+// datastore request. Clients use it to send a write.
+func WriteRequestOf(ops ...WriteOp) datastore.WriteRequest {
+	var req datastore.WriteRequest
+	for _, op := range ops {
+		req.Updates = append(req.Updates, op.updates...)
+		if op.cond != nil {
+			if op.post {
+				req.Postconditions = append(req.Postconditions, *op.cond)
+			} else {
+				req.Preconditions = append(req.Preconditions, *op.cond)
+			}
+		}
+	}
+	return req
 }

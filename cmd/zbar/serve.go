@@ -44,8 +44,13 @@ type serveConfig struct {
 	MaxBulkCheck    int           `yaml:"max_bulk_check_items"`
 	MaxPageSize     int           `yaml:"max_page_size"`
 	MaxBodyBytes    int           `yaml:"max_body_bytes"`
+	MaxReplyBytes   int           `yaml:"max_reply_bytes"`
+	MaxSchemaBytes  int           `yaml:"max_schema_bytes"`
 	MaxWriteUpdates int           `yaml:"max_write_updates"`
 	MaxImportBatch  int           `yaml:"max_import_batch"`
+	// StopWhenClosed is a file descriptor; the server stops when its other
+	// end closes. A flag only: it belongs to the process, not the config.
+	StopWhenClosed int `yaml:"-"`
 }
 
 const serveUsage = `Usage: zbar serve [flags]
@@ -64,7 +69,11 @@ variables (ZBAR_DATASTORE, ZBAR_LISTEN, ...), then flags.
   --allowed-sample-rate, --denied-sample-rate  sampling for the decision log (0.01, 0.1)
   --log-format        json or text (default json)
   --max-depth, --max-work, --max-bulk-check-items, --max-page-size,
-  --max-body-bytes, --max-write-updates, --max-import-batch  request limits
+  --max-body-bytes, --max-reply-bytes, --max-schema-bytes, --max-write-updates,
+  --max-import-batch  request and reply limits
+  --stop-when-closed  a file descriptor, such as 3, whose other end a supervisor
+                      holds: the server stops when it closes, however the
+                      supervisor exits
 `
 
 func serve(ctx context.Context, args []string, stderr io.Writer) int {
@@ -77,6 +86,19 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		handler = slog.NewTextHandler(stderr, nil)
 	}
 	log := slog.New(handler)
+	if cfg.StopWhenClosed > 0 {
+		// Nothing is ever written: a read returns when the other end
+		// closes, as it does when the supervisor exits, even by SIGKILL.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		f := os.NewFile(uintptr(cfg.StopWhenClosed), "stop-when-closed")
+		go func() {
+			_, _ = io.Copy(io.Discard, f)
+			log.Info("stopping: the --stop-when-closed descriptor closed")
+			cancel()
+		}()
+	}
 	if err := runServer(ctx, cfg, log, stderr); err != nil {
 		log.Error("zbar serve stopped", "error", err)
 		return 1
@@ -108,8 +130,11 @@ func parseServe(args []string, stderr io.Writer) (serveConfig, int) {
 	fs.IntVar(&flagCfg.MaxBulkCheck, "max-bulk-check-items", 0, "")
 	fs.IntVar(&flagCfg.MaxPageSize, "max-page-size", 0, "")
 	fs.IntVar(&flagCfg.MaxBodyBytes, "max-body-bytes", 0, "")
+	fs.IntVar(&flagCfg.MaxReplyBytes, "max-reply-bytes", 0, "")
+	fs.IntVar(&flagCfg.MaxSchemaBytes, "max-schema-bytes", 0, "")
 	fs.IntVar(&flagCfg.MaxWriteUpdates, "max-write-updates", 0, "")
 	fs.IntVar(&flagCfg.MaxImportBatch, "max-import-batch", 0, "")
+	fs.IntVar(&flagCfg.StopWhenClosed, "stop-when-closed", 0, "")
 	if pos, err := parseAnywhere(fs, args); err != nil || len(pos) > 0 {
 		return cfg, 2
 	}
@@ -154,6 +179,8 @@ func applyEnv(cfg *serveConfig) error {
 		"max_bulk_check_items": intVar(&cfg.MaxBulkCheck),
 		"max_page_size":        intVar(&cfg.MaxPageSize),
 		"max_body_bytes":       intVar(&cfg.MaxBodyBytes),
+		"max_reply_bytes":      intVar(&cfg.MaxReplyBytes),
+		"max_schema_bytes":     intVar(&cfg.MaxSchemaBytes),
 		"max_write_updates":    intVar(&cfg.MaxWriteUpdates),
 		"max_import_batch":     intVar(&cfg.MaxImportBatch),
 		"allowed_sample_rate":  floatVar(&cfg.AllowedSample),
@@ -212,10 +239,16 @@ func applyFlag(cfg, f *serveConfig, name string) {
 		cfg.MaxPageSize = f.MaxPageSize
 	case "max-body-bytes":
 		cfg.MaxBodyBytes = f.MaxBodyBytes
+	case "max-reply-bytes":
+		cfg.MaxReplyBytes = f.MaxReplyBytes
+	case "max-schema-bytes":
+		cfg.MaxSchemaBytes = f.MaxSchemaBytes
 	case "max-write-updates":
 		cfg.MaxWriteUpdates = f.MaxWriteUpdates
 	case "max-import-batch":
 		cfg.MaxImportBatch = f.MaxImportBatch
+	case "stop-when-closed":
+		cfg.StopWhenClosed = f.StopWhenClosed
 	}
 }
 
@@ -287,7 +320,8 @@ func runServer(ctx context.Context, cfg serveConfig, log *slog.Logger, stderr io
 		AllowedSampleRate:    cfg.AllowedSample,
 		DeniedSampleRate:     cfg.DeniedSample,
 		Limits: server.Limits{
-			MaxBodyBytes: cfg.MaxBodyBytes, MaxBulkCheckItems: cfg.MaxBulkCheck, MaxPageSize: cfg.MaxPageSize,
+			MaxBodyBytes: cfg.MaxBodyBytes, MaxReplyBytes: cfg.MaxReplyBytes, MaxSchemaBytes: cfg.MaxSchemaBytes,
+			MaxBulkCheckItems: cfg.MaxBulkCheck, MaxPageSize: cfg.MaxPageSize,
 			MaxWriteUpdates: cfg.MaxWriteUpdates, MaxImportBatch: cfg.MaxImportBatch,
 		},
 	}

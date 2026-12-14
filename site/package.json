@@ -1,0 +1,14 @@
+{
+  "name": "zbar-site",
+  "private": true,
+  "description": "The website: its TypeScript, and the tests that drive it in a browser",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "puppeteer-core": "26.1.0",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,219 @@
+{{define "main"}}
+<section class="hero" aria-labelledby="hero-title">
+  <div class="hero-copy">
+    <h1 id="hero-title">Say who may. Everyone else is denied.</h1>
+    <p class="lede">{{.Name}} is relationship-based access control, in the style of Zanzibar and SpiceDB. Describe your types in a schema, store relationships like “bob views the docs folder”, and ask whether someone can do something. You get an answer, and the reason for it.</p>
+    <p class="actions">
+      <a class="button primary" href="playground/">Try the playground</a>
+      <a class="button" href="docs/">Read the docs</a>
+    </p>
+  </div>
+
+  <figure class="ward-figure" data-story>
+    <script type="application/json" id="story">{{.Story}}</script>
+    <svg class="ward" viewBox="0 0 960 540" role="img" aria-labelledby="ward-title ward-desc">
+      <title id="ward-title">Four checks at the ward</title>
+      <desc id="ward-desc">Four people ask to view document:readme. Alice is its editor and bob views the folder it is in, so both are allowed. Mallory views the folder too but is banned from the readme, and carol has no relationship to it: both are denied.</desc>
+      <defs>
+        <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0v6" class="hatch-line"/></pattern>
+        <radialGradient id="glow"><stop offset="0" class="glow-in"/><stop offset="1" class="glow-out"/></radialGradient>
+      </defs>
+
+      <g class="grid-marks" aria-hidden="true">
+        <path d="M40 40h16M40 40v16M920 40h-16M920 40v16M40 500h16M40 500v-16M920 500h-16M920 500v-16"/>
+      </g>
+
+      <!-- The relationships, as drawn lines. -->
+      <g class="edges" aria-hidden="true">
+        <path id="edge-alice" class="edge" d="M118 110C260 110 380 150 506 214"/>
+        <text class="edge-label" x="290" y="128">editor</text>
+        <path id="edge-bob" class="edge" d="M118 220C200 220 230 270 286 270"/>
+        <text class="edge-label" x="196" y="236">viewer</text>
+        <path id="edge-mallory" class="edge" d="M118 330C200 330 230 270 286 270"/>
+        <text class="edge-label" x="196" y="320">viewer</text>
+        <path id="edge-parent" class="edge" d="M394 270H500"/>
+        <text class="edge-label" x="420" y="258">parent</text>
+        <path id="edge-banned" class="edge banned" d="M118 340C260 420 420 420 540 350"/>
+        <text class="edge-label banned" x="300" y="420">banned</text>
+        <path id="edge-carol" class="edge ask" d="M118 440C260 440 420 400 520 330"/>
+        <path id="edge-gate" class="edge gate" d="M740 270H806"/>
+      </g>
+
+      <!-- The routes a check takes, one per person. -->
+      <g class="routes" aria-hidden="true">
+        <path id="route-user:alice" d="M118 110C260 110 380 150 506 214L620 270L806 270"/>
+        <path id="route-user:bob" d="M118 220C200 220 230 270 286 270L620 270L806 270"/>
+        <path id="route-user:mallory" d="M118 330C200 330 230 270 286 270L512 270"/>
+        <path id="route-user:carol" d="M118 440C260 440 420 400 512 336"/>
+      </g>
+
+      <g class="nodes">
+        <g class="node subject" data-subject="user:alice"><circle cx="104" cy="110" r="7"/><text x="90" y="114" text-anchor="end">user:alice</text></g>
+        <g class="node subject" data-subject="user:bob"><circle cx="104" cy="220" r="7"/><text x="90" y="224" text-anchor="end">user:bob</text></g>
+        <g class="node subject" data-subject="user:mallory"><circle cx="104" cy="330" r="7"/><text x="90" y="334" text-anchor="end">user:mallory</text></g>
+        <g class="node subject" data-subject="user:carol"><circle cx="104" cy="440" r="7"/><text x="90" y="444" text-anchor="end">user:carol</text></g>
+        <g class="node object"><rect x="286" y="252" width="108" height="36" rx="3"/><text x="340" y="275" text-anchor="middle">folder:docs</text></g>
+        <g class="node object resource"><rect x="806" y="246" width="148" height="48" rx="3"/><text x="880" y="275" text-anchor="middle">document:readme</text></g>
+      </g>
+
+      <!-- The ward: rings engraved with the schema's operators, a shield,
+           and two gates held by a bolt. -->
+      <g class="ward-core">
+        <circle class="shield" cx="620" cy="270" r="128"/>
+        <circle class="shield-hatch" cx="620" cy="270" r="128"/>
+        <g class="ring ring-outer">
+          <circle cx="620" cy="270" r="112"/>
+          <path class="ticks" d="M620 150v10M620 380v10M500 270h10M730 270h10M535 185l7 7M698 348l7 7M535 355l7-7M698 192l7-7"/>
+          <text class="rune" x="620" y="176" text-anchor="middle">+</text>
+          <text class="rune" x="714" y="275" text-anchor="middle">&amp;</text>
+          <text class="rune" x="620" y="372" text-anchor="middle">−</text>
+          <text class="rune" x="526" y="275" text-anchor="middle">→</text>
+        </g>
+        <g class="ring ring-mid">
+          <circle cx="620" cy="270" r="92" class="dashed"/>
+          <text class="rune small" x="620" y="190" text-anchor="middle">view</text>
+          <text class="rune small" x="620" y="360" text-anchor="middle">edit</text>
+        </g>
+        <g class="ring ring-inner"><circle cx="620" cy="270" r="74"/><path class="ticks" d="M620 196v8M620 336v8M546 270h8M686 270h8"/></g>
+        <g class="gate">
+          <path class="gate-left" d="M607 214A58 58 0 0 0 607 326"/>
+          <path class="gate-right" d="M633 214A58 58 0 0 1 633 326"/>
+          <rect class="bolt" x="578" y="262" width="84" height="16" rx="3"/>
+        </g>
+        <circle class="pulse-ring" cx="620" cy="270" r="128"/>
+      </g>
+
+      <g class="stamps">
+        <g class="stamp allow"><rect x="817" y="310" width="126" height="40" rx="4"/><text x="880" y="337" text-anchor="middle">Allowed</text></g>
+        <g class="stamp deny"><rect x="557" y="420" width="126" height="40" rx="4"/><text x="620" y="447" text-anchor="middle">Denied</text></g>
+      </g>
+      <circle class="pulse" r="7" cx="104" cy="110"/>
+    </svg>
+    <figcaption class="ward-caption">
+      <div class="ask-as" role="group" aria-label="Ask as">
+        {{range .Story.Checks}}<button type="button" class="chip" data-ask="{{.Subject}}" aria-pressed="false">{{.Subject}}</button>{{end}}
+      </div>
+      <p class="ward-query"><span class="q">check</span> document:readme <span class="q">view</span> <span data-query-subject>user:alice</span></p>
+      <p class="ward-answer" aria-live="polite"><span data-answer></span> <span data-why></span></p>
+    </figcaption>
+  </figure>
+</section>
+
+<section class="band" aria-labelledby="flow-title">
+  <div class="wrap">
+    <h2 id="flow-title">From schema to answer</h2>
+    <p class="section-lede">The checks above, as {{.Name}} sees them. Each step's text is what the engine was given or gave back when this page was built.</p>
+    <ol class="flow">
+      <li>
+        <h3>Describe</h3>
+        <p>The schema names the types, the relations between them, and the permissions computed from those relations.</p>
+        <pre class="code" data-lang="zed"><code>{{hl "zed" .Story.Schema}}</code></pre>
+      </li>
+      <li>
+        <h3>Relate</h3>
+        <p>Relationships are facts: who stands in which relation to what. Mallory views the folder, and is banned from the readme.</p>
+        <pre class="code rels"><code>{{range .Story.Relationships}}{{.}}
+{{end}}</code></pre>
+      </li>
+      <li>
+        <h3>Ask</h3>
+        <p>A check asks whether a subject has a permission on a resource: here, <code>view</code> on <code>document:readme</code>. The answer is yes only when a path of relationships grants it.</p>
+        <ul class="answers">
+          {{range .Story.Checks}}<li class="{{if .Allowed}}yes{{else}}no{{end}}"><span class="said">{{if .Allowed}}Allowed{{else}}Denied{{end}}</span> {{.Subject}}</li>
+          {{end}}
+        </ul>
+      </li>
+      <li>
+        <h3>Explain</h3>
+        <p>Explain returns the proof: the relationships that granted it, or where each path stopped. This is mallory’s.</p>
+        {{range .Story.Checks}}{{if eq .Subject "user:mallory"}}<pre class="code tree"><code>{{marks .Tree}}</code></pre>{{end}}{{end}}
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="why-title">
+  <div class="wrap">
+    <h2 id="why-title">What you get</h2>
+    <dl class="legend">
+      <div>
+        <dt><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><path d="M8 12h24M8 20h16M8 28h20"/><circle cx="31" cy="28" r="3"/></svg>SpiceDB’s schema language</dt>
+        <dd>Many SpiceDB schemas load unchanged, and <a href="docs/schema/#differences-from-spicedb">the differences</a> are listed, each marked verified or not. A type checker, a formatter, and warnings where operators mix without parentheses.</dd>
+      </div>
+      <div>
+        <dt><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><rect x="6" y="10" width="12" height="20" rx="2"/><rect x="22" y="10" width="12" height="20" rx="2"/><path d="M18 20h4"/></svg>Embedded or remote, one interface</dt>
+        <dd>In Go, the engine runs in your process over a datastore, or a client talks to a server. Both implement the same interface and pass the same conformance cases.</dd>
+      </div>
+      <div>
+        <dt><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 6v10M20 16l-10 10M20 16l10 10M10 26v8M30 26v8"/><circle cx="20" cy="6" r="2"/></svg>Every answer explained</dt>
+        <dd>Explain gives the tree behind a check, and Expand shows how a permission resolves on an object. Lookups find the resources a subject can reach, and the subjects that can reach a resource.</dd>
+      </div>
+      <div>
+        <dt><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="13"/><path d="M20 11v9l6 4"/></svg>Consistency you choose</dt>
+        <dd>Each read says how fresh it must be: the newest revision seen, at least as fresh as a token from your own write, exactly one revision, or the head. Results are cached by revision, so a write purges nothing.</dd>
+      </div>
+      <div>
+        <dt><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><path d="M8 20l8 8 16-16"/></svg>Writes with conditions</dt>
+        <dd>A write is atomic, and can require or forbid relationships before it, or ensure some still match after it: remove an owner only if the account keeps one.</dd>
+      </div>
+      <div>
+        <dt><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><ellipse cx="20" cy="10" rx="11" ry="4"/><path d="M9 10v20c0 2.2 4.9 4 11 4s11-1.8 11-4V10M9 20c0 2.2 4.9 4 11 4s11-1.8 11-4"/></svg>Five datastores</dt>
+        <dd>Memory, SQLite, PostgreSQL, MongoDB and Redis, each passing one shared conformance suite. A new backend runs that suite unchanged.</dd>
+      </div>
+      <div>
+        <dt><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><path d="M12 12l-6 8 6 8M28 12l6 8-6 8M23 9l-6 22"/></svg>Eight SDKs, one set of rules</dt>
+        <dd>Go, TypeScript and JavaScript (Node.js, Bun, Deno and browsers), Python, Rust, Java, C, C++ and Zig, with the same names and the same rules for retries, timeouts and keys, and the same conformance cases run against a real server.</dd>
+      </div>
+      <div>
+        <dt><svg class="glyph" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5l13 5v9c0 8-5.5 13.5-13 16-7.5-2.5-13-8-13-16v-9z"/><path d="M14 20l4 4 8-8"/></svg>Tests that can fail</dt>
+        <dd>Property tests against a plain reference evaluator, fuzzing of the parsers, and a list of planted bugs that the tests must catch, one by one.</dd>
+      </div>
+    </dl>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="code-title">
+  <div class="wrap">
+    <h2 id="code-title">The same checks in every SDK</h2>
+    <p class="section-lede">Each of these is a file the tests run, cut onto this page when it’s built.</p>
+    <div class="tabs" data-tabs>
+      <div class="tab-list" role="tablist" aria-label="Language">
+        {{range $i, $s := .Snippets}}<button type="button" role="tab" id="tab-{{$s.ID}}" aria-controls="panel-{{$s.ID}}" aria-selected="{{if eq $i 0}}true{{else}}false{{end}}"{{if ne $i 0}} tabindex="-1"{{end}}>{{$s.Label}}</button>{{end}}
+      </div>
+      {{range $i, $s := .Snippets}}
+      <div class="tab-panel" role="tabpanel" id="panel-{{$s.ID}}" aria-labelledby="tab-{{$s.ID}}"{{if ne $i 0}} data-hidden{{end}}>
+        <p class="file"><code>{{$s.File}}</code>, {{$s.Run}}</p>
+        <pre class="code" data-lang="{{$s.Lang}}"><code>{{hl $s.Lang $s.Code}}</code></pre>
+      </div>
+      {{end}}
+    </div>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="deny-title">
+  <div class="wrap">
+    <h2 id="deny-title">A reply that isn’t a yes is a no</h2>
+    <div class="firewall">
+      <div class="firewall-copy">
+        <p>Every SDK allows a check only when the server’s answer is exactly <code>RESULT_HAS_PERMISSION</code>. The <code>allowed</code> field is never read, and an error is never an allow.</p>
+        <p>These replies come from the table every SDK’s tests send. Each one has to come back denied.</p>
+        <p>The same SDKs refuse a key outside visible ASCII and a URL that carries credentials, before anything is sent, and never print either in an error.</p>
+      </div>
+      <ul class="replies">
+        {{range .Denials}}<li><span class="reply-name">{{.Name}}</span><code>{{.Body}}</code><span class="seal">Denied</span></li>
+        {{end}}
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="compare-title">
+  <div class="wrap narrow">
+    <h2 id="compare-title">Where it stands</h2>
+    <p>SpiceDB and OpenFGA are mature projects with years of production use. {{.Name}} is new. It follows SpiceDB’s schema language, embeds in Go, and runs on five datastores, but it has no caveats or expiring relationships yet, and no published latency figures at the target size. <a href="docs/comparison/">The comparison</a> says what each does today.</p>
+    <p class="actions">
+      <a class="button primary" href="playground/">Write a schema in the playground</a>
+    </p>
+  </div>
+</section>
+{{end}}

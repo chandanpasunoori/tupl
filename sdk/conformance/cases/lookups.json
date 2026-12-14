@@ -1,0 +1,186 @@
+{
+  "name": "lookups, paged and not",
+  "schema": "definition user {}\n\ndefinition team {\n  relation member: user | team#member\n}\n\ndefinition folder {\n  relation viewer: user | team#member\n  permission view = viewer\n}\n\ndefinition document {\n  relation parent: folder\n  relation owner: user\n  relation editor: user | team#member\n  relation viewer: user | user:*\n  relation banned: user\n  permission edit = owner + editor\n  permission view = (viewer + edit + parent->view) - banned\n}\n",
+  "relationships": [
+    "document:d1#viewer@user:alice",
+    "document:d2#owner@user:alice",
+    "document:d3#viewer@user:alice",
+    "document:d3#banned@user:alice",
+    "document:d4#editor@team:eng#member",
+    "team:eng#member@user:alice",
+    "document:d5#parent@folder:f",
+    "folder:f#viewer@user:alice",
+    "document:d6#viewer@user:bob",
+    "document:pub#viewer@user:*",
+    "document:pub#banned@user:bob"
+  ],
+  "steps": [
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "document",
+      "want": [
+        "d1",
+        "d2",
+        "d4",
+        "d5",
+        "pub"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "document",
+      "page_size": 2,
+      "want": [
+        "d1",
+        "d2",
+        "d4",
+        "d5",
+        "pub"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "document",
+      "page_size": 1,
+      "want": [
+        "d1",
+        "d2",
+        "d4",
+        "d5",
+        "pub"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "edit",
+      "resource_type": "document",
+      "want": [
+        "d2",
+        "d4"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:bob",
+      "permission": "view",
+      "resource_type": "document",
+      "want": [
+        "d6"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:nobody",
+      "permission": "edit",
+      "resource_type": "document",
+      "want": []
+    },
+    {
+      "op": "lookup",
+      "subject": "team:eng#member",
+      "permission": "edit",
+      "resource_type": "document",
+      "want": [
+        "d4"
+      ]
+    },
+    {
+      "op": "lookup_subjects",
+      "subject_type": "user",
+      "permission": "view",
+      "resource": "document:d4",
+      "want": [
+        "user:alice"
+      ]
+    },
+    {
+      "op": "lookup_subjects",
+      "subject_type": "user",
+      "permission": "view",
+      "resource": "document:pub",
+      "want": [
+        "user:alice",
+        "user:*"
+      ]
+    },
+    {
+      "op": "lookup_subjects",
+      "subject_type": "user",
+      "permission": "view",
+      "resource": "document:pub",
+      "page_size": 1,
+      "want": [
+        "user:alice",
+        "user:*"
+      ]
+    },
+    {
+      "op": "lookup_subjects",
+      "subject_type": "user",
+      "permission": "view",
+      "resource": "document:d3",
+      "want": []
+    },
+    {
+      "op": "grant",
+      "relationships": [
+        "document:d7#viewer@user:alice"
+      ],
+      "save": "t1"
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "document",
+      "consistency": "exact:$setup",
+      "page_size": 2,
+      "want": [
+        "d1",
+        "d2",
+        "d4",
+        "d5",
+        "pub"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "document",
+      "consistency": "at_least:$t1",
+      "page_size": 2,
+      "want": [
+        "d1",
+        "d2",
+        "d4",
+        "d5",
+        "d7",
+        "pub"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "widget",
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "lookup_subjects",
+      "subject_type": "user",
+      "permission": "nope",
+      "resource": "document:d1",
+      "error": "invalid_argument",
+      "reason": "invalid"
+    }
+  ]
+}

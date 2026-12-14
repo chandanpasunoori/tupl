@@ -72,16 +72,39 @@ An explanation reveals stored relationships such as memberships and bans, so a c
 
 Errors about the request keep their message. When the datastore fails, the reply is `unavailable` with a fixed message, and the real error goes to the server log with a request id. Every reply carries that id in the `Zbar-Request-Id` header.
 
+Several errors share a code, so an error reply also says which one it is in the `Zbar-Error-Reason` header:
+
+| Reason | Code | Meaning |
+|---|---|---|
+| invalid | invalid_argument | the request, a relationship or a schema is malformed or not allowed by the schema |
+| bad_token | invalid_argument | the token is malformed or from another store |
+| already_exists | already_exists | a Create found the relationship |
+| schema_changed | aborted | the schema changed during the write; retry it |
+| precondition | failed_precondition | a write's condition failed |
+| too_many | failed_precondition | a delete matched more than its limit |
+| revision_unavailable | failed_precondition | the token's revision is outside the store's history |
+| future_token | failed_precondition | the token is newer than the store's head |
+| no_schema | failed_precondition | no schema has been written |
+| orphans | failed_precondition | the schema change would strand stored relationships |
+| cycle | failed_precondition | the answer is undefined: a cycle through a subtraction |
+| max_depth, max_work | resource_exhausted | the check went over the server's limits |
+
+Errors with no reason, such as permission_denied or a request over a size limit, are told apart by code alone.
+
 ## Limits
 
 | Setting | Default | Error |
 | :-- | --: | :-- |
 | `max_body_bytes` | 4 MiB | `resource_exhausted`: message size is larger than configured max |
+| `max_reply_bytes` | 64 MiB | `resource_exhausted`: message size N exceeds sendMaxBytes M (after compression, when the reply is compressed) |
+| `max_schema_bytes` | 1 MiB | `schema has N bytes; the limit is M`, for WriteSchema, ValidateSchema and DiffSchema |
 | `max_bulk_check_items` | 1000 | `bulk check has N items; the limit is M` |
 | `max_page_size` | 1000 | `limit N is over the maximum page size M` (0 asks for the maximum) |
 | `max_write_updates` | 1000 | `write has N updates and conditions; the limit is M` |
 | `max_import_batch` | 10000 | `import batch has N relationships; the limit is M` |
 | `max_depth`, `max_work` | 50, 100000 | `resource_exhausted`, per check |
+
+An explanation lists at most 10 children under a node and 10,000 nodes in all, the levels nearest the root first; `more` counts what it leaves out. Each node's expression text is cut at 120 bytes, ending in "…". Expand's tree has the same cut, and an expansion of more than 100,000 nodes fails with `resource_exhausted`. A schema's expressions are limited too: see [the schema docs](schema.md#permissions).
 
 ## Admin listener
 
@@ -114,3 +137,5 @@ Settings come from a YAML file (`--config`), then `ZBAR_*` environment variables
 | `decision_log`, `allowed_sample_rate`, `denied_sample_rate` | none, 0.01, 0.1 |
 | `log_format` | `json`, or `text` |
 | the limits above | as listed |
+
+One more flag, `--stop-when-closed <fd>`, isn't a setting but a tie to the process that started the server: it names an inherited file descriptor whose other end that process holds, and the server stops when it closes, however that process exits. The SDK test helper uses it, so a test runner that dies never leaves a server running.

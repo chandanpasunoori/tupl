@@ -1,0 +1,1430 @@
+#define _DARWIN_C_SOURCE
+
+#include <arpa/inet.h>
+#include <curl/curl.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "../src/internal.h"
+#include "fakeserver.h"
+
+static int failures;
+static const char *current;
+
+#define CHECK(cond, ...)                                                                                                       \
+    do {                                                                                                                       \
+        if (!(cond)) {                                                                                                         \
+            failures++;                                                                                                        \
+            fprintf(stderr, "%s:%d: %s: %s: ", __FILE__, __LINE__, current, #cond);                                            \
+            fprintf(stderr, __VA_ARGS__);                                                                                      \
+            fputc('\n', stderr);                                                                                               \
+        }                                                                                                                      \
+    } while (0)
+
+static const zbar_options fast = {0, 0, 1};
+
+static const zbar_check_request ALICE_EDITS = {{"document", "readme"}, "edit", {"user", "alice", NULL}};
+static const zbar_relationship BOB_EDITS = {{"document", "readme"}, "editor", {"user", "bob", NULL}};
+
+static zbar_client *client(fakeserver *s, const char *key) {
+    zbar_error err;
+    zbar_client *z = zbar_client_new(fs_url(s), key, &fast, &err);
+    CHECK(z, "%s", err.message);
+    return z;
+}
+
+static bool same_json(const char *got, const char *want) {
+    cJSON *a = cJSON_Parse(got), *b = cJSON_Parse(want);
+    bool same = a && b && cJSON_Compare(a, b, true);
+    cJSON_Delete(a);
+    cJSON_Delete(b);
+    return same;
+}
+
+/* Handlers. */
+
+static void reply_json(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    r->body = arg;
+}
+
+static void reply_json_keep(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    r->body = arg;
+    r->keep_alive = true;
+}
+
+static void hang(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    (void)arg;
+    r->hang = true;
+}
+
+static void hang_up(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    (void)arg;
+    r->hang_up = true;
+}
+
+static void count_attempts(void *curl, void *arg) {
+    (void)curl;
+    (*(int *)arg)++;
+}
+
+/* The tests. */
+
+static void test_libcurl_needs_async_dns_and_thread_safety(void) {
+    long both = CURL_VERSION_ASYNCHDNS | CURL_VERSION_THREADSAFE;
+    CHECK(zbar__usable(both, 0x075700), "a libcurl 7.87.0 with both is usable");
+    CHECK(!zbar__usable(both, 0x075600), "a libcurl before 7.87.0, without CURLOPT_QUICK_EXIT, isn't");
+    CHECK(!zbar__usable(CURL_VERSION_THREADSAFE, 0x080701), "a libcurl without an asynchronous resolver isn't");
+    CHECK(!zbar__usable(CURL_VERSION_ASYNCHDNS, 0x080701), "a libcurl that isn't thread-safe isn't");
+    curl_version_info_data *v = curl_version_info(CURLVERSION_NOW);
+    CHECK(zbar__usable(v->features, v->version_num), "this system's libcurl %s is usable", v->version);
+}
+
+static void test_bad_urls(void) {
+    const char *urls[] = {"localhost:8080",        "not a url",           "ftp://x",
+                          "",                      "http://",             "http://127.0.0.1:1?x=1",
+                          "http://127.0.0.1:1#a",  "http://127.0.0.1:1/p?", "http:/x",
+                          "http:x",                "http://a b",          "http://a\n",
+                          NULL,                    "http://zuser:zpass-123@127.0.0.1:1", "http://zuser@127.0.0.1:1",
+                          "http://@127.0.0.1:1",   "HTTPS://zuser:zpass-123@127.0.0.1:1/p?x"};
+    for (size_t i = 0; i < sizeof urls / sizeof urls[0]; i++) {
+        zbar_error err;
+        zbar_client *z = zbar_client_new(urls[i], NULL, NULL, &err);
+        CHECK(!z, "%s was taken", urls[i] ? urls[i] : "NULL");
+        CHECK(err.code == ZBAR_INVALID_ARGUMENT && strcmp(err.reason, "invalid") == 0, "%s: %s %s",
+              urls[i] ? urls[i] : "NULL", zbar_code_name(err.code), err.reason);
+        /* A user or password in the URL is shown nowhere. */
+        CHECK(!strstr(err.message, "zuser") && !strstr(err.message, "zpass"), "the credentials are printed: %s", err.message);
+        zbar_client_free(z);
+    }
+}
+
+static void test_url_forms(void) {
+    zbar_error err;
+    zbar_client *z = zbar_client_new("HTTP://127.0.0.1:1", NULL, NULL, &err);
+    CHECK(z, "an uppercase scheme is refused: %s", err.message);
+    zbar_client_free(z);
+    z = zbar_client_new("http://127.0.0.1:1/at@path", NULL, NULL, &err);
+    CHECK(z, "an @ in the path is refused: %s", err.message);
+    zbar_client_free(z);
+
+    fakeserver *s = fs_start(reply_json, "{\"result\":\"RESULT_HAS_PERMISSION\"}");
+    char url[128];
+    snprintf(url, sizeof url, "%s/prefix/", fs_url(s));
+    z = zbar_client_new(url, NULL, NULL, &err);
+    bool allowed;
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && allowed, "%s", err.message);
+    CHECK(fs_count_path(s, "/prefix/zbar.v1.PermissionsService/Check") == 1, "the path prefix isn't used");
+    zbar_client_free(z);
+
+    /* A trailing slash is trimmed. */
+    snprintf(url, sizeof url, "%s/", fs_url(s));
+    z = zbar_client_new(url, NULL, NULL, &err);
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK, "%s", err.message);
+    char *path = fs_path(s, 1);
+    CHECK(path && strcmp(path, "/zbar.v1.PermissionsService/Check") == 0, "%s/ sent %s", fs_url(s), path);
+    free(path);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_bad_keys(void) {
+    const char *keys[] = {"sekrit\nkey-456", "sekrit\rkey-456", "sekrit\x01key-456", "sekritkey-456\n", "sekrit\tkey-456",
+                          "sekrit key-456", "sekrit\xe2\x82\xackey-456", "sekrit\xc3\xa9key-456",
+                          "sekrit\x7fkey-456", "sekrit\r\nX-Injected: 1"};
+    fakeserver *s = fs_start(reply_json, "{}");
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        zbar_error err;
+        zbar_client *z = zbar_client_new(fs_url(s), keys[i], NULL, &err);
+        CHECK(!z, "key %zu was taken", i);
+        CHECK(err.code == ZBAR_INVALID_ARGUMENT && strcmp(err.reason, "invalid") == 0, "key %zu: %s %s", i,
+              zbar_code_name(err.code), err.reason);
+        const char *parts[] = {err.message, err.reason, err.request_id};
+        for (size_t j = 0; j < 3; j++) {
+            CHECK(!strstr(parts[j], "sekrit") && !strstr(parts[j], "key-456") && !strstr(parts[j], "Injected"),
+                  "part of key %zu is in the error: %s", i, parts[j]);
+        }
+        zbar_client_free(z);
+    }
+    CHECK(fs_count(s) == 0, "a bad key reached the server");
+    fs_stop(s);
+}
+
+static void test_headers_and_body(void) {
+    fakeserver *s = fs_start(reply_json, "{\"result\":\"RESULT_HAS_PERMISSION\"}");
+    zbar_client *z = client(s, "k-123");
+    zbar_error err;
+    bool allowed;
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && allowed, "%s", err.message);
+    struct {
+        const char *name, *want;
+    } hs[] = {{"Content-Type", "application/json"},
+              {"Connect-Protocol-Version", "1"},
+              {"User-Agent", "zbar-c/" ZBAR_VERSION},
+              {"Authorization", "Bearer k-123"}};
+    for (size_t i = 0; i < sizeof hs / sizeof hs[0]; i++) {
+        char *got = fs_header(s, 0, hs[i].name);
+        CHECK(got && strcmp(got, hs[i].want) == 0, "%s: %s", hs[i].name, got ? got : "(none)");
+        free(got);
+    }
+    char *t = fs_header(s, 0, "Connect-Timeout-Ms");
+    long ms = t ? strtol(t, NULL, 10) : 0;
+    CHECK(ms > 9000 && ms <= 10000, "Connect-Timeout-Ms %s", t ? t : "(none)");
+    free(t);
+    char *body = fs_body(s, 0);
+    CHECK(same_json(body,
+                    "{\"consistency\":{\"minimizeLatency\":true},\"resource\":{\"type\":\"document\",\"id\":\"readme\"},"
+                    "\"permission\":\"edit\",\"subject\":{\"type\":\"user\",\"id\":\"alice\"},\"explain\":false}"),
+          "%s", body);
+    free(body);
+    zbar_client_free(z);
+
+    z = client(s, NULL);
+    zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+    char *auth = fs_header(s, 1, "Authorization");
+    CHECK(!auth, "no key sent Authorization: %s", auth);
+    free(auth);
+    zbar_client_free(z);
+
+    /* A key holding both ends of the range, 0x21 and 0x7E, is sent as it is. */
+    z = client(s, "zbar_!x~");
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK, "%s", err.message);
+    auth = fs_header(s, 2, "Authorization");
+    CHECK(auth && strcmp(auth, "Bearer zbar_!x~") == 0, "Authorization: %s", auth ? auth : "(none)");
+    free(auth);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static long timeout_header(fakeserver *s, int i) {
+    char *t = fs_header(s, i, "Connect-Timeout-Ms");
+    long ms = t ? strtol(t, NULL, 10) : -1;
+    free(t);
+    return ms;
+}
+
+static void reply_503_then_ok(const fs_request *req, fs_reply *r, void *arg) {
+    (void)arg;
+    if (req->n == 1) {
+        r->status = 503;
+        r->headers = NULL;
+        r->body = NULL;
+        r->delay_ms = 300;
+    } else {
+        r->body = "{\"result\":\"RESULT_HAS_PERMISSION\"}";
+    }
+}
+
+/* Connect-Timeout-Ms is what is left of the call, not the whole timeout. */
+static void test_the_timeout_header_is_what_is_left(void) {
+    fakeserver *s = fs_start(reply_json, "{\"result\":\"RESULT_HAS_PERMISSION\"}");
+    zbar_client *z = client(s, NULL);
+    zbar_call soon = {ZBAR_LATEST, NULL, zbar_now_ms() + 2000};
+    zbar_error err;
+    bool allowed;
+    CHECK(zbar_check(z, &soon, &ALICE_EDITS, &allowed, &err) == ZBAR_OK, "%s", err.message);
+    long ms = timeout_header(s, 0);
+    CHECK(ms > 1000 && ms <= 2000, "a call with 2s left sent Connect-Timeout-Ms %ld", ms);
+    zbar_client_free(z);
+    fs_stop(s);
+
+    s = fs_start(reply_503_then_ok, NULL);
+    zbar_options o = {5000, 0, 1};
+    z = zbar_client_new(fs_url(s), NULL, &o, &err);
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && allowed, "%s", err.message);
+    long first = timeout_header(s, 0), second = timeout_header(s, 1);
+    CHECK(first > 4500 && first <= 5000 && second > 0 && second <= 4700, "a retry 300ms in sent %ld, then %ld", first, second);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_consistency(void) {
+    fakeserver *s = fs_start(reply_json, "{\"result\":\"RESULT_NO_PERMISSION\"}");
+    zbar_client *z = client(s, NULL);
+    struct {
+        zbar_call call;
+        const char *want;
+    } cs[] = {
+        {{ZBAR_FULL, NULL, 0}, "{\"fullyConsistent\":true}"},
+        {{ZBAR_AT_LEAST, "t1", 0}, "{\"atLeastAsFresh\":\"t1\"}"},
+        {{ZBAR_EXACT, "t2", 0}, "{\"atExactSnapshot\":\"t2\"}"},
+        {{ZBAR_LATEST, NULL, 0}, "{\"minimizeLatency\":true}"},
+    };
+    for (size_t i = 0; i < sizeof cs / sizeof cs[0]; i++) {
+        zbar_error err;
+        bool allowed = true;
+        CHECK(zbar_check(z, &cs[i].call, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && !allowed, "%s", err.message);
+        char *body = fs_body(s, (int)i);
+        cJSON *b = cJSON_Parse(body);
+        char *c = cJSON_PrintUnformatted(cJSON_GetObjectItem(b, "consistency"));
+        CHECK(c && same_json(c, cs[i].want), "%zu: %s", i, c ? c : body);
+        cJSON_free(c);
+        cJSON_Delete(b);
+        free(body);
+    }
+    zbar_call no_token = {ZBAR_AT_LEAST, NULL, 0};
+    zbar_error err;
+    bool allowed;
+    CHECK(zbar_check(z, &no_token, &ALICE_EDITS, &allowed, &err) == ZBAR_INVALID_ARGUMENT, "%s", zbar_code_name(err.code));
+    CHECK(fs_count(s) == 4, "a call without its token was sent");
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_deny_unless_explicit(void) {
+    struct {
+        const char *reply;
+        bool want;
+    } rs[] = {
+        {"{\"result\":\"RESULT_HAS_PERMISSION\"}", true},
+        {"{\"result\":\"RESULT_NO_PERMISSION\",\"allowed\":true}", false},
+        {"{\"result\":\"RESULT_CONDITIONAL\",\"allowed\":true}", false},
+        {"{\"result\":\"RESULT_SOMETHING_NEW\",\"allowed\":true}", false},
+        {"{\"allowed\":true}", false},
+        {"{\"result\":2,\"allowed\":true}", false},
+        {"{}", false},
+    };
+    for (size_t i = 0; i < sizeof rs / sizeof rs[0]; i++) {
+        fakeserver *s = fs_start(reply_json, (void *)rs[i].reply);
+        zbar_client *z = client(s, NULL);
+        zbar_error err;
+        bool allowed = !rs[i].want;
+        CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && allowed == rs[i].want, "%s", rs[i].reply);
+        zbar_client_free(z);
+        fs_stop(s);
+
+        char bulk[256];
+        snprintf(bulk, sizeof bulk, "{\"results\":[%s]}", rs[i].reply);
+        s = fs_start(reply_json, bulk);
+        z = client(s, NULL);
+        allowed = !rs[i].want;
+        CHECK(zbar_check_all(z, NULL, &ALICE_EDITS, 1, &allowed, &err) == ZBAR_OK && allowed == rs[i].want, "bulk %s",
+              rs[i].reply);
+        zbar_client_free(z);
+        fs_stop(s);
+    }
+}
+
+typedef struct bytes {
+    int status;
+    const char *headers;
+    const char *body;
+    size_t len;
+} bytes;
+
+static void reply_bytes(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    const bytes *b = arg;
+    r->status = b->status;
+    r->headers = b->headers;
+    r->body = b->body;
+    r->len = b->len;
+}
+
+/* C strings stop at a NUL, so a reply holding one, as a byte or as \u0000,
+ * isn't read: "RESULT_HAS_PERMISSION\u0000x" would read as allowed, and
+ * "doc\u0000x" as the resource "doc". */
+static void test_nuls_in_replies_are_refused(void) {
+    const char *json = "Content-Type: application/json\r\n";
+    static const char raw[] = "{\"result\":\"RESULT_HAS_PERMISSION\0x\"}";
+    bytes checks[] = {
+        {200, json, "{\"result\":\"RESULT_HAS_PERMISSION\\u0000x\"}", 0},
+        {200, json, raw, sizeof raw - 1},
+    };
+    for (size_t i = 0; i < 2; i++) {
+        checks[i].len = checks[i].len ? checks[i].len : strlen(checks[i].body);
+        fakeserver *s = fs_start(reply_bytes, &checks[i]);
+        zbar_client *z = client(s, NULL);
+        bool allowed = true;
+        zbar_error err;
+        zbar_code c = zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+        CHECK(c == ZBAR_INTERNAL && !allowed, "form %zu: %s, allowed %d", i, zbar_code_name(c), allowed);
+        zbar_client_free(z);
+        fs_stop(s);
+    }
+
+    bytes lookup = {200, json, "{\"resourceIds\":[\"doc\\u0000x\"]}", 0};
+    lookup.len = strlen(lookup.body);
+    fakeserver *s = fs_start(reply_bytes, &lookup);
+    zbar_client *z = client(s, NULL);
+    zbar_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
+    zbar_iter *it = zbar_lookup(z, NULL, &lr);
+    const char *item = "x";
+    zbar_error err;
+    CHECK(zbar_next(it, &item, &err) == ZBAR_INTERNAL && !item, "a lookup gave %s", item ? item : zbar_code_name(err.code));
+    zbar_iter_free(it);
+    zbar_client_free(z);
+    fs_stop(s);
+
+    bytes explain = {200, json, "{\"result\":\"RESULT_NO_PERMISSION\",\"explanation\":{\"relationship\":\"a\\u0000b\"}}", 0};
+    explain.len = strlen(explain.body);
+    s = fs_start(reply_bytes, &explain);
+    z = client(s, NULL);
+    zbar_explanation *e = (zbar_explanation *)1;
+    bool allowed = true;
+    CHECK(zbar_explain(z, NULL, &ALICE_EDITS, &allowed, &e, &err) == ZBAR_INTERNAL && !e && !allowed, "an explanation: %s",
+          zbar_code_name(err.code));
+    zbar_client_free(z);
+    fs_stop(s);
+
+    /* An escaped backslash, then the text u0000, is no NUL. */
+    bytes text = {200, json, "{\"result\":\"x\\\\u0000\"}", 0};
+    text.len = strlen(text.body);
+    s = fs_start(reply_bytes, &text);
+    z = client(s, NULL);
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && !allowed, "an escaped backslash: %s", err.message);
+    zbar_client_free(z);
+    fs_stop(s);
+
+    /* An error with a NUL is read as if it weren't a Connect error: its
+     * reason counts for nothing, so a write isn't sent again. */
+    bytes aborted = {409, "Content-Type: application/json\r\nZbar-Error-Reason: schema_changed\r\n",
+                     "{\"code\":\"aborted\",\"message\":\"x\\u0000\"}", 0};
+    aborted.len = strlen(aborted.body);
+    s = fs_start(reply_bytes, &aborted);
+    z = client(s, NULL);
+    zbar_token tok;
+    CHECK(zbar_grant(z, NULL, &BOB_EDITS, 1, &tok, &err) == ZBAR_UNKNOWN && fs_count(s) == 1, "%s, %d sends",
+          zbar_code_name(err.code), fs_count(s));
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_check_all(void) {
+    fakeserver *s = fs_start(reply_json, "{\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"},{\"error\":{\"code\":"
+                                         "\"invalid_argument\",\"message\":\"m\",\"reason\":\"invalid\"}}]}");
+    zbar_client *z = client(s, NULL);
+    zbar_check_request reqs[2] = {ALICE_EDITS, ALICE_EDITS};
+    bool allowed[2] = {true, true};
+    zbar_error err;
+    CHECK(zbar_check_all(z, NULL, reqs, 2, allowed, &err) == ZBAR_INVALID_ARGUMENT && strcmp(err.reason, "invalid") == 0,
+          "an item's error: %s %s", zbar_code_name(err.code), err.reason);
+    CHECK(!allowed[0] && !allowed[1], "a failed check_all allowed something");
+    zbar_client_free(z);
+    fs_stop(s);
+
+    s = fs_start(reply_json, "{\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"}]}");
+    z = client(s, NULL);
+    CHECK(zbar_check_all(z, NULL, reqs, 2, allowed, &err) == ZBAR_INTERNAL, "1 answer for 2 checks: %s",
+          zbar_code_name(err.code));
+    CHECK(!allowed[0] && !allowed[1], "a short answer allowed something");
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+typedef struct row {
+    int status;
+    char headers[512];
+    const char *body;
+} row;
+
+static void reply_row(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    const row *w = arg;
+    r->status = w->status;
+    r->headers = w->headers;
+    r->body = w->body;
+}
+
+static char *slurp(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *s = malloc((size_t)n + 1);
+    size_t got = fread(s, 1, (size_t)n, f);
+    s[got] = '\0';
+    fclose(f);
+    return s;
+}
+
+static void test_http_errors(void) {
+    char *text = slurp("../conformance/http-errors.json");
+    CHECK(text, "can't read ../conformance/http-errors.json");
+    cJSON *d = cJSON_Parse(text);
+    const cJSON *rows = cJSON_GetObjectItem(d, "replies");
+    CHECK(cJSON_GetArraySize(rows) > 10, "too few rows");
+    const cJSON *w;
+    cJSON_ArrayForEach(w, rows) {
+        row r = {(int)cJSON_GetObjectItem(w, "status")->valuedouble, "", cJSON_GetObjectItem(w, "body")->valuestring};
+        const cJSON *h;
+        cJSON_ArrayForEach(h, cJSON_GetObjectItem(w, "headers")) {
+            size_t n = strlen(r.headers);
+            snprintf(r.headers + n, sizeof r.headers - n, "%s: %s\r\n", h->string, h->valuestring);
+        }
+        const char *name = cJSON_GetObjectItem(w, "name")->valuestring;
+        const char *code = cJSON_GetObjectItem(w, "code")->valuestring;
+        const char *reason = cJSON_GetObjectItem(w, "reason")->valuestring;
+        int sends[2] = {(int)cJSON_GetObjectItem(w, "write_sends")->valuedouble,
+                        (int)cJSON_GetObjectItem(w, "read_sends")->valuedouble};
+        for (int k = 0; k < 2; k++) {
+            fakeserver *s = fs_start(reply_row, &r);
+            zbar_client *z = client(s, NULL);
+            zbar_error err;
+            zbar_code c;
+            if (k == 0) {
+                zbar_token tok;
+                c = zbar_grant(z, NULL, &BOB_EDITS, 1, &tok, &err);
+            } else {
+                bool allowed = true;
+                c = zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+                CHECK(!allowed, "%s: allowed on an error", name);
+            }
+            CHECK(strcmp(zbar_code_name(c), code) == 0 && c == err.code, "%s (%s): code %s, want %s", name,
+                  k ? "read" : "write", zbar_code_name(c), code);
+            CHECK(strcmp(err.reason, reason) == 0, "%s (%s): reason %s, want %s", name, k ? "read" : "write", err.reason,
+                  reason);
+            CHECK(fs_count(s) == sends[k], "%s (%s): %d sends, want %d", name, k ? "read" : "write", fs_count(s), sends[k]);
+            zbar_client_free(z);
+            fs_stop(s);
+        }
+    }
+    cJSON_Delete(d);
+    free(text);
+}
+
+/* The replies every SDK must deny (sdk/conformance/deny.json): a check
+ * returns false or fails, and is never allowed. */
+static void test_shared_denials(void) {
+    char *text = slurp("../conformance/deny.json");
+    CHECK(text, "can't read ../conformance/deny.json");
+    cJSON *d = cJSON_Parse(text ? text : "");
+    const cJSON *w;
+    int rows = 0;
+    cJSON_ArrayForEach(w, cJSON_GetObjectItem(d, "replies")) {
+        fakeserver *s = fs_start(reply_json, cJSON_GetObjectItem(w, "body")->valuestring);
+        zbar_client *z = client(s, NULL);
+        bool allowed = true;
+        zbar_error err;
+        zbar_code c = zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+        CHECK(!allowed, "%s: allowed (%s)", cJSON_GetObjectItem(w, "name")->valuestring, zbar_code_name(c));
+        zbar_client_free(z);
+        fs_stop(s);
+        rows++;
+    }
+    CHECK(rows >= 10, "%d rows", rows);
+    cJSON_Delete(d);
+    free(text);
+}
+
+static void test_request_id(void) {
+    row r = {503, "Content-Type: application/json\r\nZbar-Request-Id: req-9\r\n", "{\"code\":\"unavailable\",\"message\":\"down\"}"};
+    fakeserver *s = fs_start(reply_row, &r);
+    zbar_client *z = client(s, NULL);
+    zbar_error err;
+    bool allowed;
+    zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+    CHECK(strcmp(err.request_id, "req-9") == 0 && strcmp(err.message, "down") == 0, "%s %s", err.request_id, err.message);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+/* A write is sent again only when it can't have reached the server. */
+static void test_never_sent_writes_are_retried(void) {
+    char url[64];
+    snprintf(url, sizeof url, "http://127.0.0.1:%d", fs_closed_port());
+    zbar_error err;
+    zbar_client *z = zbar_client_new(url, NULL, &fast, &err);
+    int attempts = 0;
+    zbar__set_hook(z, count_attempts, &attempts);
+    zbar_token tok;
+    CHECK(zbar_grant(z, NULL, &BOB_EDITS, 1, &tok, &err) == ZBAR_UNAVAILABLE, "%s", zbar_code_name(err.code));
+    CHECK(attempts == 3, "a write that never connected was tried %d times, want 3", attempts);
+    zbar_client_free(z);
+}
+
+static void test_sent_writes_are_not_retried(void) {
+    fakeserver *s = fs_start(hang_up, NULL);
+    zbar_client *z = client(s, NULL);
+    zbar_error err;
+    zbar_token tok;
+    CHECK(zbar_grant(z, NULL, &BOB_EDITS, 1, &tok, &err) == ZBAR_UNAVAILABLE, "%s", zbar_code_name(err.code));
+    CHECK(fs_count(s) == 1, "a write the server hung up on was sent %d times", fs_count(s));
+    bool allowed;
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_UNAVAILABLE, "%s", zbar_code_name(err.code));
+    CHECK(fs_count(s) == 4, "a read the server hung up on was sent %d times, want 3", fs_count(s) - 1);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+/* libcurl sends a request again when the connection it reused turns out
+ * dead. That's fine for a read, but a write must never go twice. */
+static void hang_up_on_reuse(const fs_request *req, fs_reply *r, void *arg) {
+    (void)arg;
+    r->body = strstr(req->path, "Write") ? "{\"writtenAt\":\"t1\"}" : "{\"result\":\"RESULT_HAS_PERMISSION\"}";
+    r->keep_alive = true;
+    r->hang_up = req->on_conn > 1;
+}
+
+static void test_writes_never_reuse_a_connection(void) {
+    fakeserver *s = fs_start(hang_up_on_reuse, NULL);
+    zbar_client *z = client(s, NULL);
+    zbar_error err;
+    bool allowed;
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK, "%s", err.message);
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK, "%s", err.message);
+    /* The second read reused the first's connection, the server hung up on
+     * it, and libcurl sent it again: what a write must never see. */
+    CHECK(fs_count_path(s, "/Check") == 3, "the second read was sent %d times, want 2: no reuse to test",
+          fs_count_path(s, "/Check") - 1);
+    zbar_token tok;
+    CHECK(zbar_grant(z, NULL, &BOB_EDITS, 1, &tok, &err) == ZBAR_OK, "%s", err.message);
+    CHECK(fs_count_path(s, "/WriteRelationships") == 1, "the write was sent %d times",
+          fs_count_path(s, "/WriteRelationships"));
+    CHECK(strcmp(tok.s, "t1") == 0, "token %s", tok.s);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_reads_reuse_connections(void) {
+    fakeserver *s = fs_start(reply_json_keep, "{\"result\":\"RESULT_HAS_PERMISSION\"}");
+    zbar_client *z = client(s, NULL);
+    for (int i = 0; i < 5; i++) {
+        zbar_error err;
+        bool allowed;
+        CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && allowed, "%s", err.message);
+    }
+    CHECK(fs_connections(s) == 1, "5 reads made %d connections", fs_connections(s));
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static int64_t elapsed_since(int64_t start) {
+    return zbar_now_ms() - start;
+}
+
+static void test_the_timeout_bounds_the_call(void) {
+    fakeserver *s = fs_start(hang, NULL);
+    zbar_options o = {300, 0, 1};
+    zbar_error err;
+    zbar_client *z = zbar_client_new(fs_url(s), NULL, &o, &err);
+    int64_t start = zbar_now_ms();
+    bool allowed = true;
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_DEADLINE_EXCEEDED && !allowed, "%s",
+          zbar_code_name(err.code));
+    int64_t ms = elapsed_since(start);
+    CHECK(ms >= 280 && ms < 1500, "a 300ms timeout took %lldms", (long long)ms);
+    start = zbar_now_ms();
+    zbar_token tok;
+    CHECK(zbar_grant(z, NULL, &BOB_EDITS, 1, &tok, &err) == ZBAR_DEADLINE_EXCEEDED, "%s", zbar_code_name(err.code));
+    ms = elapsed_since(start);
+    CHECK(ms >= 280 && ms < 1500, "a 300ms timeout took %lldms", (long long)ms);
+    CHECK(fs_count(s) == 2, "%d sends, want 1 each", fs_count(s));
+
+    zbar_call soon = {ZBAR_LATEST, NULL, zbar_now_ms() + 100};
+    start = zbar_now_ms();
+    CHECK(zbar_check(z, &soon, &ALICE_EDITS, &allowed, &err) == ZBAR_DEADLINE_EXCEEDED, "%s", zbar_code_name(err.code));
+    ms = elapsed_since(start);
+    CHECK(ms >= 80 && ms < 280, "a deadline 100ms out took %lldms", (long long)ms);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void drip(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    r->body = "{\"result\":\"RESULT_HAS_PERMISSION\"}                                                            ";
+    r->drip_ms = 20;
+    r->drip_body = arg != NULL;
+}
+
+/* The timeout bounds the whole exchange, not each read: a reply that keeps
+ * coming a byte at a time still ends at the deadline. */
+static void test_a_dripping_reply_ends_at_the_timeout(void) {
+    for (int body = 0; body < 2; body++) {
+        fakeserver *s = fs_start(drip, body ? "body" : NULL);
+        zbar_options o = {300, 0, 1};
+        zbar_error err;
+        zbar_client *z = zbar_client_new(fs_url(s), NULL, &o, &err);
+        int64_t start = zbar_now_ms();
+        bool allowed = true;
+        CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_DEADLINE_EXCEEDED && !allowed, "%s: %s",
+              body ? "body" : "headers", zbar_code_name(err.code));
+        int64_t ms = elapsed_since(start);
+        CHECK(ms >= 280 && ms < 1000, "dripping %s: %lldms for a 300ms timeout", body ? "the body" : "the headers", (long long)ms);
+        zbar_client_free(z);
+        fs_stop(s);
+    }
+}
+
+/* A connect that never completes, to a listener whose backlog is full, ends
+ * at the timeout, and nothing is sent. */
+static void test_a_slow_dial_ends_at_the_timeout(void) {
+    int l = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t alen = sizeof a;
+    if (bind(l, (struct sockaddr *)&a, sizeof a) != 0 || listen(l, 0) != 0 || getsockname(l, (struct sockaddr *)&a, &alen) != 0) {
+        abort();
+    }
+    int fill[8];
+    for (int i = 0; i < 8; i++) {
+        fill[i] = socket(AF_INET, SOCK_STREAM, 0);
+        fcntl(fill[i], F_SETFL, O_NONBLOCK);
+        connect(fill[i], (struct sockaddr *)&a, sizeof a);
+    }
+    char url[64];
+    snprintf(url, sizeof url, "http://127.0.0.1:%d", ntohs(a.sin_port));
+    zbar_options o = {300, 0, 1};
+    zbar_error err;
+    zbar_client *z = zbar_client_new(url, NULL, &o, &err);
+    int attempts = 0;
+    zbar__set_hook(z, count_attempts, &attempts);
+    int64_t start = zbar_now_ms();
+    zbar_token tok;
+    CHECK(zbar_grant(z, NULL, &BOB_EDITS, 1, &tok, &err) == ZBAR_DEADLINE_EXCEEDED, "%s: %s", zbar_code_name(err.code),
+          err.message);
+    int64_t ms = elapsed_since(start);
+    CHECK(ms >= 280 && ms < 1000, "a dial that hangs took %lldms for a 300ms timeout", (long long)ms);
+    CHECK(attempts == 1, "%d attempts; a deadline isn't retried", attempts);
+    zbar_client_free(z);
+    for (int i = 0; i < 8; i++) {
+        close(fill[i]);
+    }
+    close(l);
+}
+
+/* A name lookup that stalls ends at the timeout: libcurl resolves on a
+ * thread of its own. A .local name waits on mDNS, which answers "no such
+ * host" only after seconds. */
+static void test_a_slow_lookup_ends_at_the_timeout(void) {
+    zbar_options o = {300, 0, 1};
+    zbar_error err;
+    zbar_client *z = zbar_client_new("http://zbar-no-such-host.local:1", NULL, &o, &err);
+    int64_t start = zbar_now_ms();
+    bool allowed;
+    zbar_code c = zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+    int64_t ms = elapsed_since(start);
+    CHECK(c == ZBAR_DEADLINE_EXCEEDED, "%s (%s): this test needs a .local lookup that stalls, as macOS's does", zbar_code_name(c),
+          err.message);
+    CHECK(ms >= 280 && ms < 1000, "a stalled lookup took %lldms for a 300ms timeout", (long long)ms);
+    zbar_client_free(z);
+}
+
+/* A timeout past 10 digits of ms works as a long one, with no header, as
+ * connect-go does: a server refuses a longer one. */
+static void test_a_very_long_timeout_works(void) {
+    fakeserver *s = fs_start(reply_json, "{\"result\":\"RESULT_HAS_PERMISSION\"}");
+    zbar_options o = {INT64_MAX, 0, 1};
+    zbar_error err;
+    zbar_client *z = zbar_client_new(fs_url(s), NULL, &o, &err);
+    bool allowed;
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && allowed, "%s", err.message);
+    CHECK(timeout_header(s, 0) == -1, "a timeout of INT64_MAX ms sent Connect-Timeout-Ms %ld", timeout_header(s, 0));
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void slow_503(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    (void)arg;
+    r->status = 503;
+    r->headers = NULL;
+    r->body = NULL;
+    r->delay_ms = 150;
+}
+
+static void test_retries_stop_at_the_deadline(void) {
+    fakeserver *s = fs_start(slow_503, NULL);
+    zbar_options o = {400, 0, 100};
+    zbar_error err;
+    zbar_client *z = zbar_client_new(fs_url(s), NULL, &o, &err);
+    int64_t start = zbar_now_ms();
+    bool allowed;
+    zbar_code c = zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+    int64_t ms = elapsed_since(start);
+    CHECK(c == ZBAR_UNAVAILABLE || c == ZBAR_DEADLINE_EXCEEDED, "%s", zbar_code_name(c));
+    CHECK(ms < 600, "retries ran %lldms past a 400ms timeout", (long long)(ms - 400));
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void bare_503(const fs_request *req, fs_reply *r, void *arg) {
+    (void)req;
+    (void)arg;
+    r->status = 503;
+    r->headers = NULL;
+    r->body = NULL;
+}
+
+/* A retry's wait that would pass the deadline isn't slept: the call ends
+ * then. The first wait is up to 2s against 300ms left, so a wait slept
+ * anyway shows on almost every call. */
+static void test_waits_never_pass_the_deadline(void) {
+    fakeserver *s = fs_start(bare_503, NULL);
+    zbar_options o = {300, 0, 2000};
+    zbar_error err;
+    zbar_client *z = zbar_client_new(fs_url(s), NULL, &o, &err);
+    for (int i = 0; i < 5; i++) {
+        int64_t start = zbar_now_ms();
+        bool allowed;
+        zbar_code c = zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+        int64_t ms = elapsed_since(start);
+        CHECK(c == ZBAR_UNAVAILABLE || c == ZBAR_DEADLINE_EXCEEDED, "%s", zbar_code_name(c));
+        CHECK(ms < 400, "call %d took %lldms under a 300ms timeout", i, (long long)ms);
+    }
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_an_expired_deadline_sends_nothing(void) {
+    fakeserver *s = fs_start(reply_json, "{}");
+    zbar_client *z = client(s, NULL);
+    zbar_call past = {ZBAR_LATEST, NULL, zbar_now_ms() - 1};
+    zbar_error err;
+    bool allowed;
+    CHECK(zbar_check(z, &past, &ALICE_EDITS, &allowed, &err) == ZBAR_DEADLINE_EXCEEDED, "%s", zbar_code_name(err.code));
+    zbar_token tok;
+    CHECK(zbar_grant(z, &past, &BOB_EDITS, 1, &tok, &err) == ZBAR_DEADLINE_EXCEEDED, "%s", zbar_code_name(err.code));
+    CHECK(fs_count(s) == 0, "%d sends after the deadline", fs_count(s));
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void page_then_503(const fs_request *req, fs_reply *r, void *arg) {
+    (void)arg;
+    if (req->n == 1) {
+        r->body = "{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"readme\"},\"relation\":\"owner\","
+                  "\"subject\":{\"type\":\"team\",\"id\":\"eng\",\"relation\":\"member\"}}],\"nextCursor\":\"c1\"}";
+    } else {
+        r->status = 503;
+        r->headers = NULL;
+        r->body = NULL;
+    }
+}
+
+static void test_pages_end_after_an_error(void) {
+    fakeserver *s = fs_start(page_then_503, NULL);
+    zbar_client *z = client(s, NULL);
+    zbar_filter f = {"document", NULL, NULL, NULL};
+    zbar_iter *it = zbar_read(z, NULL, &f);
+    const char *item;
+    zbar_error err;
+    CHECK(zbar_next(it, &item, &err) == ZBAR_OK && item && strcmp(item, "document:readme#owner@team:eng#member") == 0, "%s",
+          item ? item : err.message);
+    const zbar_relationship *r = zbar_item_relationship(it);
+    CHECK(r && strcmp(r->resource.type, "document") == 0 && strcmp(r->resource.id, "readme") == 0 && strcmp(r->relation, "owner") == 0 &&
+              strcmp(r->subject.type, "team") == 0 && strcmp(r->subject.id, "eng") == 0 && strcmp(r->subject.relation, "member") == 0,
+          "the item as a struct");
+    CHECK(!zbar_item_subject(it), "a read's item as a subject");
+    CHECK(zbar_next(it, &item, &err) == ZBAR_UNAVAILABLE && !item, "%s", zbar_code_name(err.code));
+    CHECK(zbar_next(it, &item, &err) == ZBAR_OK && !item, "the iterator went on after an error");
+    CHECK(!zbar_item_relationship(it), "an item after the end");
+    CHECK(fs_count(s) == 4, "%d sends, want 1 + 3", fs_count(s));
+    char *body = fs_body(s, 1);
+    CHECK(body && strstr(body, "\"cursor\":\"c1\""), "the second page didn't send the cursor: %s", body);
+    free(body);
+    zbar_iter_free(it);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void pages(const fs_request *req, fs_reply *r, void *arg) {
+    (void)arg;
+    bool subjects = strstr(req->path, "LookupSubjects") != NULL;
+    if (strstr(req->body, "\"cursor\":\"\"")) {
+        r->body = subjects ? "{\"subjectIds\":[\"alice\"],\"nextCursor\":\"n\"}" : "{\"resourceIds\":[\"a\",\"b\"],\"nextCursor\":\"n\"}";
+    } else {
+        r->body = subjects ? "{\"subjectIds\":[\"bob\"],\"everyoneElse\":true}" : "{\"resourceIds\":[\"c\"]}";
+    }
+}
+
+static void test_lookups(void) {
+    fakeserver *s = fs_start(pages, NULL);
+    zbar_options o = {0, 2, 1};
+    zbar_error err;
+    zbar_client *z = zbar_client_new(fs_url(s), NULL, &o, &err);
+    zbar_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
+    zbar_iter *it = zbar_lookup(z, NULL, &lr);
+    const char *item;
+    char got[256] = "";
+    while (zbar_next(it, &item, &err) == ZBAR_OK && item) {
+        strcat(got, item);
+        strcat(got, " ");
+    }
+    CHECK(strcmp(got, "a b c ") == 0, "lookup gave %s (%s)", got, err.message);
+    zbar_iter_free(it);
+    char *body = fs_body(s, 0);
+    CHECK(body && strstr(body, "\"limit\":2"), "the page size wasn't sent: %s", body);
+    free(body);
+
+    zbar_subjects_request sr = {{"document", "readme"}, "view", "user"};
+    it = zbar_lookup_subjects(z, NULL, &sr);
+    got[0] = '\0';
+    while (zbar_next(it, &item, &err) == ZBAR_OK && item) {
+        const zbar_subject *sub = zbar_item_subject(it);
+        char one[64];
+        snprintf(one, sizeof one, "%s:%s%s", sub ? sub->type : "?", sub ? sub->id : "?", sub && !*sub->relation ? "" : "#?");
+        CHECK(strcmp(one, item) == 0, "the subject %s as a struct is %s", item, one);
+        CHECK(!zbar_item_relationship(it), "a subject as a relationship");
+        strcat(got, item);
+        strcat(got, " ");
+    }
+    CHECK(strcmp(got, "user:alice user:bob user:* ") == 0, "lookup_subjects gave %s (%s)", got, err.message);
+    zbar_iter_free(it);
+
+    /* An iterator freed partway leaks nothing. */
+    it = zbar_lookup(z, NULL, &lr);
+    zbar_next(it, &item, &err);
+    zbar_iter_free(it);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void repeated_cursor(const fs_request *req, fs_reply *r, void *arg) {
+    (void)arg;
+    if (strstr(req->body, "\"cursor\":\"\"")) {
+        r->body = "{\"nextCursor\":\"a\"}";
+    } else if (strstr(req->body, "\"cursor\":\"a\"")) {
+        r->body = "{\"resourceIds\":[\"x\"],\"nextCursor\":\"b\"}";
+    } else {
+        r->body = "{\"resourceIds\":[\"y\"],\"nextCursor\":\"b\"}";
+    }
+}
+
+/* A server that answers with the cursor it was sent would page forever: the
+ * read ends with internal, after the page's items. An empty page with a new
+ * cursor goes on. */
+static void test_a_repeated_cursor_ends_the_read(void) {
+    fakeserver *s = fs_start(repeated_cursor, NULL);
+    zbar_client *z = client(s, NULL);
+    zbar_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
+    zbar_iter *it = zbar_lookup(z, NULL, &lr);
+    char got[128] = "";
+    const char *item;
+    zbar_error err;
+    zbar_code c;
+    for (int i = 0; i < 10 && (c = zbar_next(it, &item, &err)) == ZBAR_OK && item; i++) {
+        strcat(got, item);
+        strcat(got, " ");
+    }
+    CHECK(strcmp(got, "x y ") == 0 && c == ZBAR_INTERNAL, "got %s then %s", got, zbar_code_name(c));
+    CHECK(zbar_next(it, &item, &err) == ZBAR_OK && !item, "the read went on after the error");
+    CHECK(fs_count(s) == 3, "%d requests, want 3", fs_count(s));
+    zbar_iter_free(it);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_write_body(void) {
+    fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"t9\"}");
+    zbar_client *z = client(s, NULL);
+    zbar_relationship team = {{"document", "readme"}, "editor", {"team", "eng", "member"}};
+    zbar_subject_filter plain = {"user", NULL, "", true};
+    zbar_filter f1 = {"document", "readme", "owner", NULL};
+    zbar_filter f2 = {"document", NULL, NULL, &plain};
+    zbar_write_op ops[] = {
+        {ZBAR_TOUCH, &BOB_EDITS, 1, NULL}, {ZBAR_CREATE, &team, 1, NULL}, {ZBAR_DELETE, &BOB_EDITS, 1, NULL},
+        {ZBAR_REQUIRE, NULL, 0, &f1},      {ZBAR_FORBID, NULL, 0, &f2},   {ZBAR_ENSURE, NULL, 0, &f1},
+        {ZBAR_ENSURE_NONE, NULL, 0, &f2},
+    };
+    zbar_token tok;
+    zbar_error err;
+    CHECK(zbar_write(z, NULL, ops, sizeof ops / sizeof ops[0], &tok, &err) == ZBAR_OK && strcmp(tok.s, "t9") == 0, "%s",
+          err.message);
+    char *body = fs_body(s, 0);
+    const char *bob = "{\"resource\":{\"type\":\"document\",\"id\":\"readme\"},\"relation\":\"editor\",\"subject\":{\"type\":\"user\","
+                      "\"id\":\"bob\"}}";
+    const char *f1j = "{\"resourceType\":\"document\",\"resourceId\":\"readme\",\"relation\":\"owner\"}";
+    const char *f2j = "{\"resourceType\":\"document\",\"subject\":{\"type\":\"user\",\"relation\":\"\",\"nonWildcard\":true}}";
+    char want[2048];
+    snprintf(want, sizeof want,
+             "{\"updates\":[{\"op\":\"OP_TOUCH\",\"relationship\":%s},{\"op\":\"OP_CREATE\",\"relationship\":{\"resource\":"
+             "{\"type\":\"document\",\"id\":\"readme\"},\"relation\":\"editor\",\"subject\":{\"type\":\"team\",\"id\":\"eng\","
+             "\"relation\":\"member\"}}},{\"op\":\"OP_DELETE\",\"relationship\":%s}],"
+             "\"preconditions\":[{\"filter\":%s,\"must\":\"MUST_MATCH\"},{\"filter\":%s,\"must\":\"MUST_NOT_MATCH\"}],"
+             "\"postconditions\":[{\"filter\":%s,\"must\":\"MUST_MATCH\"},{\"filter\":%s,\"must\":\"MUST_NOT_MATCH\"}]}",
+             bob, bob, f1j, f2j, f1j, f2j);
+    CHECK(same_json(body, want), "%s", body);
+    free(body);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_nulls_are_invalid(void) {
+    fakeserver *s = fs_start(reply_json, "{}");
+    zbar_client *z = client(s, NULL);
+    zbar_error err;
+    bool allowed;
+    zbar_token tok;
+    zbar_check_request no_permission = {{"document", "readme"}, NULL, {"user", "alice", NULL}};
+    zbar_relationship no_id = {{"document", NULL}, "editor", {"user", "bob", NULL}};
+    zbar_write_op no_rels = {ZBAR_TOUCH, NULL, 2, NULL};
+    zbar_write_op no_filter = {ZBAR_REQUIRE, NULL, 0, NULL};
+    zbar_write_op bad_kind = {(zbar_op_kind)99, NULL, 0, NULL};
+    zbar_code got[] = {
+        zbar_check(NULL, NULL, &ALICE_EDITS, &allowed, &err),
+        zbar_check(z, NULL, NULL, &allowed, &err),
+        zbar_check(z, NULL, &no_permission, &allowed, &err),
+        zbar_check(z, NULL, &ALICE_EDITS, NULL, &err),
+        zbar_check_all(z, NULL, NULL, 1, &allowed, &err),
+        zbar_grant(z, NULL, &no_id, 1, &tok, &err),
+        zbar_grant(z, NULL, NULL, 1, &tok, &err),
+        zbar_write(z, NULL, &no_rels, 1, &tok, &err),
+        zbar_write(z, NULL, &no_filter, 1, &tok, &err),
+        zbar_write(z, NULL, &bad_kind, 1, &tok, &err),
+        zbar_write(z, NULL, NULL, 1, &tok, &err),
+        zbar_write_schema(z, NULL, NULL, false, false, &(zbar_schema_result *){NULL}, &err),
+    };
+    for (size_t i = 0; i < sizeof got / sizeof got[0]; i++) {
+        CHECK(got[i] == ZBAR_INVALID_ARGUMENT, "call %zu: %s", i, zbar_code_name(got[i]));
+    }
+    zbar_iter *it = zbar_read(z, NULL, NULL);
+    const char *item;
+    CHECK(zbar_next(it, &item, &err) == ZBAR_INVALID_ARGUMENT && !item, "read(NULL): %s", zbar_code_name(err.code));
+    CHECK(zbar_next(it, &item, &err) == ZBAR_OK && !item, "a broken iterator went on");
+    zbar_iter_free(it);
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, NULL) == ZBAR_OK, "a NULL err works");
+    CHECK(fs_count(s) == 1, "%d bad calls were sent", fs_count(s) - 1);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+static void test_schema_calls(void) {
+    fakeserver *s = fs_start(reply_json, "{\"schema\":\"definition user {}\",\"readAt\":\"r1\"}");
+    zbar_client *z = client(s, NULL);
+    char *schema = NULL;
+    zbar_token tok;
+    zbar_error err;
+    CHECK(zbar_read_schema(z, NULL, &schema, &tok, &err) == ZBAR_OK && schema && strcmp(schema, "definition user {}") == 0 &&
+              strcmp(tok.s, "r1") == 0,
+          "%s", err.message);
+    zbar_free(schema);
+    zbar_client_free(z);
+    fs_stop(s);
+
+    s = fs_start(reply_json, "{\"writtenAt\":\"w1\",\"warnings\":[\"a\",\"b\"],\"orphans\":["
+                             "{\"reason\":\"relation removed\",\"filter\":{\"resourceType\":\"document\",\"relation\":\"viewer\","
+                             "\"subject\":{\"type\":\"team\",\"relation\":\"member\"}},\"count\":3,\"sample\":[{\"resource\":"
+                             "{\"type\":\"document\",\"id\":\"readme\"},\"relation\":\"viewer\",\"subject\":{\"type\":\"team\","
+                             "\"id\":\"eng\",\"relation\":\"member\"}}]},{\"filter\":{\"resourceType\":\"folder\",\"subject\":"
+                             "{\"type\":\"user\"}},\"count\":2}]}");
+    z = client(s, NULL);
+    zbar_schema_result *res = NULL;
+    CHECK(zbar_write_schema(z, NULL, "definition user {}", true, false, &res, &err) == ZBAR_OK && res, "%s", err.message);
+    if (res) {
+        CHECK(strcmp(res->token.s, "w1") == 0 && res->n_warnings == 2 && strcmp(res->warnings[0], "a") == 0 &&
+                  strcmp(res->warnings[1], "b") == 0 && res->n_orphans == 2 && res->total_orphans == 5,
+              "%s, %zu warnings, %zu groups, %lld orphans", res->token.s, res->n_warnings, res->n_orphans,
+              (long long)res->total_orphans);
+        const zbar_orphans *g = &res->orphans[0];
+        CHECK(strcmp(g->reason, "relation removed") == 0 && strcmp(g->filter.resource_type, "document") == 0 &&
+                  strcmp(g->filter.resource_id, "") == 0 && strcmp(g->filter.relation, "viewer") == 0 && g->filter.subject &&
+                  strcmp(g->filter.subject->type, "team") == 0 && strcmp(g->filter.subject->relation, "member") == 0 &&
+                  g->count == 3 && g->n_sample == 1,
+              "group 0: %s %s#%s", g->reason, g->filter.resource_type, g->filter.relation);
+        const zbar_relationship *r = &g->sample[0];
+        CHECK(strcmp(r->resource.type, "document") == 0 && strcmp(r->resource.id, "readme") == 0 &&
+                  strcmp(r->relation, "viewer") == 0 && strcmp(r->subject.type, "team") == 0 && strcmp(r->subject.id, "eng") == 0 &&
+                  strcmp(r->subject.relation, "member") == 0,
+              "the sample is %s:%s#%s@%s:%s#%s", r->resource.type, r->resource.id, r->relation, r->subject.type, r->subject.id,
+              r->subject.relation);
+        /* A missing subject relation matches any: NULL, not "". */
+        g = &res->orphans[1];
+        CHECK(strcmp(g->reason, "") == 0 && g->filter.subject && g->filter.subject->relation == NULL && g->count == 2 &&
+                  g->n_sample == 0 && g->sample == NULL,
+              "group 1: %s", g->reason);
+    }
+    zbar_schema_result_free(res);
+    char *body = fs_body(s, 0);
+    CHECK(same_json(body, "{\"schema\":\"definition user {}\",\"force\":true,\"dryRun\":false}"), "%s", body);
+    free(body);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+/* What the server returns is read strictly: a field of the wrong type, or a
+ * count that isn't an int32 (never a cast that overflows), is internal. */
+static void test_schema_results_are_read_strictly(void) {
+    struct {
+        const char *reply;
+        zbar_code want;
+        int64_t orphans;
+    } rs[] = {
+        {"{\"orphans\":[{\"count\":2},{\"count\":2147483647},{}]}", ZBAR_OK, 2147483649LL},
+        {"{}", ZBAR_OK, 0},
+        {"{\"orphans\":[{\"count\":0}]}", ZBAR_OK, 0},
+        {"{\"orphans\":[{\"count\":1},{\"count\":-1}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"count\":1e300}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"count\":9e18},{\"count\":9e18}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"count\":2147483648}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"count\":-1}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"count\":1.5}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"count\":\"5\"}]}", ZBAR_INTERNAL, 0},
+        {"{\"warnings\":[1]}", ZBAR_INTERNAL, 0},
+        {"{\"warnings\":\"a\"}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":{}}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[1]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"reason\":7}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"filter\":[]}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"filter\":{\"subject\":\"user\"}}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"filter\":{\"subject\":{\"nonWildcard\":1}}}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"sample\":[1]}]}", ZBAR_INTERNAL, 0},
+        {"{\"orphans\":[{\"sample\":[{\"subject\":[]}]}]}", ZBAR_INTERNAL, 0},
+    };
+    for (size_t i = 0; i < sizeof rs / sizeof rs[0]; i++) {
+        fakeserver *s = fs_start(reply_json, (void *)rs[i].reply);
+        zbar_client *z = client(s, NULL);
+        zbar_schema_result *res = NULL;
+        zbar_error err;
+        zbar_code c = zbar_write_schema(z, NULL, "definition user {}", false, true, &res, &err);
+        CHECK(c == rs[i].want && (res != NULL) == (c == ZBAR_OK) && (!res || res->total_orphans == rs[i].orphans),
+              "%s: %s, %lld orphans", rs[i].reply, zbar_code_name(c), res ? (long long)res->total_orphans : -1LL);
+        zbar_schema_result_free(res);
+        zbar_client_free(z);
+        fs_stop(s);
+    }
+}
+
+/* Zero takes the default; a negative option is refused. A huge backoff
+ * waits at most 2s: the first wait is at most 2s, so a 2.5s timeout always
+ * reaches the second, where the base is doubled. */
+static void test_options(void) {
+    zbar_options bad[] = {{-1, 0, 0}, {0, -1, 0}, {0, 0, -1}};
+    for (size_t i = 0; i < 3; i++) {
+        zbar_error err;
+        zbar_client *z = zbar_client_new("http://127.0.0.1:1", NULL, &bad[i], &err);
+        CHECK(!z && err.code == ZBAR_INVALID_ARGUMENT && strcmp(err.reason, "invalid") == 0, "options %zu: %s", i,
+              zbar_code_name(err.code));
+        zbar_client_free(z);
+    }
+    row r = {503, "", ""};
+    fakeserver *s = fs_start(reply_row, &r);
+    zbar_options huge = {2500, 0, INT64_MAX};
+    zbar_error err;
+    zbar_client *z = zbar_client_new(fs_url(s), NULL, &huge, &err);
+    bool allowed;
+    CHECK(zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_UNAVAILABLE, "%s", zbar_code_name(err.code));
+    CHECK(fs_count(s) >= 2, "%d sends; the first wait can't pass a 2.5s deadline", fs_count(s));
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+/* An explanation is read into a tree of structs, every field, strictly. */
+static void test_explanations(void) {
+    fakeserver *s = fs_start(reply_json, "{\"result\":\"RESULT_HAS_PERMISSION\",\"explanation\":{\"kind\":\"permission\",\"allowed\":true,"
+                                         "\"object\":{\"type\":\"document\",\"id\":\"readme\"},\"relation\":\"edit\",\"expr\":\"owner\","
+                                         "\"note\":\"n\",\"more\":2,\"children\":[{\"kind\":\"relationship\",\"allowed\":true,"
+                                         "\"relationship\":\"document:readme#owner@user:alice\"},{\"kind\":\"nil\"}]}}");
+    zbar_client *z = client(s, NULL);
+    bool allowed = false;
+    zbar_explanation *e = NULL;
+    zbar_error err;
+    CHECK(zbar_explain(z, NULL, &ALICE_EDITS, &allowed, &e, &err) == ZBAR_OK && allowed && e, "%s", err.message);
+    if (e) {
+        CHECK(strcmp(e->kind, "permission") == 0 && e->allowed && strcmp(e->object.type, "document") == 0 &&
+                  strcmp(e->object.id, "readme") == 0 && strcmp(e->relation, "edit") == 0 && strcmp(e->expr, "owner") == 0 &&
+                  strcmp(e->note, "n") == 0 && strcmp(e->relationship, "") == 0 && e->more == 2 && e->n_children == 2,
+              "%s %s:%s#%s, %zu children", e->kind, e->object.type, e->object.id, e->relation, e->n_children);
+        const zbar_explanation *c = &e->children[0], *d = &e->children[1];
+        CHECK(strcmp(c->kind, "relationship") == 0 && c->allowed && strcmp(c->relationship, "document:readme#owner@user:alice") == 0 &&
+                  c->n_children == 0 && c->children == NULL,
+              "child 0: %s %s", c->kind, c->relationship);
+        CHECK(strcmp(d->kind, "nil") == 0 && !d->allowed && strcmp(d->object.type, "") == 0 && strcmp(d->note, "") == 0 && d->more == 0,
+              "child 1: %s", d->kind);
+    }
+    zbar_explanation_free(e);
+    char *body = fs_body(s, 0);
+    CHECK(body && strstr(body, "\"explain\":true"), "%s", body);
+    free(body);
+    zbar_client_free(z);
+    fs_stop(s);
+
+    /* A reply without one has none. */
+    s = fs_start(reply_json, "{\"result\":\"RESULT_NO_PERMISSION\"}");
+    z = client(s, NULL);
+    e = (zbar_explanation *)1;
+    CHECK(zbar_explain(z, NULL, &ALICE_EDITS, &allowed, &e, &err) == ZBAR_OK && !allowed && !e, "%s", err.message);
+    zbar_client_free(z);
+    fs_stop(s);
+
+    /* A broken one is internal, and denied. */
+    const char *bad[] = {
+        "{\"kind\":5}",          "{\"allowed\":\"yes\"}",     "{\"object\":\"document:readme\"}",
+        "{\"object\":{\"id\":1}}", "{\"children\":{}}",        "{\"children\":[1]}",
+        "{\"children\":[{\"note\":[]}]}", "{\"more\":1.5}", "{\"more\":-1}",
+        "1",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char reply[256];
+        snprintf(reply, sizeof reply, "{\"result\":\"RESULT_HAS_PERMISSION\",\"explanation\":%s}", bad[i]);
+        s = fs_start(reply_json, reply);
+        z = client(s, NULL);
+        allowed = true;
+        e = (zbar_explanation *)1;
+        zbar_code c = zbar_explain(z, NULL, &ALICE_EDITS, &allowed, &e, &err);
+        CHECK(c == ZBAR_INTERNAL && !allowed && !e, "%s: %s, allowed %d", bad[i], zbar_code_name(c), allowed);
+        zbar_client_free(z);
+        fs_stop(s);
+    }
+}
+
+/* A result bigger than an arena chunk spans several, the strings after a
+ * full chunk among them, and every one reads back whole. */
+static void test_big_explanations(void) {
+    enum { N = 300 };
+    size_t cap = 256 + N * 192;
+    char *reply = malloc(cap);
+    CHECK(reply, "no memory");
+    if (!reply) return;
+    size_t len = (size_t)snprintf(reply, cap, "{\"result\":\"RESULT_NO_PERMISSION\",\"explanation\":{\"kind\":\"union\",\"expr\":\"%0100d\",\"children\":[", 0);
+    for (int i = 0; i < N; i++) {
+        len += (size_t)snprintf(reply + len, cap - len, "%s{\"kind\":\"relationship\",\"relationship\":\"document:d%d#viewer@user:u%060d\"}",
+                                i ? "," : "", i, i);
+    }
+    snprintf(reply + len, cap - len, "]}}");
+    fakeserver *s = fs_start(reply_json, reply);
+    zbar_client *z = client(s, NULL);
+    bool allowed = true;
+    zbar_explanation *e = NULL;
+    zbar_error err;
+    CHECK(zbar_explain(z, NULL, &ALICE_EDITS, &allowed, &e, &err) == ZBAR_OK && !allowed && e, "%s", err.message);
+    if (e) {
+        CHECK(e->n_children == N && strlen(e->expr) == 100, "%zu children", e->n_children);
+        for (size_t i = 0; i < e->n_children; i++) {
+            char want[128];
+            snprintf(want, sizeof want, "document:d%zu#viewer@user:u%060zu", i, i);
+            if (strcmp(e->children[i].relationship, want) != 0 || strcmp(e->children[i].kind, "relationship") != 0) {
+                CHECK(false, "child %zu: %s %s", i, e->children[i].kind, e->children[i].relationship);
+                break;
+            }
+        }
+    }
+    zbar_explanation_free(e);
+    zbar_client_free(z);
+    fs_stop(s);
+    free(reply);
+}
+
+/* An expansion is read into a tree of structs, every field, strictly. */
+static void test_trees(void) {
+    fakeserver *s = fs_start(reply_json, "{\"tree\":{\"kind\":\"union\",\"expr\":\"viewer + edit\",\"children\":[{\"kind\":\"relation\","
+                                         "\"object\":{\"type\":\"document\",\"id\":\"readme\"},\"relation\":\"viewer\",\"subjects\":["
+                                         "{\"type\":\"user\",\"id\":\"bob\"},{\"type\":\"team\",\"id\":\"eng\",\"relation\":\"member\"}]}]}}");
+    zbar_client *z = client(s, NULL);
+    zbar_tree *t = NULL;
+    zbar_error err;
+    CHECK(zbar_expand(z, NULL, "document", "readme", "view", &t, &err) == ZBAR_OK && t, "%s", err.message);
+    if (t) {
+        CHECK(strcmp(t->kind, "union") == 0 && strcmp(t->expr, "viewer + edit") == 0 && t->n_subjects == 0 && t->n_children == 1,
+              "%s %s", t->kind, t->expr);
+        const zbar_tree *c = &t->children[0];
+        CHECK(strcmp(c->kind, "relation") == 0 && strcmp(c->object.type, "document") == 0 && strcmp(c->object.id, "readme") == 0 &&
+                  strcmp(c->relation, "viewer") == 0 && c->n_subjects == 2 && c->n_children == 0,
+              "child: %s %s:%s#%s", c->kind, c->object.type, c->object.id, c->relation);
+        if (c->n_subjects == 2) {
+            CHECK(strcmp(c->subjects[0].type, "user") == 0 && strcmp(c->subjects[0].id, "bob") == 0 &&
+                      strcmp(c->subjects[0].relation, "") == 0 && strcmp(c->subjects[1].relation, "member") == 0,
+                  "subjects %s:%s, %s:%s#%s", c->subjects[0].type, c->subjects[0].id, c->subjects[1].type, c->subjects[1].id,
+                  c->subjects[1].relation);
+        }
+    }
+    zbar_tree_free(t);
+    zbar_client_free(z);
+    fs_stop(s);
+
+    /* A reply without one is an empty tree. */
+    s = fs_start(reply_json, "{}");
+    z = client(s, NULL);
+    t = NULL;
+    CHECK(zbar_expand(z, NULL, "document", "readme", "view", &t, &err) == ZBAR_OK && t && strcmp(t->kind, "") == 0 &&
+              t->n_children == 0,
+          "%s", err.message);
+    zbar_tree_free(t);
+    zbar_client_free(z);
+    fs_stop(s);
+
+    const char *bad[] = {
+        "1", "{\"kind\":[]}", "{\"subjects\":{}}", "{\"subjects\":[\"user:bob\"]}", "{\"subjects\":[{\"id\":2}]}",
+        "{\"children\":[null]}", "{\"children\":[{\"children\":[{\"expr\":false}]}]}", "{\"object\":[]}",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char reply[256];
+        snprintf(reply, sizeof reply, "{\"tree\":%s}", bad[i]);
+        s = fs_start(reply_json, reply);
+        z = client(s, NULL);
+        t = (zbar_tree *)1;
+        zbar_code c = zbar_expand(z, NULL, "document", "readme", "view", &t, &err);
+        CHECK(c == ZBAR_INTERNAL && !t, "%s: %s", bad[i], zbar_code_name(c));
+        zbar_client_free(z);
+        fs_stop(s);
+    }
+}
+
+/* A reply of 16MB is taken; one byte more is refused. */
+static void test_big_replies_are_refused(void) {
+    size_t most = 16 * 1024 * 1024;
+    for (size_t n = most; n <= most + 1; n++) {
+        char *big = malloc(n + 1);
+        memset(big, ' ', n);
+        big[0] = '{';
+        big[n - 1] = '}';
+        big[n] = '\0';
+        fakeserver *s = fs_start(reply_json, big);
+        zbar_client *z = client(s, NULL);
+        zbar_error err;
+        bool allowed;
+        zbar_code c = zbar_check(z, NULL, &ALICE_EDITS, &allowed, &err);
+        CHECK(c == (n == most ? ZBAR_OK : ZBAR_INTERNAL), "a %zu-byte reply: %s %s", n, zbar_code_name(c), err.message);
+        zbar_client_free(z);
+        fs_stop(s);
+        free(big);
+    }
+}
+
+/* libcurl adds Expect: 100-continue to a body over 1MB, then waits up to 1s
+ * for an answer the server may never send; the client turns it off. */
+static void test_big_writes_send_no_expect(void) {
+    fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"t\"}");
+    zbar_client *z = client(s, NULL);
+    size_t n = 1100 * 1024;
+    char *id = malloc(n + 1);
+    memset(id, 'a', n);
+    id[n] = '\0';
+    zbar_relationship big = {{"document", "readme"}, "editor", {"user", id, NULL}};
+    zbar_token tok;
+    zbar_error err;
+    int64_t start = zbar_now_ms();
+    CHECK(zbar_grant(z, NULL, &big, 1, &tok, &err) == ZBAR_OK, "%s", err.message);
+    int64_t ms = elapsed_since(start);
+    char *expect = fs_header(s, 0, "Expect");
+    CHECK(!expect, "a %zu-byte write sent Expect: %s", n, expect);
+    CHECK(ms < 900, "a %zu-byte write took %lldms", n, (long long)ms);
+    free(expect);
+    free(id);
+    zbar_client_free(z);
+    fs_stop(s);
+}
+
+typedef struct worker {
+    zbar_client *z;
+    int ok;
+} worker;
+
+static void *checks(void *arg) {
+    worker *w = arg;
+    for (int i = 0; i < 25; i++) {
+        zbar_error err;
+        bool allowed;
+        w->ok += zbar_check(w->z, NULL, &ALICE_EDITS, &allowed, &err) == ZBAR_OK && allowed;
+    }
+    return NULL;
+}
+
+/* Threads share a client: with 8, the pool's size, reads reuse
+ * connections; with 16, handles come back to a full pool. */
+static void test_threads_share_a_client(void) {
+    for (int n = 8; n <= 16; n += 8) {
+        fakeserver *s = fs_start(reply_json_keep, "{\"result\":\"RESULT_HAS_PERMISSION\"}");
+        zbar_client *z = client(s, NULL);
+        pthread_t t[16];
+        worker w[16];
+        for (int i = 0; i < n; i++) {
+            w[i] = (worker){z, 0};
+            pthread_create(&t[i], NULL, checks, &w[i]);
+        }
+        int ok = 0;
+        for (int i = 0; i < n; i++) {
+            pthread_join(t[i], NULL);
+            ok += w[i].ok;
+        }
+        CHECK(ok == 25 * n, "%d of %d checks on %d threads passed", ok, 25 * n, n);
+        CHECK(n > 8 || fs_connections(s) <= 16, "200 reads on 8 threads made %d connections", fs_connections(s));
+        zbar_client_free(z);
+        fs_stop(s);
+    }
+}
+
+static void test_code_names(void) {
+    CHECK(strcmp(zbar_code_name(ZBAR_FAILED_PRECONDITION), "failed_precondition") == 0, "%s",
+          zbar_code_name(ZBAR_FAILED_PRECONDITION));
+    CHECK(strcmp(zbar_code_name(ZBAR_UNAUTHENTICATED), "unauthenticated") == 0, "%s", zbar_code_name(ZBAR_UNAUTHENTICATED));
+    CHECK(strcmp(zbar_code_name((zbar_code)99), "unknown") == 0, "%s", zbar_code_name((zbar_code)99));
+}
+
+static void test_decode(void) {
+    cJSON *m;
+    zbar_error err;
+    CHECK(zbar__decode(200, "application/json; charset=utf-8", NULL, NULL, "{}", 2, &m, &err) == ZBAR_OK, "%s", err.message);
+    cJSON_Delete(m);
+    CHECK(zbar__decode(200, "application/jsonx", NULL, NULL, "{}", 2, &m, &err) == ZBAR_UNKNOWN, "%s", err.message);
+    CHECK(zbar__decode(200, "application/json", NULL, NULL, "[1]", 3, &m, &err) == ZBAR_INTERNAL, "%s", err.message);
+    CHECK(zbar__decode(200, "application/json", NULL, NULL, "{\"a\":", 5, &m, &err) == ZBAR_INTERNAL, "%s", err.message);
+    CHECK(zbar__decode(409, "application/json", "r", NULL, "{\"code\":\"aborted\"}", 18, &m, &err) == ZBAR_ABORTED &&
+              strcmp(err.reason, "r") == 0 && !m,
+          "%s", err.message);
+}
+
+int main(void) {
+    struct {
+        const char *name;
+        void (*fn)(void);
+    } tests[] = {
+#define T(f) {#f, f}
+        T(test_libcurl_needs_async_dns_and_thread_safety),
+        T(test_bad_urls),
+        T(test_url_forms),
+        T(test_bad_keys),
+        T(test_headers_and_body),
+        T(test_the_timeout_header_is_what_is_left),
+        T(test_consistency),
+        T(test_deny_unless_explicit),
+        T(test_nuls_in_replies_are_refused),
+        T(test_check_all),
+        T(test_http_errors),
+        T(test_shared_denials),
+        T(test_request_id),
+        T(test_never_sent_writes_are_retried),
+        T(test_sent_writes_are_not_retried),
+        T(test_writes_never_reuse_a_connection),
+        T(test_reads_reuse_connections),
+        T(test_the_timeout_bounds_the_call),
+        T(test_retries_stop_at_the_deadline),
+        T(test_a_dripping_reply_ends_at_the_timeout),
+        T(test_a_slow_dial_ends_at_the_timeout),
+        T(test_a_slow_lookup_ends_at_the_timeout),
+        T(test_a_very_long_timeout_works),
+        T(test_waits_never_pass_the_deadline),
+        T(test_an_expired_deadline_sends_nothing),
+        T(test_pages_end_after_an_error),
+        T(test_lookups),
+        T(test_a_repeated_cursor_ends_the_read),
+        T(test_write_body),
+        T(test_nulls_are_invalid),
+        T(test_schema_calls),
+        T(test_schema_results_are_read_strictly),
+        T(test_options),
+        T(test_explanations),
+        T(test_big_explanations),
+        T(test_trees),
+        T(test_big_replies_are_refused),
+        T(test_big_writes_send_no_expect),
+        T(test_threads_share_a_client),
+        T(test_code_names),
+        T(test_decode),
+#undef T
+    };
+    int failed = 0;
+    for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
+        current = tests[i].name;
+        int before = failures;
+        tests[i].fn();
+        printf("%s %s\n", failures == before ? "ok  " : "FAIL", tests[i].name);
+        failed += failures != before;
+    }
+    printf("%zu tests, %d failed\n", sizeof tests / sizeof tests[0], failed);
+    return failed ? 1 : 0;
+}

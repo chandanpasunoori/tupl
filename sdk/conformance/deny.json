@@ -1,0 +1,45 @@
+{
+  "about": "Check replies every SDK must deny. A check is allowed only when the result is exactly RESULT_HAS_PERMISSION; the allowed field is never read. Each body is sent as a 200 labelled application/json, to a check, which must return false or fail, and never return true. A result with \\u0000 inside reads as RESULT_HAS_PERMISSION wherever strings stop at a NUL, as in C: there such a reply is refused. A raw NUL byte can't be written here for every SDK to read (cJSON stops at it), so C tests that form on its own; the other SDKs' JSON parsers reject it.",
+  "replies": [
+    {
+      "name": "RESULT_UNSPECIFIED, with allowed: true",
+      "body": "{\"result\":\"RESULT_UNSPECIFIED\",\"allowed\":true}"
+    },
+    {
+      "name": "RESULT_NO_PERMISSION, with allowed: true",
+      "body": "{\"result\":\"RESULT_NO_PERMISSION\",\"allowed\":true}"
+    },
+    {
+      "name": "RESULT_CONDITIONAL, with allowed: true",
+      "body": "{\"result\":\"RESULT_CONDITIONAL\",\"allowed\":true}"
+    },
+    {
+      "name": "a result the SDK doesn't know",
+      "body": "{\"result\":\"RESULT_SOMETHING_NEW\",\"allowed\":true}"
+    },
+    {
+      "name": "no result, with allowed: true",
+      "body": "{\"allowed\":true}"
+    },
+    {
+      "name": "an empty reply",
+      "body": "{}"
+    },
+    {
+      "name": "the name in lower case",
+      "body": "{\"result\":\"result_has_permission\"}"
+    },
+    {
+      "name": "the name with a space after it",
+      "body": "{\"result\":\"RESULT_HAS_PERMISSION \"}"
+    },
+    {
+      "name": "the name as an array",
+      "body": "{\"result\":[\"RESULT_HAS_PERMISSION\"]}"
+    },
+    {
+      "name": "the name with \\u0000 and more after it",
+      "body": "{\"result\":\"RESULT_HAS_PERMISSION\\u0000x\"}"
+    }
+  ]
+}

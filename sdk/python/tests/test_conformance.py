@@ -1,0 +1,168 @@
+"""The SDK conformance cases (sdk/conformance/cases) against a real server,
+for the sync client and the async one. See sdk/conformance/README.md."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pytest
+
+import zbar
+from zbar import ZbarError
+
+from .conftest import CONFORMANCE
+
+CASES = sorted((CONFORMANCE / "cases").glob("*.json"))
+
+
+def parse_object(s: str) -> zbar.ObjectRef:
+    t, sep, i = s.partition(":")
+    if not sep:
+        raise ValueError(f"object {s}: no ':'")
+    return zbar.ObjectRef(t, i)
+
+
+def parse_subject(s: str) -> zbar.Subject:
+    # Split like the Go parser: the first ':', then '#' (never in ids).
+    o = parse_object(s)
+    i, _, rel = o.id.partition("#")
+    return zbar.Subject(o.type, i, rel)
+
+
+def parse_relationship(s: str) -> zbar.Relationship:
+    # '@' may appear in a subject id, but not before the relation ends.
+    at = s.index("@", s.index("#"))
+    res, _, rel = s[:at].partition("#")
+    return zbar.Relationship(parse_object(res), rel, parse_subject(s[at + 1 :]))
+
+
+def filter_of(f: dict[str, Any]) -> zbar.Filter:
+    sub = None
+    if "subject" in f:
+        s = f["subject"]
+        sub = zbar.SubjectFilter(s["type"], s.get("id", ""), s.get("relation"), s.get("non_wildcard", False))
+    return zbar.Filter(f.get("resource_type", ""), f.get("resource_id", ""), f.get("relation", ""), sub)
+
+
+def check_of(x: dict[str, Any]) -> zbar.CheckRequest:
+    res = parse_object(x["resource"])
+    return parse_subject(x["subject"]).can(x["permission"]).on(res.type, res.id)
+
+
+def call(z: Any, s: dict[str, Any], kw: dict[str, Any]) -> tuple[Any, str]:
+    op = s["op"]
+    if op == "check":
+        return z.check(check_of(s), **kw), ""
+    if op == "check_all":
+        return z.check_all([check_of(x) for x in s["checks"]], **kw), ""
+    if op == "explain":
+        allowed, exp = z.explain(check_of(s), **kw)
+        found: set[str] = set()
+
+        def walk(e: zbar.Explanation | None) -> None:
+            if e is None:
+                return
+            if e.relationship:
+                found.add(e.relationship)
+            for c in e.children:
+                walk(c)
+
+        walk(exp)
+        for rel in s.get("relationships", []):
+            if rel not in found:
+                raise AssertionError(f"the explanation doesn't show {rel}; it shows {sorted(found)}")
+        return allowed, ""
+    if op in ("grant", "revoke"):
+        rels = [parse_relationship(r) for r in s["relationships"]]
+        return None, (z.grant if op == "grant" else z.revoke)(*rels, **kw)
+    if op == "write":
+        ops: list[zbar.WriteOp] = []
+        for key, make in (("touch", zbar.touch), ("create", zbar.create), ("delete", zbar.delete)):
+            if s.get(key):
+                ops.append(make(*[parse_relationship(r) for r in s[key]]))
+        for key, cond in (
+            ("require", zbar.require),
+            ("forbid", zbar.forbid),
+            ("ensure", zbar.ensure),
+            ("ensure_none", zbar.ensure_none),
+        ):
+            ops.extend(cond(filter_of(f)) for f in s.get(key, []))
+        return None, z.write(*ops, **kw)
+    if op == "read":
+        return [str(r) for r in z.read(filter_of(s["filter"]), **kw)], ""
+    if op == "lookup":
+        return list(z.lookup(parse_subject(s["subject"]).can(s["permission"]).all(s["resource_type"]), **kw)), ""
+    if op == "lookup_subjects":
+        res = parse_object(s["resource"])
+        return [
+            str(x)
+            for x in z.lookup_subjects(zbar.subjects(s["subject_type"]).can(s["permission"]).on(res.type, res.id), **kw)
+        ], ""
+    if op == "expand":
+        res = parse_object(s["resource"])
+        tree = z.expand(res.type, res.id, s["relation"], **kw)
+        subs: set[str] = set()
+
+        def walk_tree(n: zbar.Tree) -> None:
+            subs.update(str(x) for x in n.subjects)
+            for c in n.children:
+                walk_tree(c)
+
+        walk_tree(tree)
+        return sorted(subs), ""
+    if op == "read_schema":
+        return z.read_schema(**kw)
+    if op == "write_schema":
+        r = z.write_schema(s["schema"], force=s.get("force", False), dry_run=s.get("dry_run", False), **kw)
+        return {"orphans": sum(o.count for o in r.orphans), "warnings": len(r.warnings)}, r.token
+    raise AssertionError(f"unknown op {op}")
+
+
+def run_case(path: str, case: dict[str, Any], make: Any) -> None:
+    tokens: dict[str, str] = {}
+    admin = make("admin", 0)
+    if case.get("schema"):
+        tokens["schema"] = admin.write_schema(case["schema"]).token
+    if case.get("relationships"):
+        tokens["setup"] = admin.grant(*[parse_relationship(r) for r in case["relationships"]])
+
+    def consistency(s: str) -> zbar.Consistency:
+        mode, _, tok = s.partition(":")
+        if tok.startswith("$"):
+            tok = tokens[tok[1:]]
+        if mode in ("", "full"):
+            return zbar.full()
+        if mode == "latest":
+            return zbar.latest()
+        return {"at_least": zbar.at_least, "exact": zbar.exact}[mode](tok)
+
+    for i, s in enumerate(case["steps"]):
+        where = f"{path} step {i} ({s['op']})"
+        z = make(s.get("key", "admin"), s.get("page_size", 0)).using(consistency(s.get("consistency", "")))
+        kw = {"deadline": time.time() - 1} if s.get("expired_deadline") else {}
+        try:
+            got, tok = call(z, s, kw)
+        except ZbarError as e:
+            if not s.get("error"):
+                raise AssertionError(f"{where}: {e}") from e
+            assert e.code == s["error"], f"{where}: {e}"
+            if s.get("reason"):
+                assert e.reason == s["reason"], f"{where}: reason of {e}"
+            continue
+        assert not s.get("error"), f"{where}: got {got!r}; want error {s['error']}"
+        if s.get("save"):
+            tokens[s["save"]] = tok
+        want = s.get("want", case.get("schema") if s["op"] == "read_schema" else None)
+        if want is not None or "want" in s:
+            assert json.loads(json.dumps(got)) == want, f"{where}: got {got!r}; want {want!r}"
+
+
+@pytest.mark.parametrize("path", CASES, ids=[p.name for p in CASES])
+def test_conformance(path: Any, start: Any, make: Any) -> None:
+    case = json.loads(path.read_text())
+    if why := case.get("skip", {}).get("remote"):
+        pytest.skip(why)
+    server = start({**case.get("server", {}), **case.get("limits", {})})
+    run_case(path.name, case, lambda key, n: make(server.url, server.keys[key], page_size=n))

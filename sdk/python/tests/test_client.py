@@ -1,0 +1,783 @@
+"""The client against fake transports and real sockets. Every test runs for
+the sync client and the async one (the make fixture)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import pprint
+import socket
+import threading
+import time
+import traceback
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+
+import zbar
+from zbar import ZbarError
+
+from .conftest import CONFORMANCE
+
+KEY = "zbar_THISKEYMUSTNEVERBEPRINTED"
+ALICE_EDITS = zbar.user("alice").can("edit").on("document", "readme")
+REL = zbar.user("a").as_("owner").on("document", "x")
+
+
+class Fake:
+    """A transport that answers each request from reply(n, path, body) and
+    records it. reply may raise, as a failing connection does."""
+
+    def __init__(self, reply: Callable[[int, str, dict[str, Any]], httpx.Response]) -> None:
+        self.requests: list[httpx.Request] = []
+        self.transport = httpx.MockTransport(self._handle)
+        self._reply = reply
+        self._lock = threading.Lock()
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        with self._lock:
+            self.requests.append(request)
+            n = len(self.requests)
+        return self._reply(n, request.url.path, json.loads(request.content or b"{}"))
+
+
+def reply(body: Any = None, status: int = 200, headers: dict[str, str] | None = None) -> httpx.Response:
+    return httpx.Response(status, json=body if body is not None else {}, headers=headers)
+
+
+# A response object can be sent once, so these make a new one each time.
+def UNAVAILABLE() -> httpx.Response:
+    return reply({"code": "unavailable", "message": "down"}, 503)
+
+
+def ABORTED() -> httpx.Response:
+    return reply({"code": "aborted", "message": "schema changed"}, 409, {"Zbar-Error-Reason": "schema_changed"})
+
+
+def OK() -> httpx.Response:
+    return reply(
+        {"result": "RESULT_HAS_PERMISSION", "results": [{"result": "RESULT_HAS_PERMISSION"}], "writtenAt": "tok"}
+    )
+
+
+def client(make: Any, fake: Fake, **kw: Any) -> Any:
+    return make("http://zbar.test", KEY, transport=fake.transport, retry_backoff=0.001, **kw)
+
+
+@pytest.mark.parametrize(
+    "result", ["RESULT_UNSPECIFIED", "RESULT_CONDITIONAL", "RESULT_NO_PERMISSION", "RESULT_SURPRISE", 7, None]
+)
+def test_deny_unless_explicit(make: Any, result: Any) -> None:
+    """Only RESULT_HAS_PERMISSION allows, whatever allowed says: an unknown
+    name, an unknown number and a missing result are denials."""
+
+    def answer(_n: int, path: str, _b: dict[str, Any]) -> httpx.Response:
+        item = {"allowed": True} if result is None else {"result": result, "allowed": True}
+        return reply({"results": [item, item]} if path.endswith("/BulkCheck") else item)
+
+    c = client(make, Fake(answer))
+    assert c.check(ALICE_EDITS) is False
+    assert c.explain(ALICE_EDITS)[0] is False
+    assert c.check_all([ALICE_EDITS, ALICE_EDITS]) == [False, False]
+
+
+def test_allowed(make: Any) -> None:
+    assert client(make, Fake(lambda *_: reply({"result": "RESULT_HAS_PERMISSION"}))).check(ALICE_EDITS) is True
+
+
+def closed_port() -> str:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return f"http://127.0.0.1:{port}"
+
+
+def test_key_never_printed(make: Any) -> None:
+    """The key appears in no printed form of a client, and in nothing an
+    error prints, its traceback's locals included."""
+    denied = Fake(lambda *_: reply({"code": "unauthenticated", "message": "no such key"}, 401))
+    c = client(make, denied)
+    printed = []
+    for v in (c, c.using(zbar.full()), {"holder": c}, [c]):
+        printed += [repr(v), str(v), f"{v!r} {v!s}", pprint.pformat(v), repr(getattr(v, "__dict__", None))]
+    real = c if isinstance(c, zbar.Client) else c._ac
+    printed.append(repr(vars(real)))
+
+    errors: list[ZbarError] = []
+    for call in (
+        lambda: c.check(ALICE_EDITS),
+        lambda: client(make, Fake(lambda *_: UNAVAILABLE())).grant(REL),
+        lambda: client(make, Fake(lambda *_: (_ for _ in ()).throw(httpx.ReadTimeout("slow")))).check(ALICE_EDITS),
+        lambda: c.check(ALICE_EDITS, deadline=time.time() - 1),
+        lambda: make(closed_port(), KEY, retry_backoff=0.001).check(ALICE_EDITS),
+    ):
+        with pytest.raises(ZbarError) as info:
+            call()
+        errors.append(info.value)
+    for e in errors:
+        printed += [str(e), repr(e), "".join(traceback.format_exception(e))]
+        printed += list(traceback.TracebackException(type(e), e, e.__traceback__, capture_locals=True).format())
+    for p in printed:
+        assert "THISKEY" not in p, f"the key is printed: {p}"
+    # It is sent, though.
+    assert denied.requests[0].headers["authorization"] == f"Bearer {KEY}"
+
+
+def refused(_n: int, _p: str, _b: dict[str, Any]) -> httpx.Response:
+    raise httpx.ConnectError("[Errno 61] Connection refused")
+
+
+WRITES: dict[str, Callable[[Any], Any]] = {
+    "touch": lambda c: c.grant(REL),
+    "delete": lambda c: c.revoke(REL),
+    "create": lambda c: c.write(zbar.create(REL)),
+    "require": lambda c: c.write(zbar.touch(REL), zbar.require(zbar.match("document", "x", "owner"))),
+    "forbid": lambda c: c.write(zbar.touch(REL), zbar.forbid(zbar.match("document", "x", "owner"))),
+    "ensure": lambda c: c.write(zbar.delete(REL), zbar.ensure(zbar.match("document", "x", "owner"))),
+    "schema": lambda c: c.write_schema("definition user {}"),
+}
+READS: dict[str, Callable[[Any], Any]] = {
+    "check": lambda c: c.check(ALICE_EDITS),
+    "check_all": lambda c: c.check_all([ALICE_EDITS]),
+}
+
+# (name, reply for the nth request, requests the server gets, whether the call succeeds)
+READ_OUTCOMES = [
+    ("recovers from unavailable", lambda n: UNAVAILABLE() if n <= 2 else OK(), 3, True),
+    ("gives up after 3", lambda n: UNAVAILABLE(), 3, False),
+    ("retries aborted", lambda n: ABORTED() if n <= 1 else OK(), 2, True),
+    ("retries a refused connection", "refuse", 1, True),
+    ("doesn't retry permission denied", lambda n: reply({"code": "permission_denied", "message": "no"}, 403), 1, False),
+]
+WRITE_OUTCOMES = [
+    # The server applied the write and the reply was lost: a retry could
+    # undo a revoke made in between.
+    ("isn't retried after an unknown outcome", lambda n: UNAVAILABLE(), 1, False),
+    ("is retried when never sent", "refuse", 1, True),
+    ("is retried after aborted for a schema change", lambda n: ABORTED() if n <= 1 else OK(), 2, True),
+    (
+        "isn't retried after an aborted without the reason",
+        lambda n: reply({"code": "aborted", "message": "x"}, 409),
+        1,
+        False,
+    ),
+]
+
+
+def run_outcome(make: Any, call: Callable[[Any], Any], outcome: Any, received: int, succeeds: bool) -> None:
+    sent = []
+
+    def answer(n: int, _p: str, _b: dict[str, Any]) -> httpx.Response:
+        if outcome == "refuse" and n <= 2:
+            refused(n, _p, _b)
+        sent.append(n)
+        return OK() if outcome == "refuse" else outcome(len(sent))
+
+    fake = Fake(answer)
+    try:
+        call(client(make, fake))
+        ok = True
+    except ZbarError:
+        ok = False
+    assert (len(sent), ok) == (received, succeeds)
+
+
+@pytest.mark.parametrize("name,outcome,received,succeeds", READ_OUTCOMES, ids=[o[0] for o in READ_OUTCOMES])
+@pytest.mark.parametrize("call", READS.values(), ids=READS.keys())
+def test_read_retries(make: Any, call: Any, name: str, outcome: Any, received: int, succeeds: bool) -> None:
+    run_outcome(make, call, outcome, received, succeeds)
+
+
+@pytest.mark.parametrize("name,outcome,received,succeeds", WRITE_OUTCOMES, ids=[o[0] for o in WRITE_OUTCOMES])
+@pytest.mark.parametrize("call", WRITES.values(), ids=WRITES.keys())
+def test_write_retries(make: Any, call: Any, name: str, outcome: Any, received: int, succeeds: bool) -> None:
+    run_outcome(make, call, outcome, received, succeeds)
+
+
+def test_retry_stops_at_deadline(make: Any) -> None:
+    c = make("http://zbar.test", KEY, transport=Fake(lambda *_: UNAVAILABLE()).transport, retry_backoff=2.0)
+    # The first wait is uniform up to 2s, so about 1 call in 20 sleeps less
+    # than the 100ms and tries again with almost no time left: then
+    # deadline_exceeded is as right as unavailable. What matters is the time,
+    # over five calls, as a wait slept anyway shows on most but not all.
+    for i in range(5):
+        start = time.time()
+        with pytest.raises(ZbarError) as info:
+            c.check(ALICE_EDITS, deadline=time.time() + 0.1)
+        assert info.value.code in ("unavailable", "deadline_exceeded")
+        assert time.time() - start < 0.3, f"call {i}"
+
+
+def test_timeout_header(make: Any) -> None:
+    """The server is told the time left."""
+    fake = Fake(lambda *_: reply({}))
+    client(make, fake, timeout=0.2).check(ALICE_EDITS)
+    ms = int(fake.requests[0].headers["connect-timeout-ms"])
+    assert 0 < ms <= 200
+    client(make, fake).check(ALICE_EDITS)
+    assert 9000 < int(fake.requests[1].headers["connect-timeout-ms"]) <= 10000
+
+
+def test_timeout_header_is_what_is_left(make: Any) -> None:
+    """Connect-Timeout-Ms is what is left: of a deadline sooner than the
+    timeout, and of the call on a retry."""
+    fake = Fake(lambda *_: reply({}))
+    client(make, fake).check(ALICE_EDITS, deadline=time.time() + 2)
+    assert 1000 < int(fake.requests[0].headers["connect-timeout-ms"]) <= 2000
+
+    def slow_then_ok(n: int, _p: str, _b: dict[str, Any]) -> httpx.Response:
+        if n == 1:
+            time.sleep(0.3)
+            return UNAVAILABLE()
+        return reply({})
+
+    retried = Fake(slow_then_ok)
+    client(make, retried, timeout=5).check(ALICE_EDITS)
+    first, second = (int(r.headers["connect-timeout-ms"]) for r in retried.requests)
+    assert 4500 < first <= 5000 and 0 < second <= 4700, (first, second)
+
+
+@pytest.mark.parametrize("timeout", [200 * 86400.0, float("inf"), 1e12])
+def test_a_very_long_timeout_works(make: Any, timeout: float) -> None:
+    """A timeout past what a timer holds, or past 10 digits of ms, works as a
+    long one: no header (as connect-go does), and no OverflowError."""
+    fake = Fake(lambda *_: reply({"result": "RESULT_HAS_PERMISSION"}))
+    assert client(make, fake, timeout=timeout).check(ALICE_EDITS) is True
+    assert "connect-timeout-ms" not in fake.requests[0].headers
+    assert client(make, fake, timeout=timeout).check(ALICE_EDITS, deadline=float("inf")) is True
+
+
+def test_nan_is_refused(make: Any) -> None:
+    fake = Fake(lambda *_: reply({}))
+    for kw in ({"timeout": float("nan")}, {"retry_backoff": float("nan")}):
+        with pytest.raises(ZbarError) as info:
+            make("http://zbar.test", KEY, transport=fake.transport, **kw)
+        assert (info.value.code, info.value.reason) == ("invalid_argument", "invalid"), kw
+    with pytest.raises(ZbarError) as info:
+        client(make, fake).check(ALICE_EDITS, deadline=float("nan"))
+    assert info.value.code == "invalid_argument"
+    assert fake.requests == []
+
+
+def test_a_repeated_cursor_ends_the_read() -> None:
+    """A server that answers with the cursor it was sent would page forever:
+    the read ends with internal. An empty page with a new cursor goes on.
+    (Both clients by hand: the make fixture's async wrapper collects a whole
+    read, so it would drop what came before the error.)"""
+
+    def answer(_n: int, _p: str, body: dict[str, Any]) -> httpx.Response:
+        if body["cursor"] == "":
+            return reply({"nextCursor": "a"})
+        if body["cursor"] == "a":
+            return reply({"resourceIds": ["x"], "nextCursor": "b"})
+        return reply({"resourceIds": ["y"], "nextCursor": "b"})
+
+    req = zbar.user("alice").can("view").all("document")
+    fake = Fake(answer)
+    got: list[str] = []
+    with zbar.Client("http://zbar.test", KEY, transport=fake.transport) as c, pytest.raises(ZbarError) as info:
+        for x in c.lookup(req):
+            got.append(x)
+            assert len(got) < 10
+    assert (got, info.value.code, len(fake.requests)) == (["x", "y"], "internal", 3)
+
+    async def run() -> tuple[list[str], str, int]:
+        afake = Fake(answer)
+        agot: list[str] = []
+        async with zbar.AsyncClient("http://zbar.test", KEY, transport=afake.transport) as c:
+            with pytest.raises(ZbarError) as ainfo:
+                async for x in c.lookup(req):
+                    agot.append(x)
+                    assert len(agot) < 10
+        return agot, ainfo.value.code, len(afake.requests)
+
+    assert asyncio.run(run()) == (["x", "y"], "internal", 3)
+
+
+def test_a_key_at_the_edges_is_sent_as_it_is(make: Any) -> None:
+    """A key holding both ends of the range, 0x21 and 0x7E, is sent as it is."""
+    fake = Fake(lambda *_: reply({}))
+    make("http://zbar.test", "zbar_!x~", transport=fake.transport).check(ALICE_EDITS)
+    assert fake.requests[0].headers["authorization"] == "Bearer zbar_!x~"
+
+
+def test_trailing_slash_is_trimmed(make: Any) -> None:
+    """A trailing slash is trimmed, not doubled before the path."""
+    fake = Fake(lambda *_: reply({}))
+    make("http://zbar.test/", KEY, transport=fake.transport).check(ALICE_EDITS)
+    assert fake.requests[0].url.path == "/zbar.v1.PermissionsService/Check"
+
+
+def test_expired_deadline_isnt_sent(make: Any) -> None:
+    fake = Fake(lambda *_: reply({}))
+    with pytest.raises(ZbarError) as info:
+        client(make, fake).check(ALICE_EDITS, deadline=time.time() - 1)
+    assert info.value.code == "deadline_exceeded"
+    assert fake.requests == []
+
+
+def test_user_agent(make: Any) -> None:
+    fake = Fake(lambda *_: reply({}))
+    client(make, fake).check(ALICE_EDITS)
+    assert fake.requests[0].headers["user-agent"] == f"zbar-python/{zbar.__version__}"
+
+
+def test_error_fields(make: Any) -> None:
+    fake = Fake(
+        lambda *_: reply(
+            {"code": "failed_precondition", "message": "no schema"},
+            400,
+            {"Zbar-Error-Reason": "no_schema", "Zbar-Request-Id": "R1"},
+        )
+    )
+    with pytest.raises(ZbarError) as info:
+        client(make, fake).check(ALICE_EDITS)
+    e = info.value
+    assert (e.code, e.reason, e.request_id) == ("failed_precondition", "no_schema", "R1")
+    assert "R1" in str(e)
+    item = Fake(
+        lambda *_: reply({"results": [{"error": {"code": "invalid_argument", "message": "bad", "reason": "invalid"}}]})
+    )
+    with pytest.raises(ZbarError) as info:
+        client(make, item).check_all([ALICE_EDITS])
+    assert (info.value.code, info.value.reason) == ("invalid_argument", "invalid")
+
+
+def test_short_bulk_reply(make: Any) -> None:
+    fake = Fake(lambda *_: reply({"results": [{"result": "RESULT_HAS_PERMISSION"}]}))
+    with pytest.raises(ZbarError) as info:
+        client(make, fake).check_all([ALICE_EDITS, ALICE_EDITS])
+    assert info.value.code == "internal"
+
+
+BAD_INPUTS: dict[str, Callable[[Any], Any]] = {
+    # Each of these, from a caller without types, would otherwise be ignored.
+    "an unknown op kind drops a revoke": lambda c: c.write(zbar.touch(REL), zbar.WriteOp("remove", (REL,))),
+    "a misspelled filter field widens a condition": lambda c: c.write(
+        zbar.touch(REL), zbar.require({"resource_type": "document", "resource_ID": "x", "relation": "owner"})
+    ),
+    "an unknown field in a filter's subject": lambda c: c.read(
+        {"resource_type": "document", "subject": {"type": "user", "ID": "a"}}
+    ),
+    "an unknown field in a relationship": lambda c: c.grant(
+        {
+            "resource": {"type": "d", "id": "x"},
+            "relation": "owner",
+            "subject": {"type": "user", "id": "a"},
+            "caveat": "x",
+        }
+    ),
+    "an unknown field in a relationship's subject": lambda c: c.grant(
+        {
+            "resource": {"type": "d", "id": "x"},
+            "relation": "owner",
+            "subject": {"type": "user", "id": "a", "relaton": "m"},
+        }
+    ),
+    "a missing resource id": lambda c: c.grant(
+        {"resource": {"type": "d"}, "relation": "owner", "subject": {"type": "user", "id": "a"}}
+    ),
+    "a number for an id": lambda c: c.grant(zbar.Relationship(zbar.ObjectRef("d", 1), "owner", zbar.user("a"))),  # type: ignore[arg-type]
+    "an unknown field in a check": lambda c: c.check(
+        {
+            "resource": {"type": "d", "id": "x"},
+            "permission": "view",
+            "subject": {"type": "user", "id": "a"},
+            "explain": True,
+        }
+    ),
+    "a check that isn't one": lambda c: c.check("document:readme#view@user:alice"),
+    "an unknown consistency mode reads at latest": lambda c: c.using(zbar.Consistency("Exact", "t")),
+    "a consistency dict with an unknown field": lambda c: c.using({"mode": "exact", "tok": "t"}),
+    "a consistency without its token": lambda c: c.using(zbar.Consistency("at_least")),
+    "an unknown field in a lookup": lambda c: c.lookup(
+        {"resource_type": "d", "permission": "view", "subject": {"type": "user", "id": "a"}, "limit": 2}
+    ),
+    "a filter that isn't one": lambda c: c.read("document"),
+    "a deadline that isn't a time": lambda c: c.check(ALICE_EDITS, deadline="soon"),
+}
+
+
+@pytest.mark.parametrize("call", BAD_INPUTS.values(), ids=BAD_INPUTS.keys())
+def test_inputs_are_checked(make: Any, call: Callable[[Any], Any]) -> None:
+    fake = Fake(lambda *_: OK())
+    c = client(make, fake)
+    with pytest.raises(ZbarError) as info:
+        r = call(c)
+        if isinstance(r, list):
+            list(r)
+    assert (info.value.code, info.value.reason) == ("invalid_argument", "invalid"), str(info.value)
+    assert fake.requests == [], "nothing is sent"
+
+
+def test_good_dict_inputs_pass(make: Any) -> None:
+    fake = Fake(lambda *_: OK())
+    c = client(make, fake)
+    c.write(zbar.touch(REL), zbar.ensure({"resource_type": "document", "resource_id": "x", "relation": "owner"}))
+    c.using({"mode": "at_least", "token": "t"}).check(
+        {"resource": {"type": "d", "id": "x"}, "permission": "view", "subject": {"type": "user", "id": "a"}}
+    )
+    assert len(fake.requests) == 2
+    assert json.loads(fake.requests[0].content)["postconditions"][0]["filter"] == {
+        "resourceType": "document",
+        "resourceId": "x",
+        "relation": "owner",
+    }
+
+
+def test_client_options_are_checked() -> None:
+    with pytest.raises(TypeError):
+        zbar.Client("http://zbar.test", timout=5)  # type: ignore[call-arg]
+    for bad in ({"timeout": "5"}, {"timeout": 0}, {"page_size": -1}, {"retry_backoff": True}):
+        with pytest.raises(ZbarError):
+            zbar.Client("http://zbar.test", **bad)
+
+
+TABLE = json.loads((CONFORMANCE / "http-errors.json").read_text())["replies"]
+
+
+@pytest.mark.parametrize("row", TABLE, ids=[r["name"] for r in TABLE])
+def test_http_errors(make: Any, row: dict[str, Any]) -> None:
+    """The replies every SDK must read the same way (sdk/conformance/http-errors.json)."""
+    for what, sends, call in (
+        ("a write", row["write_sends"], WRITES["touch"]),
+        ("a read", row["read_sends"], READS["check"]),
+    ):
+        fake = Fake(lambda *_: httpx.Response(row["status"], headers=row["headers"], content=row["body"].encode()))
+        with pytest.raises(ZbarError) as info:
+            call(client(make, fake))
+        e = info.value
+        assert (e.code, e.reason, len(fake.requests)) == (row["code"], row["reason"], sends), f"{what}: {e}"
+
+
+DENIALS = json.loads((CONFORMANCE / "deny.json").read_text())["replies"]
+
+
+@pytest.mark.parametrize("row", DENIALS, ids=[r["name"] for r in DENIALS])
+def test_shared_denials(make: Any, row: dict[str, Any]) -> None:
+    """The replies every SDK must deny (sdk/conformance/deny.json): a check
+    returns false or fails, and is never allowed."""
+    assert len(DENIALS) >= 10
+    fake = Fake(
+        lambda *_: httpx.Response(200, headers={"Content-Type": "application/json"}, content=row["body"].encode())
+    )
+    try:
+        allowed = client(make, fake).check(ALICE_EDITS)
+    except ZbarError:
+        allowed = False
+    assert allowed is False
+
+
+class Raw:
+    """A TCP server that reads one HTTP request per connection, counts it,
+    then does what answer says with the socket."""
+
+    def __init__(self, answer: Callable[[socket.socket], None]) -> None:
+        self.requests = 0
+        self._sock = socket.socket()
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen()
+        self.url = f"http://127.0.0.1:{self._sock.getsockname()[1]}"
+        self._answer = answer
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                conn, _ = self._sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._one, args=(conn,), daemon=True).start()
+
+    def _one(self, conn: socket.socket) -> None:
+        with conn:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    return
+                data += chunk
+            head, _, body = data.partition(b"\r\n\r\n")
+            length = next(
+                (
+                    int(line.split(b":")[1])
+                    for line in head.split(b"\r\n")
+                    if line.lower().startswith(b"content-length")
+                ),
+                0,
+            )
+            while len(body) < length:
+                body += conn.recv(65536)
+            self.requests += 1
+            self._answer(conn)
+
+    def close(self) -> None:
+        self._sock.close()
+
+
+def hang_up(_conn: socket.socket) -> None:
+    pass
+
+
+def cut_off(conn: socket.socket) -> None:
+    conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"writ')
+
+
+def test_closed_port_is_retried(make: Any) -> None:
+    """A write to a closed port was never sent, so it is sent 3 times."""
+    attempts = []
+    sync_t, async_t = httpx.HTTPTransport(), httpx.AsyncHTTPTransport()
+
+    class Count(httpx.BaseTransport, httpx.AsyncBaseTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            attempts.append(1)
+            return sync_t.handle_request(request)
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            attempts.append(1)
+            return await async_t.handle_async_request(request)
+
+    c = make(closed_port(), KEY, transport=Count(), retry_backoff=0.001)
+    with pytest.raises(ZbarError) as info:
+        c.grant(REL)
+    assert (info.value.code, len(attempts)) == ("unavailable", 3)
+
+
+@pytest.mark.parametrize(
+    "answer", [hang_up, cut_off], ids=["reads the request and hangs up", "cuts the reply off after its headers"]
+)
+def test_real_sockets(make: Any, answer: Callable[[socket.socket], None]) -> None:
+    """A write that reached the server isn't retried; a read is."""
+    for call, want in ((WRITES["touch"], 1), (READS["check"], 3)):
+        server = Raw(answer)
+        try:
+            with pytest.raises(ZbarError) as info:
+                call(make(server.url, KEY, retry_backoff=0.001))
+            assert (info.value.code, server.requests) == ("unavailable", want)
+        finally:
+            server.close()
+
+
+def drip(head: bytes, tail: bytes) -> Callable[[socket.socket], None]:
+    """Sends head at once, then tail one byte every 0.2s, as a slow server or
+    a broken proxy might."""
+
+    def answer(conn: socket.socket) -> None:
+        conn.sendall(head)
+        for b in tail:
+            time.sleep(0.2)
+            try:
+                conn.sendall(bytes([b]))
+            except OSError:
+                return
+
+    return answer
+
+
+DRIPS = {
+    "the body": drip(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 60\r\n\r\n",
+        b'{"result": "RESULT_HAS_PERMISSION"' + b" " * 25 + b"}",
+    ),
+    "the headers": drip(b"HTTP/1.1 200 OK\r\n", b"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"),
+}
+
+
+@pytest.mark.parametrize("answer", DRIPS.values(), ids=DRIPS.keys())
+def test_deadline_holds_against_a_slow_reply(make: Any, answer: Callable[[socket.socket], None]) -> None:
+    """The timeout bounds the whole call, not each read: a reply that keeps
+    coming, a byte at a time, still ends at the deadline."""
+    server = Raw(answer)
+    try:
+        start = time.monotonic()
+        with pytest.raises(ZbarError) as info:
+            make(server.url, KEY, timeout=0.5).check(ALICE_EDITS)
+        took = time.monotonic() - start
+        assert info.value.code == "deadline_exceeded", str(info.value)
+        assert took < 0.8, f"took {took:.2f}s for a 0.5s timeout"
+    finally:
+        server.close()
+
+
+def test_nothing_is_sent_after_the_deadline(make: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A connect slower than the timeout: the call ends at the deadline, and
+    the request isn't sent later, when the caller has already been told it
+    failed. For the sync client, a slow socket.getaddrinfo, which httpx's
+    connect timeout doesn't bound; for both, a transport that waits before
+    it connects."""
+    real = socket.getaddrinfo
+
+    def slow_lookup(host: Any, *a: Any, **k: Any) -> Any:
+        if host == "slow.zbar.test":
+            time.sleep(0.8)
+            return real("127.0.0.1", *a, **k)
+        return real(host, *a, **k)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow_lookup)
+    sync_t, async_t = httpx.HTTPTransport(), httpx.AsyncHTTPTransport()
+
+    class Slow(httpx.BaseTransport, httpx.AsyncBaseTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            time.sleep(0.8)
+            return sync_t.handle_request(request)
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(0.8)
+            return await async_t.handle_async_request(request)
+
+    reply = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+    is_sync = isinstance(make("http://x"), zbar.Client)
+    variants = [("a slow transport", "127.0.0.1", Slow())] + (
+        [("a slow lookup", "slow.zbar.test", None)] if is_sync else []
+    )
+    for name, host, transport in variants:
+        server = Raw(lambda conn: conn.sendall(reply))
+        try:
+            port = server.url.rsplit(":", 1)[1]
+            start = time.monotonic()
+            with pytest.raises(ZbarError) as info:
+                make(f"http://{host}:{port}", KEY, timeout=0.5, transport=transport).revoke(REL)
+            assert info.value.code == "deadline_exceeded", f"{name}: {info.value}"
+            assert time.monotonic() - start < 0.8, name
+            time.sleep(1.0)
+            assert server.requests == 0, f"{name}: the revoke was sent after its deadline"
+        finally:
+            server.close()
+
+
+def test_pages_end_after_an_error() -> None:
+    """A paged read ends after an error, so a loop that logs errors and goes
+    on doesn't send the same page forever."""
+    fake = Fake(lambda *_: reply({"code": "permission_denied", "message": "no"}, 403))
+    with zbar.Client("http://zbar.test", KEY, transport=fake.transport) as c:
+        it = c.read(zbar.match("document"))
+        with pytest.raises(ZbarError):
+            next(it)
+        assert next(it, "ended") == "ended"
+
+    async def run() -> None:
+        async with zbar.AsyncClient("http://zbar.test", KEY, transport=fake.transport) as c:
+            it = c.read(zbar.match("document"))
+            with pytest.raises(ZbarError):
+                await anext(it)
+            assert await anext(it, "ended") == "ended"
+
+    asyncio.run(run())
+    assert len(fake.requests) == 2, "one request each"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "localhost:8080",
+        "not a url",
+        "ftp://x",
+        "",
+        "http://",
+        "http://127.0.0.1:1?x=1",
+        "http://127.0.0.1:1#a",
+        "http://127.0.0.1:1/p?",
+        "http://zuser:zpass-123@127.0.0.1:1",
+        "http://zuser@127.0.0.1:1",
+        "http://@127.0.0.1:1",
+        "HTTPS://zuser:zpass-123@127.0.0.1:1/p?x",
+    ],
+)
+def test_bad_urls_are_refused(url: str) -> None:
+    """A bad URL is the caller's mistake: invalid_argument when the client is
+    built, never a retried unavailable. A user or password in it is shown
+    nowhere."""
+    for cls in (zbar.Client, zbar.AsyncClient):
+        with pytest.raises(ZbarError) as info:
+            cls(url, KEY)
+        assert (info.value.code, info.value.reason) == ("invalid_argument", "invalid"), f"{cls.__name__} {url!r}"
+        for p in (str(info.value), repr(info.value), "".join(traceback.format_exception(info.value))):
+            assert "zuser" not in p and "zpass" not in p, f"{url!r}: the credentials are printed: {p}"
+
+
+def test_url_forms() -> None:
+    """Schemes are case-insensitive, and a path prefix is fine."""
+    # An @ in the path isn't a user.
+    for url in ("HTTP://127.0.0.1:1", "http://127.0.0.1:1/prefix/", "http://127.0.0.1:1/at@path"):
+        zbar.Client(url).close()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "sekrit\nkey-456",
+        "sekrit\rkey-456",
+        "sekrit\x00key-456",
+        "sekritkey-456\n",
+        "sekrit\tkey-456",
+        "sekrit key-456",
+        "sekrit€key-456",
+        "sekritékey-456",
+        "sekrit\x7fkey-456",
+    ],
+)
+def test_bad_keys_are_refused(key: str) -> None:
+    """A key with a control character, as a key read from a file may end in a
+    newline, is refused at construction, and nothing shows any part of it."""
+    for cls in (zbar.Client, zbar.AsyncClient):
+        with pytest.raises(ZbarError) as info:
+            cls("http://zbar.test", key, transport=Fake(lambda *_: OK()).transport)
+        e = info.value
+        assert (e.code, e.reason) == ("invalid_argument", "invalid")
+        printed = [str(e), repr(e), "".join(traceback.format_exception(e))]
+        # The SDK's frames, with their locals; this test's own frame holds the key, as a caller's would.
+        tb = traceback.TracebackException(type(e), e, e.__traceback__, capture_locals=True)
+        printed += [f"{f.filename}:{f.lineno} {f.locals}" for f in tb.stack if f.filename != __file__]
+        assert any("_client.py" in p for p in printed), "the SDK's frames are in the traceback"
+        for p in printed:
+            assert "sekrit" not in p and "key-456" not in p, f"part of the key is printed: {p}"
+
+
+def test_construction_errors_dont_show_the_key() -> None:
+    """Any error from the constructor, a bad URL say, leaves no frame whose
+    locals show the (good) key."""
+    for cls in (zbar.Client, zbar.AsyncClient):
+        with pytest.raises(ZbarError) as info:
+            cls("ftp://x", KEY)
+        tb = traceback.TracebackException(type(info.value), info.value, info.value.__traceback__, capture_locals=True)
+        for f in tb.stack:
+            if f.filename != __file__:
+                assert "THISKEY" not in str(f.locals), f"{f.filename}:{f.lineno} {f.locals}"
+
+
+def test_timeouts_free_their_connections() -> None:
+    """A sync call that times out mid-reply frees its connection: three of
+    them fill a pool of three and the fourth call still works, and the slow
+    server sees each connection close."""
+    closed = []
+
+    def slow(conn: socket.socket) -> None:
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n")
+        try:
+            for _ in range(100):
+                time.sleep(0.1)
+                conn.sendall(b" ")
+        except OSError:
+            closed.append(time.monotonic())
+
+    fast_reply = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 35\r\n\r\n{"result": "RESULT_HAS_PERMISSION"}'
+    slow_server, fast_server = Raw(slow), Raw(lambda conn: conn.sendall(fast_reply))
+    pool = httpx.HTTPTransport(limits=httpx.Limits(max_connections=3))
+    try:
+        with zbar.Client(slow_server.url, KEY, timeout=0.5, transport=pool) as c:
+            for _ in range(3):
+                with pytest.raises(ZbarError) as info:
+                    c.check(ALICE_EDITS)
+                assert info.value.code == "deadline_exceeded"
+            deadline = time.monotonic() + 3
+            while len(closed) < 3 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert len(closed) == 3, f"the slow server saw {len(closed)} of 3 connections close"
+        with zbar.Client(fast_server.url, KEY, timeout=0.5, transport=pool) as c:
+            assert c.check(ALICE_EDITS) is True
+    finally:
+        slow_server.close()
+        fast_server.close()

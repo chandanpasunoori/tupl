@@ -569,8 +569,11 @@ func (x *BulkCheckResult) GetError() *ItemError {
 type ItemError struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A Connect error code, such as invalid_argument.
-	Code          string `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
-	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Code    string `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// Which error it is when a code covers several, as the Zbar-Error-Reason
+	// header says for a whole request.
+	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -615,6 +618,13 @@ func (x *ItemError) GetCode() string {
 func (x *ItemError) GetMessage() string {
 	if x != nil {
 		return x.Message
+	}
+	return ""
+}
+
+func (x *ItemError) GetReason() string {
+	if x != nil {
+		return x.Reason
 	}
 	return ""
 }
@@ -1168,10 +1178,11 @@ const file_zbar_v1_permissions_proto_rawDesc = "" +
 	"\x0fBulkCheckResult\x12'\n" +
 	"\x06result\x18\x01 \x01(\x0e2\x0f.zbar.v1.ResultR\x06result\x12\x18\n" +
 	"\aallowed\x18\x02 \x01(\bR\aallowed\x12(\n" +
-	"\x05error\x18\x03 \x01(\v2\x12.zbar.v1.ItemErrorR\x05error\"9\n" +
+	"\x05error\x18\x03 \x01(\v2\x12.zbar.v1.ItemErrorR\x05error\"Q\n" +
 	"\tItemError\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x93\x01\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x93\x01\n" +
 	"\rExpandRequest\x126\n" +
 	"\vconsistency\x18\x01 \x01(\v2\x14.zbar.v1.ConsistencyR\vconsistency\x12.\n" +
 	"\bresource\x18\x02 \x01(\v2\x12.zbar.v1.ObjectRefR\bresource\x12\x1a\n" +

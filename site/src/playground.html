@@ -1,0 +1,116 @@
+{{define "main"}}
+<div class="pg" data-playground>
+  <h1 class="visually-hidden">Playground</h1>
+  <div class="pg-bar">
+    <label class="field inline">Sample
+      <select data-sample aria-describedby="sample-note"></select>
+    </label>
+    <span id="sample-note" class="visually-hidden">Choosing a sample replaces the schema, relationships and assertions.</span>
+    <button type="button" class="button small" data-format>Format schema</button>
+    <button type="button" class="button small" data-import>Import YAML</button>
+    <input type="file" class="visually-hidden" data-import-file accept=".yaml,.yml" tabindex="-1" aria-hidden="true">
+    <button type="button" class="button small" data-export>Export YAML</button>
+    <button type="button" class="button small" data-share>Copy a share link</button>
+    <p class="pg-status" role="status" data-status>Loading the engine…</p>
+  </div>
+  <p class="pg-note" data-share-note hidden></p>
+
+  <div class="pg-grid">
+    <section class="pane pane-schema" aria-labelledby="schema-h">
+      <header class="pane-head"><h2 id="schema-h">Schema</h2><span class="pane-meta" data-meta="schema"></span></header>
+      <div class="editor" data-editor="schema" data-label="Schema"></div>
+      <ul class="problems" data-problems="schema"></ul>
+    </section>
+
+    <section class="pane pane-rels" aria-labelledby="rels-h">
+      <header class="pane-head">
+        <h2 id="rels-h">Relationships</h2>
+        <span class="pane-meta" data-meta="relationships"></span>
+        <div class="seg" role="tablist" aria-label="Relationships view">
+          <button type="button" role="tab" aria-selected="true" aria-controls="rels-text" id="rels-text-tab" data-rels-view="text">Text</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="rels-table" id="rels-table-tab" data-rels-view="table" tabindex="-1">Table</button>
+        </div>
+      </header>
+      <div id="rels-text" role="tabpanel" aria-labelledby="rels-text-tab" class="rels-text">
+        <div class="editor" data-editor="relationships" data-label="Relationships, one per line"></div>
+      </div>
+      <div id="rels-table" role="tabpanel" aria-labelledby="rels-table-tab" class="rels-table" hidden>
+        <form class="rel-add" data-rel-add>
+          <input class="mono" aria-label="Resource, like document:readme" placeholder="document:readme" list="dl-objects" data-add="resource" autocomplete="off" spellcheck="false">
+          <input class="mono" aria-label="Relation" placeholder="viewer" list="dl-relations" data-add="relation" autocomplete="off" spellcheck="false">
+          <input class="mono" aria-label="Subject, like user:bob" placeholder="user:bob" list="dl-subjects" data-add="subject" autocomplete="off" spellcheck="false">
+          <button type="submit" class="button small">Add</button>
+        </form>
+        <div class="table-scroll"><table>
+          <thead><tr><th scope="col">Resource</th><th scope="col">Relation</th><th scope="col">Subject</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
+          <tbody data-rel-rows></tbody>
+        </table></div>
+      </div>
+      <ul class="problems" data-problems="relationships"></ul>
+    </section>
+
+    <section class="pane pane-assert" aria-labelledby="assert-h">
+      <header class="pane-head"><h2 id="assert-h">Assertions</h2><span class="pane-meta" data-meta="assertions"></span></header>
+      <div class="editor" data-editor="assertions" data-label="Assertions: allowed or denied, then a relationship"></div>
+      <ul class="problems" data-problems="assertions"></ul>
+    </section>
+
+    <section class="pane pane-query" aria-labelledby="query-h">
+      <h2 id="query-h" class="visually-hidden">Questions</h2>
+      <div class="seg wide" role="tablist" aria-label="Question">
+        <button type="button" role="tab" aria-selected="true" aria-controls="q-check" id="q-check-tab" data-q="check">Check</button>
+        <button type="button" role="tab" aria-selected="false" aria-controls="q-expand" id="q-expand-tab" data-q="expand" tabindex="-1">Expand</button>
+        <button type="button" role="tab" aria-selected="false" aria-controls="q-lookup" id="q-lookup-tab" data-q="lookup" tabindex="-1">Lookup</button>
+      </div>
+
+      <div id="q-check" role="tabpanel" aria-labelledby="q-check-tab" class="q-panel">
+        <form class="q-form" data-check-form>
+          <label class="field">Resource<input class="mono" name="resource" list="dl-objects" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Permission<input class="mono" name="permission" list="dl-permissions" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Subject<input class="mono" name="subject" list="dl-subjects" autocomplete="off" spellcheck="false"></label>
+        </form>
+        <div class="verdict" data-verdict aria-live="polite"></div>
+        <div class="tree" data-explain></div>
+        <details class="as-text"><summary>The explanation as text</summary><pre class="code"><code data-explain-text></code></pre></details>
+      </div>
+
+      <div id="q-expand" role="tabpanel" aria-labelledby="q-expand-tab" class="q-panel" hidden>
+        <form class="q-form two" data-expand-form>
+          <label class="field">Object<input class="mono" name="object" list="dl-objects" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Relation or permission<input class="mono" name="relation" list="dl-expand" autocomplete="off" spellcheck="false"></label>
+        </form>
+        <p class="q-help">How the permission resolves on the object, every branch. Select a branch to fold it.</p>
+        <div class="tree" data-expand></div>
+      </div>
+
+      <div id="q-lookup" role="tabpanel" aria-labelledby="q-lookup-tab" class="q-panel" hidden>
+        <h3>Resources a subject can reach</h3>
+        <form class="q-form" data-lookup-form>
+          <label class="field">Resource type<input class="mono" name="type" list="dl-types" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Permission<input class="mono" name="permission" list="dl-lookup-permissions" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Subject<input class="mono" name="subject" list="dl-subjects" autocomplete="off" spellcheck="false"></label>
+        </form>
+        <ul class="found" data-lookup aria-live="polite"></ul>
+        <h3>Subjects that can reach a resource</h3>
+        <form class="q-form" data-subjects-form>
+          <label class="field">Resource<input class="mono" name="resource" list="dl-objects" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Permission<input class="mono" name="permission" list="dl-subject-permissions" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Subject type<input class="mono" name="type" list="dl-types" autocomplete="off" spellcheck="false"></label>
+        </form>
+        <ul class="found" data-subjects aria-live="polite"></ul>
+      </div>
+    </section>
+  </div>
+
+  <datalist id="dl-objects"></datalist>
+  <datalist id="dl-subjects"></datalist>
+  <datalist id="dl-types"></datalist>
+  <datalist id="dl-relations"></datalist>
+  <datalist id="dl-permissions"></datalist>
+  <datalist id="dl-expand"></datalist>
+  <datalist id="dl-lookup-permissions"></datalist>
+  <datalist id="dl-subject-permissions"></datalist>
+  <p class="pg-foot">Everything here runs in your browser: the engine is {{.Name}}’s own, compiled to WebAssembly. A share link holds the whole state after the <code>#</code>, which browsers never send to a server.</p>
+</div>
+<noscript><p class="wrap">The playground needs JavaScript and WebAssembly. It runs entirely in your browser.</p></noscript>
+{{end}}

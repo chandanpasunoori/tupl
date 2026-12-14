@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -243,5 +244,37 @@ func TestServeRefusesWithoutKeys(t *testing.T) {
 	}
 	if code := serve(context.Background(), []string{"--datastore", "nosuch:x"}, logs); code != 1 || !strings.Contains(logs.String(), "unknown datastore") {
 		t.Fatalf("unknown datastore: exit %d", code)
+	}
+}
+
+// --stop-when-closed stops the server when the descriptor's other end
+// closes. Logs go to a buffer here, so nothing but the flag can stop it.
+func TestServeStopsWhenClosed(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	logs := &lockedBuffer{}
+	done := make(chan int, 1)
+	go func() {
+		done <- serve(t.Context(), []string{"--insecure-no-auth", "--listen", "127.0.0.1:0", "--admin-listen", "127.0.0.1:0",
+			"--stop-when-closed", strconv.Itoa(int(r.Fd()))}, logs)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logs.String(), "zbar serving") {
+		if time.Now().After(deadline) {
+			t.Fatalf("server didn't start:\n%s", logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = w.Close()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, logs.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server is still up 5s after its --stop-when-closed descriptor closed")
 	}
 }

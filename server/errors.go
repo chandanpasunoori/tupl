@@ -10,11 +10,10 @@ import (
 
 	"example.com/zbar"
 	"example.com/zbar/datastore"
-	"example.com/zbar/eval"
 )
 
 // RequestIDHeader carries the id that ties a response to the server's logs.
-const RequestIDHeader = "Zbar-Request-Id"
+const RequestIDHeader = zbar.RequestIDHeader
 
 type requestIDKey struct{}
 
@@ -45,7 +44,6 @@ func (s *Server) toConnect(ctx context.Context, err error) error {
 	if errors.As(err, &ce) {
 		return ce
 	}
-	code := connect.CodeUnknown
 	switch {
 	// These two can wrap driver errors that name sockets and users, so
 	// their message is fixed.
@@ -54,25 +52,20 @@ func (s *Server) toConnect(ctx context.Context, err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the request's deadline passed"))
 	case errors.Is(err, errLimit):
-		code = connect.CodeResourceExhausted
-	case errors.Is(err, errBadToken), errors.Is(err, datastore.ErrInvalid):
-		code = connect.CodeInvalidArgument
-	case errors.Is(err, datastore.ErrAlreadyExists):
-		code = connect.CodeAlreadyExists
-	case errors.Is(err, datastore.ErrSchemaChanged):
-		code = connect.CodeAborted
-	case errors.Is(err, datastore.ErrPrecondition), errors.Is(err, datastore.ErrTooMany),
-		errors.Is(err, zbar.ErrNoSchema), errors.Is(err, zbar.ErrOrphans),
-		errors.Is(err, eval.ErrCycle), errors.Is(err, errFutureToken):
-		code = connect.CodeFailedPrecondition
-	case errors.Is(err, datastore.ErrRevisionUnavailable):
-		return connect.NewError(connect.CodeFailedPrecondition,
-			errors.New("the requested revision is outside the store's history; read at a newer one"))
-	case errors.Is(err, eval.ErrMaxDepth), errors.Is(err, eval.ErrMaxWork):
-		code = connect.CodeResourceExhausted
+		return connect.NewError(connect.CodeResourceExhausted, err)
 	}
-	if code != connect.CodeUnknown {
-		return connect.NewError(code, err)
+	if reason := zbar.ReasonOf(err); reason != "" {
+		var code connect.Code
+		if uerr := code.UnmarshalText([]byte(zbar.CodeOf(err))); uerr != nil {
+			return connect.NewError(connect.CodeInternal, uerr)
+		}
+		ce := connect.NewError(code, err)
+		if errors.Is(err, datastore.ErrRevisionUnavailable) {
+			ce = connect.NewError(code, errors.New("the requested revision is outside the store's history; read at a newer one"))
+		}
+		// Several errors share a code; the reason tells clients which.
+		ce.Meta().Set(zbar.ReasonHeader, reason)
+		return ce
 	}
 	s.metrics.datastoreErrors.Inc()
 	s.log.ErrorContext(ctx, "request failed", "request_id", requestID(ctx), "error", err)

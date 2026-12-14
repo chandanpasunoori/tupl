@@ -1,0 +1,70 @@
+# zbar for Java
+
+A client for a zbar server, over its HTTP/JSON API, on `java.net.http`. Java 21 and later; the one dependency is Jackson (databind 3). The client is synchronous: on Java 21, a blocking call per virtual thread is cheap.
+
+Nothing is published; `com.example.zbar:zbar` is a placeholder, and the build has no `distributionManagement`.
+
+```java
+import static com.example.zbar.Zbar.*;
+import com.example.zbar.Client;
+
+try (Client z = Client.create("http://localhost:8080", System.getenv("ZBAR_KEY"))) {
+    String tok = z.grant(user("alice").as("editor").on("document", "readme"));
+    // Read at least as fresh as the grant, so the check sees it.
+    boolean ok = z.using(atLeast(tok)).check(user("alice").can("edit").on("document", "readme"));
+
+    z.lookup(user("alice").can("view").all("document")).forEach(System.out::println);
+    z.lookupSubjects(subjects("user").can("view").on("document", "readme")).forEach(System.out::println);
+
+    // Atomic: remove alice only if the document keeps an owner.
+    z.write(delete(user("alice").as("owner").on("document", "readme")), ensure(match("document", "readme", "owner")));
+}
+```
+
+`src/test/java/com/example/zbar/examples/Quickstart.java` runs against the server in `ZBAR_URL` with the key in `ZBAR_KEY`; the tests run it.
+
+## The API
+
+| Concept | Java |
+|---|---|
+| check | `check(user("alice").can("edit").on("document", "readme"))`, a `boolean` |
+| check many | `checkAll(List.of(...))`, a `List<Boolean>` |
+| explain | `explain(req)`, an `Explained(allowed, explanation)` |
+| grant, revoke | `grant(rels...)`, `revoke(rels...)`, each returning a token |
+| write with conditions | `write(create(r), require(f))`; also `touch`, `delete`, `forbid`, `ensure`, `ensureNone` (a sealed `WriteOp`) |
+| read | `read(match("document", "readme", "editor"))`, a `Stream` fetched a page at a time |
+| lookup resources | `lookup(user("alice").can("view").all("document"))`, a `Stream` of ids |
+| lookup subjects | `lookupSubjects(subjects("user").can("view").on("document", "readme"))`; a last `user:*` means every other user too |
+| expand | `expand("document", "readme", "view")` |
+| schema | `readSchema()`, a `SchemaRead(schema, token)`; `writeSchema(text, new SchemaOptions(force, dryRun))` |
+| consistency | `z.using(atLeast(tok))`; also `latest()` (the default), `exact(tok)`, `full()` (a sealed `Consistency`) |
+| deadlines | `z.withDeadline(instant)`: the calls end by then, or sooner at the timeout |
+| errors | `ZbarException` with `code()` (a `Code` enum, shown as `failed_precondition`), `reason()`, `requestId()` |
+| options | `Client.builder(url).key(k).timeout(d).pageSize(n).retryBackoff(d).httpClient(c).build()` |
+
+Values are records. Nulls, which a type can't rule out, are `invalid_argument` before anything is sent.
+
+## Keys and the JDK's own logging
+
+The key never appears in `toString()` of a client, a builder or an exception, nor in an error's message or stack trace; the client holds it only in a lambda.
+
+**But the JDK can log it.** With `-Djdk.httpclient.HttpClient.log=headers` (or `all`), `java.net.http` prints every request header, `Authorization: Bearer <key>` included, and a client can't mask a header from it. That logging is off unless you turn it on; don't turn it on where the logs are kept or shared. A test checks both sides: the key in that log with the flag, and in no output without it.
+
+## Behaviour
+
+These rules are the same in every zbar SDK.
+
+- **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a value the client doesn't know and a missing result.
+- **Timeouts.** Every request has a timeout, 10 seconds by default and applied to each page of a stream. `java.net.http`'s own request timeout ends when the response headers arrive, so the client waits on `sendAsync` only until the deadline and then cancels the exchange: a slow body, a slow lookup and a slow connect all end there, nothing is sent after it, and the connection is closed. The server is told the time left (`Connect-Timeout-Ms`). A passed deadline is `deadline_exceeded`, and isn't retried.
+- **Retries.** Reads are retried on `unavailable` and `aborted`. Writes are retried only when nothing was written: the server answered `aborted` because the schema changed, or no connection was made (a `ConnectException`, as from a refused connection or a failed lookup). An `unavailable` after a write was sent is thrown to you, because a retry could undo a revoke someone made in between. At most 3 attempts, with jittered backoff (100ms doubling, up to 2s), never past the deadline. The JDK itself retries a connect that failed before anything was sent, inside one attempt; it never sends a POST twice (a test with a server that hangs up checks that).
+- **HTTP/1.1** is pinned, so there's no h2c upgrade on plain `http://`.
+- **Replies that aren't successes** are read as Connect reads them: a proxy's bare 409 is `unknown`, not `aborted`. See docs/sdks.md.
+- **User-Agent** is `zbar-java/<version>`.
+
+## Development
+
+```
+make sdk-java      # mvn verify with JDK 21: javac -Xlint:all -Werror, and the tests; Maven Central only, strict checksums
+```
+
+`make ZBAR_JAVA_HOME=/path/to/jdk sdk-java` builds with another JDK. The tests include the SDK conformance cases (`sdk/conformance/cases`) and the table of error replies (`sdk/conformance/http-errors.json`), against a real `zbar serve` that `$ZBAR_TESTSERVER` starts; without it, the tests build the helper with `go`. A test name resolver (the JDK's `InetAddressResolverProvider`) makes lookups slow or refused on purpose, with DNS caching off in the tests.

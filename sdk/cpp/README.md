@@ -1,0 +1,49 @@
+# zbar for C++
+
+A C++20 wrapper over the C client ([sdk/c](../c/README.md)). Every rule of the C client applies as it is: retries, timeouts, connections, and how replies are read. C++ parses nothing a server sends; it maps C's structs.
+
+```cpp
+#include "zbar.hpp"
+using namespace std::chrono_literals;
+
+zbar::Client z("http://localhost:8080", std::getenv("ZBAR_KEY"), {.timeout = 2s});
+
+zbar::Token tok = z.grant(zbar::user("alice").as("editor").on("document", "readme"));
+zbar::Client fresh = z.using_(zbar::at_least(tok)); // a view: consistency (and with_deadline) for its calls
+bool ok = fresh.check(zbar::user("alice").can("edit").on("document", "readme"));
+
+for (const std::string& id : fresh.lookup(zbar::user("alice").can("view").all("document"))) { ... }
+
+try {
+    z.write({zbar::create({rel}), zbar::require(zbar::match("document", "readme", "owner"))});
+} catch (const zbar::Error& e) {
+    e.code();       // zbar::Code::failed_precondition
+    e.reason();     // "precondition"
+    e.request_id();
+    e.what();
+}
+```
+
+[examples/quickstart.cpp](examples/quickstart.cpp) is a full program; `make examples` runs it against a real server and checks what it prints.
+
+## Build
+
+```sh
+make            # build/libzbarpp.a, which holds the C client too; link with -lcurl -lpthread
+make check      # the tests under ASan and UBSan, under leaks, the exported names, the shared cases and the quickstart
+```
+
+`make check` needs `go` to build the test server, unless `ZBAR_TESTSERVER` is set. C's gate (`make -C ../c check`) covers the C client, its fuzzing and TSan included.
+
+## What to know
+
+- **Errors** are exceptions: every failure throws `zbar::Error`, a `std::runtime_error` with `code()`, `reason()` and `request_id()`. It is copyable, and `what()` never holds a key or a URL. A check returns true only when the server answers `RESULT_HAS_PERMISSION`. `std::expected` would need C++23, and a range-for has nowhere to return one.
+- **Names** are the other SDKs', except where C++ keeps a word: `using_` and `delete_`, as Rust has `as_`.
+- **Clients** are copyable and movable. Copies, views (`using_`, `with_deadline`) and ranges share one C client, which lives as long as any of them, so a range may outlive the client it came from. A moved-from client throws `invalid_argument` and sends nothing.
+- **Ranges** (`read`, `lookup`, `lookup_subjects`) are single-pass input ranges. Pages are fetched as they go. An error throws from `begin()` or `++`, and then the range is over: nothing more is sent. A second `begin()` goes on from where the range is; it never starts again.
+- **Strings** are passed as `std::string_view`. The C client takes strings that end at a NUL, so a NUL inside one would cut it short (an id `"doc\0x"` would become `"doc"`): it is refused with `invalid_argument` before anything is sent. A key with one gets the key's fixed message.
+- **Keys**: the const char* form takes `nullptr` for no key, so `std::getenv`'s result can be passed as it is.
+- **Options** are `std::chrono` durations. Zero takes the default, a negative value is refused, and a huge one saturates. `with_deadline` takes a `steady_clock` time point and turns it into time left on the C client's clock; one already past gives `deadline_exceeded` with nothing sent.
+- **Threads**: a client may be used by many threads at once; a range belongs to one thread at a time.
+
+Everything else follows the rules every SDK follows: [docs/sdks.md](../../docs/sdks.md).

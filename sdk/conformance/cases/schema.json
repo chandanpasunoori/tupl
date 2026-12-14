@@ -1,0 +1,116 @@
+{
+  "name": "schema reads and writes, orphans and the missing schema",
+  "steps": [
+    {
+      "op": "check",
+      "resource": "document:x",
+      "permission": "view",
+      "subject": "user:a",
+      "error": "failed_precondition",
+      "reason": "no_schema"
+    },
+    {
+      "op": "read_schema",
+      "error": "failed_precondition",
+      "reason": "no_schema"
+    },
+    {
+      "op": "grant",
+      "relationships": [
+        "document:x#viewer@user:a"
+      ],
+      "error": "failed_precondition",
+      "reason": "no_schema"
+    },
+    {
+      "op": "write_schema",
+      "schema": "definition document { relation viewer: nope }",
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "write_schema",
+      "schema": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  relation banned: user\n  permission view = viewer - banned\n}\n",
+      "want": {
+        "orphans": 0,
+        "warnings": 0
+      },
+      "save": "s1"
+    },
+    {
+      "op": "read_schema",
+      "want": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  relation banned: user\n  permission view = viewer - banned\n}\n"
+    },
+    {
+      "op": "grant",
+      "relationships": [
+        "document:x#viewer@user:a",
+        "document:x#banned@user:b",
+        "document:y#banned@user:c"
+      ]
+    },
+    {
+      "op": "write_schema",
+      "schema": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  permission view = viewer\n}\n",
+      "error": "failed_precondition",
+      "reason": "orphans"
+    },
+    {
+      "op": "write_schema",
+      "schema": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  permission view = viewer\n}\n",
+      "dry_run": true,
+      "want": {
+        "orphans": 2,
+        "warnings": 0
+      }
+    },
+    {
+      "op": "read_schema",
+      "want": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  relation banned: user\n  permission view = viewer - banned\n}\n"
+    },
+    {
+      "op": "write_schema",
+      "schema": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  permission view = viewer\n}\n",
+      "force": true,
+      "want": {
+        "orphans": 2,
+        "warnings": 0
+      },
+      "save": "s2"
+    },
+    {
+      "op": "read_schema",
+      "consistency": "at_least:$s2",
+      "want": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  permission view = viewer\n}\n"
+    },
+    {
+      "op": "read_schema",
+      "consistency": "exact:$s1",
+      "want": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  relation banned: user\n  permission view = viewer - banned\n}\n"
+    },
+    {
+      "op": "check",
+      "resource": "document:x",
+      "permission": "view",
+      "subject": "user:a",
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:x",
+      "permission": "view",
+      "subject": "user:a",
+      "want": false,
+      "consistency": "exact:$s1"
+    },
+    {
+      "op": "write_schema",
+      "schema": "definition user {}\ndefinition doc {\n  relation a: user\n  relation b: user\n  relation c: user\n  permission p = a + b - c\n}\n",
+      "force": true,
+      "want": {
+        "orphans": 3,
+        "warnings": 1
+      }
+    }
+  ]
+}

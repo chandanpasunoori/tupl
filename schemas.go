@@ -12,8 +12,10 @@ import (
 
 // SchemaResult reports a schema write.
 type SchemaResult struct {
-	// Revision is the new schema's revision, or 0 for a dry run.
+	// Revision is the new schema's revision, or 0 for a dry run, and Token
+	// its token, or "".
 	Revision Revision
+	Token    Token
 	Warnings []string
 	// Orphans groups the stored relationships the new schema no longer
 	// allows. A write without Force fails when there are any; with Force
@@ -32,16 +34,26 @@ type Orphans struct {
 const orphanSample = 5
 
 // SchemaOption changes how a schema is written.
-type SchemaOption func(*schemaOptions)
+type SchemaOption func(*SchemaOptions)
 
-type schemaOptions struct{ force, dryRun bool }
+// SchemaOptions is what the options of a schema write ask for.
+type SchemaOptions struct{ Force, DryRun bool }
 
 // Force writes a schema even if it orphans stored relationships.
-func Force() SchemaOption { return func(o *schemaOptions) { o.force = true } }
+func Force() SchemaOption { return func(o *SchemaOptions) { o.Force = true } }
 
 // DryRun reports what a schema write would do, orphans included, without
 // writing it.
-func DryRun() SchemaOption { return func(o *schemaOptions) { o.dryRun = true } }
+func DryRun() SchemaOption { return func(o *SchemaOptions) { o.DryRun = true } }
+
+// SchemaOptionsOf applies opts.
+func SchemaOptionsOf(opts ...SchemaOption) SchemaOptions {
+	var o SchemaOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
 
 // ErrOrphans is returned when a schema change would strand stored
 // relationships. The error is an *OrphanError.
@@ -73,10 +85,7 @@ func (e *OrphanError) Unwrap() error { return ErrOrphans }
 // WriteSchema type-checks text and stores it as the new schema. It refuses a
 // change that would orphan stored relationships unless Force is given.
 func (z *Engine) WriteSchema(ctx context.Context, text string, opts ...SchemaOption) (*SchemaResult, error) {
-	var o schemaOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
+	o := SchemaOptionsOf(opts...)
 	next, err := schema.Load(text)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", datastore.ErrInvalid, err)
@@ -102,16 +111,16 @@ func (z *Engine) WriteSchema(ctx context.Context, text string, opts ...SchemaOpt
 			}
 		}
 		checks := OrphanChecks(prev, next)
-		if o.dryRun || o.force {
+		if o.DryRun || o.Force {
 			if res.Orphans, err = findOrphans(ctx, r, checks); err != nil {
 				return nil, err
 			}
-			if o.dryRun {
+			if o.DryRun {
 				return res, nil
 			}
 		}
 		w := datastore.SchemaWrite{Text: text, IfSchema: stored.Revision}
-		if !o.force {
+		if !o.Force {
 			for _, c := range checks {
 				w.Preconditions = append(w.Preconditions, datastore.Precondition{Filter: c.Filter, Must: datastore.NoMatch})
 			}
@@ -134,6 +143,9 @@ func (z *Engine) WriteSchema(ctx context.Context, text string, opts ...SchemaOpt
 			return nil, err
 		}
 		res.Revision = rev
+		if res.Token, err = z.token(ctx, rev); err != nil {
+			return nil, err
+		}
 		return res, nil
 	}
 }

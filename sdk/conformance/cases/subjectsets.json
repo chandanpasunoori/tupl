@@ -1,0 +1,137 @@
+{
+  "name": "a subject relation of \"\" in a filter: plain subjects only, never subject sets",
+  "schema": "definition user {}\n\ndefinition team {\n  relation member: user\n}\n\ndefinition document {\n  relation owner: user | team | team#member\n  relation viewer: user\n  permission view = viewer + owner\n}\n",
+  "relationships": [
+    "document:a#owner@team:eng",
+    "document:b#owner@team:eng#member",
+    "team:eng#member@user:bob"
+  ],
+  "steps": [
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "subject": {
+          "type": "team",
+          "relation": ""
+        }
+      },
+      "want": [
+        "document:a#owner@team:eng"
+      ]
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "subject": {
+          "type": "team"
+        }
+      },
+      "want": [
+        "document:a#owner@team:eng",
+        "document:b#owner@team:eng#member"
+      ]
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "subject": {
+          "type": "team",
+          "relation": "member"
+        }
+      },
+      "want": [
+        "document:b#owner@team:eng#member"
+      ]
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:b#viewer@user:carol"
+      ],
+      "require": [
+        {
+          "resource_type": "document",
+          "resource_id": "b",
+          "relation": "owner",
+          "subject": {
+            "type": "team",
+            "relation": ""
+          }
+        }
+      ],
+      "error": "failed_precondition",
+      "reason": "precondition"
+    },
+    {
+      "op": "check",
+      "resource": "document:b",
+      "permission": "view",
+      "subject": "user:carol",
+      "want": false
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:b#viewer@user:carol"
+      ],
+      "require": [
+        {
+          "resource_type": "document",
+          "resource_id": "b",
+          "relation": "owner",
+          "subject": {
+            "type": "team"
+          }
+        }
+      ],
+      "save": "t1"
+    },
+    {
+      "op": "check",
+      "resource": "document:b",
+      "permission": "view",
+      "subject": "user:carol",
+      "consistency": "at_least:$t1",
+      "want": true
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:a#viewer@user:dan"
+      ],
+      "forbid": [
+        {
+          "resource_type": "document",
+          "resource_id": "a",
+          "relation": "owner",
+          "subject": {
+            "type": "team",
+            "relation": ""
+          }
+        }
+      ],
+      "error": "failed_precondition",
+      "reason": "precondition"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:b#viewer@user:dan"
+      ],
+      "forbid": [
+        {
+          "resource_type": "document",
+          "resource_id": "b",
+          "relation": "owner",
+          "subject": {
+            "type": "team",
+            "relation": ""
+          }
+        }
+      ]
+    }
+  ]
+}

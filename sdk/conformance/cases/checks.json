@@ -1,0 +1,206 @@
+{
+  "name": "checks, explain, expand and read on a fixed graph",
+  "schema": "definition user {}\n\ndefinition team {\n  relation member: user | team#member\n}\n\ndefinition folder {\n  relation viewer: user | team#member\n  permission view = viewer\n}\n\ndefinition document {\n  relation parent: folder\n  relation owner: user\n  relation editor: user | team#member\n  relation viewer: user | user:*\n  relation banned: user\n  permission edit = owner + editor\n  permission view = (viewer + edit + parent->view) - banned\n}\n",
+  "relationships": [
+    "document:readme#owner@user:alice",
+    "document:readme#editor@team:eng#member",
+    "team:eng#member@user:bob",
+    "document:readme#parent@folder:docs",
+    "folder:docs#viewer@user:carol",
+    "folder:docs#viewer@user:dave",
+    "document:readme#banned@user:dave",
+    "document:public#viewer@user:*",
+    "document:public#banned@user:erin"
+  ],
+  "steps": [
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:alice",
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:bob",
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:carol",
+      "want": false
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:carol",
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:dave",
+      "want": false
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "team:eng#member",
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:public",
+      "permission": "view",
+      "subject": "user:zed",
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:public",
+      "permission": "view",
+      "subject": "user:erin",
+      "want": false
+    },
+    {
+      "op": "check",
+      "resource": "document:nothing",
+      "permission": "view",
+      "subject": "user:alice",
+      "want": false
+    },
+    {
+      "op": "check_all",
+      "checks": [
+        {
+          "resource": "document:readme",
+          "permission": "edit",
+          "subject": "user:alice"
+        },
+        {
+          "resource": "document:readme",
+          "permission": "edit",
+          "subject": "user:carol"
+        },
+        {
+          "resource": "document:readme",
+          "permission": "view",
+          "subject": "user:carol"
+        }
+      ],
+      "want": [
+        true,
+        false,
+        true
+      ]
+    },
+    {
+      "op": "explain",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:bob",
+      "want": true,
+      "relationships": [
+        "document:readme#editor@team:eng#member",
+        "team:eng#member@user:bob"
+      ]
+    },
+    {
+      "op": "explain",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:dave",
+      "want": false
+    },
+    {
+      "op": "expand",
+      "resource": "document:readme",
+      "relation": "edit",
+      "want": [
+        "team:eng#member",
+        "user:alice"
+      ]
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "resource_id": "readme"
+      },
+      "want": [
+        "document:readme#banned@user:dave",
+        "document:readme#editor@team:eng#member",
+        "document:readme#owner@user:alice",
+        "document:readme#parent@folder:docs"
+      ]
+    },
+    {
+      "op": "read",
+      "filter": {
+        "subject": {
+          "type": "user",
+          "id": "dave"
+        }
+      },
+      "want": [
+        "document:readme#banned@user:dave",
+        "folder:docs#viewer@user:dave"
+      ]
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "relation": "viewer",
+        "subject": {
+          "type": "user",
+          "non_wildcard": true
+        }
+      },
+      "want": []
+    },
+    {
+      "op": "read_schema"
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "nope",
+      "subject": "user:alice",
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "check",
+      "resource": "widget:readme",
+      "permission": "view",
+      "subject": "user:alice",
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "check_all",
+      "checks": [
+        {
+          "resource": "document:readme",
+          "permission": "edit",
+          "subject": "user:alice"
+        },
+        {
+          "resource": "document:readme",
+          "permission": "nope",
+          "subject": "user:alice"
+        }
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "name": "an undefined answer: relationships that form a cycle through a subtraction",
+  "schema": "definition user {}\n\ndefinition doc {\n  relation parent: doc\n  relation viewer: user\n  permission p = viewer - parent->p\n}\n",
+  "relationships": [
+    "doc:1#viewer@user:a",
+    "doc:2#viewer@user:a",
+    "doc:1#parent@doc:2",
+    "doc:2#parent@doc:1",
+    "doc:3#viewer@user:a",
+    "doc:3#parent@doc:4"
+  ],
+  "steps": [
+    {
+      "op": "check",
+      "resource": "doc:1",
+      "permission": "p",
+      "subject": "user:a",
+      "error": "failed_precondition",
+      "reason": "cycle"
+    },
+    {
+      "op": "explain",
+      "resource": "doc:1",
+      "permission": "p",
+      "subject": "user:a",
+      "error": "failed_precondition",
+      "reason": "cycle"
+    },
+    {
+      "op": "lookup",
+      "subject": "user:a",
+      "permission": "p",
+      "resource_type": "doc",
+      "error": "failed_precondition",
+      "reason": "cycle"
+    },
+    {
+      "op": "check",
+      "resource": "doc:3",
+      "permission": "p",
+      "subject": "user:a",
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "doc:1",
+      "permission": "p",
+      "subject": "user:b",
+      "want": false
+    },
+    {
+      "op": "write_schema",
+      "schema": "definition user {}\n\ndefinition doc {\n  relation parent: doc\n  relation viewer: user\n  permission p = viewer - parent->p\n}\n",
+      "want": {
+        "orphans": 0,
+        "warnings": 1
+      }
+    },
+    {
+      "op": "revoke",
+      "relationships": [
+        "doc:2#parent@doc:1"
+      ],
+      "save": "t1"
+    },
+    {
+      "op": "check",
+      "resource": "doc:1",
+      "permission": "p",
+      "subject": "user:a",
+      "want": false,
+      "consistency": "at_least:$t1"
+    },
+    {
+      "op": "check",
+      "resource": "doc:2",
+      "permission": "p",
+      "subject": "user:a",
+      "want": true,
+      "consistency": "at_least:$t1"
+    }
+  ]
+}

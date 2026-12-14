@@ -1,0 +1,119 @@
+{
+  "name": "the server's request limits",
+  "skip": {
+    "embedded": "request limits belong to the server"
+  },
+  "server": {
+    "max-bulk-check-items": 2,
+    "max-page-size": 2,
+    "max-write-updates": 3
+  },
+  "schema": "definition user {}\n\ndefinition team {\n  relation member: user | team#member\n}\n\ndefinition folder {\n  relation viewer: user | team#member\n  permission view = viewer\n}\n\ndefinition document {\n  relation parent: folder\n  relation owner: user\n  relation editor: user | team#member\n  relation viewer: user | user:*\n  relation banned: user\n  permission edit = owner + editor\n  permission view = (viewer + edit + parent->view) - banned\n}\n",
+  "relationships": [
+    "document:a#viewer@user:alice",
+    "document:b#viewer@user:alice",
+    "document:c#viewer@user:alice"
+  ],
+  "steps": [
+    {
+      "op": "check_all",
+      "checks": [
+        {
+          "resource": "document:a",
+          "permission": "view",
+          "subject": "user:alice"
+        },
+        {
+          "resource": "document:b",
+          "permission": "view",
+          "subject": "user:alice"
+        }
+      ],
+      "want": [
+        true,
+        true
+      ]
+    },
+    {
+      "op": "check_all",
+      "checks": [
+        {
+          "resource": "document:a",
+          "permission": "view",
+          "subject": "user:alice"
+        },
+        {
+          "resource": "document:b",
+          "permission": "view",
+          "subject": "user:alice"
+        },
+        {
+          "resource": "document:c",
+          "permission": "view",
+          "subject": "user:alice"
+        }
+      ],
+      "error": "resource_exhausted"
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "document",
+      "want": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "document",
+      "page_size": 2,
+      "want": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "op": "lookup",
+      "subject": "user:alice",
+      "permission": "view",
+      "resource_type": "document",
+      "page_size": 3,
+      "error": "resource_exhausted"
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document"
+      },
+      "want": [
+        "document:a#viewer@user:alice",
+        "document:b#viewer@user:alice",
+        "document:c#viewer@user:alice"
+      ]
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:d#viewer@user:x",
+        "document:e#viewer@user:x",
+        "document:f#viewer@user:x",
+        "document:g#viewer@user:x"
+      ],
+      "error": "resource_exhausted"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:d#viewer@user:x",
+        "document:e#viewer@user:x",
+        "document:f#viewer@user:x"
+      ]
+    }
+  ]
+}

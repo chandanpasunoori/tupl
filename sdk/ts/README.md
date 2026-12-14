@@ -1,0 +1,71 @@
+# zbar for TypeScript and JavaScript
+
+A client for a zbar server, over its HTTP/JSON API. No runtime dependencies: it uses the global `fetch`, so it runs on Node 20 and later, Bun, Deno and in browsers. It ships ESM and CommonJS builds with types.
+
+The package isn't published yet; `zbar` is a placeholder name.
+
+```ts
+import { Client, atLeast, user, subjects, op, match } from "zbar";
+
+const z = new Client({ url: "http://localhost:8080", key: process.env.ZBAR_KEY });
+
+const tok = await z.grant(user("alice").as("editor").on("document", "readme"));
+// Read at least as fresh as the grant, so the check sees it.
+const ok = await z.using(atLeast(tok)).check(user("alice").can("edit").on("document", "readme"));
+
+for await (const id of z.lookup(user("alice").can("view").all("document"))) console.log(id);
+for await (const s of z.lookupSubjects(subjects("user").can("view").on("document", "readme"))) console.log(s);
+
+// Atomic: remove alice only if the document keeps an owner.
+await z.write([op.delete(user("alice").as("owner").on("document", "readme")), op.ensure(match("document", "readme", "owner"))]);
+```
+
+`examples/quickstart.ts` runs against a server: `ZBAR_URL=... ZBAR_KEY=... node examples/quickstart.ts`.
+
+## Node.js
+
+The same package serves Node.js 20 and later, from TypeScript or JavaScript, as an ES module (`import { Client } from "zbar"`) or as CommonJS (`const { Client } = require("zbar")`). `examples/quickstart.cjs` is the quickstart in CommonJS JavaScript: `ZBAR_URL=... ZBAR_KEY=... node examples/quickstart.cjs`. The tests run both quickstarts against a real server.
+
+## Keys in browsers
+
+The client runs in a browser, but **never put an API key in a page served to the public.** Anyone can read it out of the page. Even a check-scope key lets its holder ask any question about anyone's access. Call zbar from your backend, or from internal tools whose users may see the key.
+
+## The API
+
+| Concept | TypeScript |
+|---|---|
+| check | `check(user("alice").can("edit").on("document", "readme"))`, a `Promise<boolean>` |
+| check many | `checkAll([...])`, a `Promise<boolean[]>` |
+| explain | `explain(req)`, a `Promise<{ allowed, explanation }>` |
+| grant, revoke | `grant(...rels)`, `revoke(...rels)`, each a `Promise<Token>` |
+| write with conditions | `write([op.create(r), op.require(f)])`; also `op.touch`, `op.delete`, `op.forbid`, `op.ensure`, `op.ensureNone` |
+| read | `read(match("document", "readme", "editor"))`, an async iterator |
+| lookup resources | `lookup(user("alice").can("view").all("document"))`, an async iterator of ids |
+| lookup subjects | `lookupSubjects(subjects("user").can("view").on("document", "readme"))`; a last `{ id: "*" }` means every other user too |
+| expand | `expand("document", "readme", "view")` |
+| schema | `readSchema()`, a `Promise<{ schema, token }>`; `writeSchema(text, { dryRun, force })` |
+| consistency | `z.using(atLeast(tok))`; also `latest()` (the default), `exact(tok)`, `full()` |
+| errors | `ZbarError` with `code`, `reason` and `requestId` |
+| options | `new Client({ url, key, timeoutMs, pageSize, fetch, retryBackoffMs })`; per call `{ signal, deadline }` |
+
+The write operations live on `op` because `delete` and `require` can't be function names: `require` would also shadow Node's own in the CommonJS build.
+
+## Behaviour
+
+These rules are the same in every zbar SDK.
+
+- **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a value the client doesn't know and a missing result.
+- **Timeouts.** Every request has a timeout, 10 seconds by default and applied to each page of an iterator, bounding the whole exchange, however slowly the reply comes. The server is told the time left (`Connect-Timeout-Ms`), so it stops work when you give up. A passed deadline is `deadline_exceeded` and isn't retried. An aborted `signal` is `canceled`.
+- **Retries.** Reads are retried on `unavailable` and `aborted`. Writes are retried only when nothing was written: the server answered `aborted` because the schema changed, or no connection was made. An `unavailable` after a write was sent is returned to you, because a retry could undo a revoke someone made in between. At most 3 attempts, with jittered backoff (100ms doubling, up to 2s), never past the deadline.
+- **Inputs are checked at run time,** so plain JavaScript gets the guarantees types give: an unknown op, consistency mode or field in a request, filter, subject or relationship is a `ZbarError` (`invalid_argument`) before anything is sent.
+- **Replies that aren't successes** are read as Connect reads them: a proxy's bare 409 is `unknown`, not `aborted`. See docs/sdks.md.
+- **Keys** never appear when a client or an error is printed, logged, inspected or serialised.
+- **User-Agent** is `zbar-js/<version>`. Browsers don't send it.
+
+## Development
+
+```
+make sdk-ts        # npm ci, both builds, type-check tests and examples, run the tests
+```
+
+The tests include the SDK conformance cases (`sdk/conformance/cases`) and the table of error replies (`sdk/conformance/http-errors.json`), run against a real `zbar serve` that `$ZBAR_TESTSERVER` starts. `make sdk-check` sets it; without it, the tests build the helper with `go`.

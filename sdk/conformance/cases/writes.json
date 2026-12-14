@@ -1,0 +1,264 @@
+{
+  "name": "writes, conditions and read-your-write tokens",
+  "schema": "definition user {}\n\ndefinition team {\n  relation member: user | team#member\n}\n\ndefinition folder {\n  relation viewer: user | team#member\n  permission view = viewer\n}\n\ndefinition document {\n  relation parent: folder\n  relation owner: user\n  relation editor: user | team#member\n  relation viewer: user | user:*\n  relation banned: user\n  permission edit = owner + editor\n  permission view = (viewer + edit + parent->view) - banned\n}\n",
+  "relationships": [
+    "document:readme#owner@user:alice"
+  ],
+  "steps": [
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:bob",
+      "want": false
+    },
+    {
+      "op": "grant",
+      "relationships": [
+        "document:readme#editor@user:bob"
+      ],
+      "save": "t1"
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:bob",
+      "want": true,
+      "consistency": "at_least:$t1"
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:bob",
+      "want": false,
+      "consistency": "exact:$setup"
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:bob",
+      "want": true,
+      "consistency": "exact:$t1"
+    },
+    {
+      "op": "revoke",
+      "relationships": [
+        "document:readme#editor@user:bob"
+      ],
+      "save": "t2"
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:bob",
+      "want": true,
+      "consistency": "exact:$t1"
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "edit",
+      "subject": "user:bob",
+      "want": false,
+      "consistency": "at_least:$t2"
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "resource_id": "readme",
+        "relation": "editor"
+      },
+      "consistency": "exact:$t1",
+      "want": [
+        "document:readme#editor@user:bob"
+      ]
+    },
+    {
+      "op": "revoke",
+      "relationships": [
+        "document:readme#editor@user:nobody"
+      ]
+    },
+    {
+      "op": "grant",
+      "relationships": [
+        "document:readme#owner@user:alice"
+      ]
+    },
+    {
+      "op": "write",
+      "create": [
+        "document:readme#owner@user:alice"
+      ],
+      "error": "already_exists",
+      "reason": "already_exists"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#owner@user:carol"
+      ],
+      "require": [
+        {
+          "resource_type": "document",
+          "resource_id": "other",
+          "relation": "owner"
+        }
+      ],
+      "error": "failed_precondition",
+      "reason": "precondition"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#owner@user:carol"
+      ],
+      "forbid": [
+        {
+          "resource_type": "document",
+          "resource_id": "readme",
+          "relation": "owner"
+        }
+      ],
+      "error": "failed_precondition",
+      "reason": "precondition"
+    },
+    {
+      "op": "write",
+      "delete": [
+        "document:readme#owner@user:alice"
+      ],
+      "ensure": [
+        {
+          "resource_type": "document",
+          "resource_id": "readme",
+          "relation": "owner"
+        }
+      ],
+      "error": "failed_precondition",
+      "reason": "precondition"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#owner@user:carol"
+      ],
+      "delete": [
+        "document:readme#owner@user:alice"
+      ],
+      "ensure": [
+        {
+          "resource_type": "document",
+          "resource_id": "readme",
+          "relation": "owner"
+        }
+      ],
+      "ensure_none": [
+        {
+          "resource_type": "document",
+          "resource_id": "readme",
+          "relation": "owner",
+          "subject": {
+            "type": "user",
+            "id": "alice"
+          }
+        }
+      ],
+      "save": "t3"
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "resource_id": "readme",
+        "relation": "owner"
+      },
+      "consistency": "at_least:$t3",
+      "want": [
+        "document:readme#owner@user:carol"
+      ]
+    },
+    {
+      "op": "write",
+      "create": [
+        "document:readme#viewer@user:*"
+      ],
+      "require": [
+        {
+          "resource_type": "document",
+          "resource_id": "readme",
+          "relation": "owner"
+        }
+      ]
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:anyone",
+      "want": true
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#edit@user:bob"
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#nope@user:bob"
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#owner@team:eng"
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "widget:x#owner@user:bob"
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#owner@user:dan"
+      ],
+      "require": [
+        {
+          "resource_type": "document",
+          "relation": "ownr"
+        }
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "resource_id": "readme",
+        "relation": "owner"
+      },
+      "want": [
+        "document:readme#owner@user:carol"
+      ]
+    }
+  ]
+}

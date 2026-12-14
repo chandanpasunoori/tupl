@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -98,9 +99,15 @@ func TestBackgroundCompaction(t *testing.T) {
 }
 
 // Processes that open the same new file at the same moment all succeed.
-// Separate pools lock like separate processes.
+// Separate pools lock like separate processes. Without Open's retry, about
+// one round in six fails with SQLITE_BUSY, so 40 rounds catch that.
 func TestConcurrentFirstOpen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fresh.db")
+	for round := range 40 {
+		concurrentFirstOpen(t, filepath.Join(t.TempDir(), fmt.Sprintf("fresh%d.db", round)))
+	}
+}
+
+func concurrentFirstOpen(t *testing.T, path string) {
 	const n = 8
 	start := make(chan struct{})
 	errs := make(chan error, n)

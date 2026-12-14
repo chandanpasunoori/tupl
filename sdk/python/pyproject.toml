@@ -1,0 +1,26 @@
+[project]
+name = "zbar"
+version = "0.0.0"
+description = "Python client for zbar, a relationship-based access control server"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.28"]
+# PyPI refuses this classifier, so the package can't be published by mistake.
+classifiers = ["Private :: Do Not Upload"]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# An exception nothing could catch, as in a generator's close, fails the run.
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]

@@ -24,6 +24,12 @@ import (
 type Limits struct {
 	// MaxBodyBytes limits a request message. Default 4 MiB.
 	MaxBodyBytes int
+	// MaxReplyBytes limits a reply message, a backstop behind the limits on
+	// what a reply can hold. Default 64 MiB.
+	MaxReplyBytes int
+	// MaxSchemaBytes limits the schema text of WriteSchema, ValidateSchema
+	// and DiffSchema. Real schemas are kilobytes. Default 1 MiB.
+	MaxSchemaBytes int
 	// MaxBulkCheckItems limits a BulkCheck. Default 1000.
 	MaxBulkCheckItems int
 	// MaxPageSize limits a page of ReadRelationships and the lookups.
@@ -43,6 +49,8 @@ func (l Limits) withDefaults() Limits {
 		}
 	}
 	def(&l.MaxBodyBytes, 4<<20)
+	def(&l.MaxReplyBytes, 64<<20)
+	def(&l.MaxSchemaBytes, 1<<20)
 	def(&l.MaxBulkCheckItems, 1000)
 	def(&l.MaxPageSize, 1000)
 	def(&l.MaxWriteUpdates, 1000)
@@ -138,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	opts := []connect.HandlerOption{
 		connect.WithInterceptors(interceptor{s}),
 		connect.WithReadMaxBytes(s.cfg.Limits.MaxBodyBytes),
+		connect.WithSendMaxBytes(s.cfg.Limits.MaxReplyBytes),
 	}
 	mux := http.NewServeMux()
 	mux.Handle(zbarv1connect.NewPermissionsServiceHandler(&permissions{s}, opts...))

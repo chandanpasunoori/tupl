@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,13 +24,16 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"example.com/zbar"
 	"example.com/zbar/datastore"
 	"example.com/zbar/datastore/memory"
 	"example.com/zbar/datastore/sqlite"
 	zbarv1 "example.com/zbar/gen/zbar/v1"
 	"example.com/zbar/gen/zbar/v1/zbarv1connect"
+	"example.com/zbar/schema"
 	"example.com/zbar/tuple"
 )
 
@@ -177,6 +181,15 @@ func wantCode(t *testing.T, err error, code connect.Code, msg string) {
 	}
 }
 
+// wantReason checks the Zbar-Error-Reason an error reply carries.
+func wantReason(t *testing.T, err error, reason string) {
+	t.Helper()
+	ce, ok := errors.AsType[*connect.Error](err)
+	if !ok || ce.Meta().Get(zbar.ReasonHeader) != reason {
+		t.Fatalf("%v: want reason %q", err, reason)
+	}
+}
+
 func (h *harness) setup(rels ...string) string {
 	h.t.Helper()
 	ctx := context.Background()
@@ -187,6 +200,18 @@ func (h *harness) setup(rels ...string) string {
 	resp, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches(rels...)}))
 	if err != nil {
 		h.t.Fatal(err)
+	}
+	// A read that names no consistency may read at the revision the change
+	// feed last saw, which can be from before these writes. Wait for the
+	// feed, so the tests' plain reads see what was set up.
+	rev, err := h.srv.tokens.decode(resp.Msg.GetWrittenAt())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !h.srv.feed.seenAtLeast(rev); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("the change feed didn't reach revision %d", rev)
+		}
 	}
 	return resp.Msg.GetWrittenAt()
 }
@@ -532,7 +557,7 @@ func TestContextErrorsHideInternals(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	h := start(t, memory.New(), func(c *Config) {
-		c.Limits = Limits{MaxBodyBytes: 2048, MaxBulkCheckItems: 2, MaxPageSize: 3, MaxWriteUpdates: 2, MaxImportBatch: 2}
+		c.Limits = Limits{MaxBodyBytes: 3000, MaxReplyBytes: 400, MaxSchemaBytes: 2500, MaxBulkCheckItems: 2, MaxPageSize: 3, MaxWriteUpdates: 2, MaxImportBatch: 2}
 	})
 	h.setup()
 	ctx := context.Background()
@@ -548,6 +573,93 @@ func TestLimits(t *testing.T) {
 	wantCode(t, err, connect.CodeResourceExhausted, "import batch has 3 relationships; the limit is 2")
 	_, err = admin.schema.ValidateSchema(ctx, connect.NewRequest(&zbarv1.ValidateSchemaRequest{Schema: strings.Repeat("// padding\n", 400)}))
 	wantCode(t, err, connect.CodeResourceExhausted, "larger than configured max")
+	// A schema over its own limit, though under the request's, is refused
+	// by each call that reads one, before it's read.
+	big := testSchema + strings.Repeat("// padding\n", (2600-len(testSchema))/11+1)
+	_, err = admin.schema.ValidateSchema(ctx, connect.NewRequest(&zbarv1.ValidateSchemaRequest{Schema: big}))
+	wantCode(t, err, connect.CodeResourceExhausted, fmt.Sprintf("schema has %d bytes; the limit is 2500", len(big)))
+	_, err = admin.schema.DiffSchema(ctx, connect.NewRequest(&zbarv1.DiffSchemaRequest{Schema: big}))
+	wantCode(t, err, connect.CodeResourceExhausted, "the limit is 2500")
+	_, err = admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: big, DryRun: true}))
+	wantCode(t, err, connect.CodeResourceExhausted, "the limit is 2500")
+	if _, err := admin.schema.ValidateSchema(ctx, connect.NewRequest(&zbarv1.ValidateSchemaRequest{Schema: big[:2500]})); err != nil {
+		t.Errorf("a schema at the limit: %v", err)
+	}
+	// A reply over its limit: the explanation of a check through 10
+	// permissions that each fail through 2 relations of their own. The
+	// limit applies after compression, so the names are hex, which doesn't
+	// compress much.
+	name := func(i int) string { return fmt.Sprintf("r%x", sha256.Sum256([]byte{byte(i)}))[:41] }
+	var b strings.Builder
+	b.WriteString("definition user {}\ndefinition doc {\n")
+	for i := range 20 {
+		fmt.Fprintf(&b, " relation %s: user\n", name(i))
+	}
+	for i := range 10 {
+		fmt.Fprintf(&b, " permission p%d = %s + %s\n", i, name(2*i), name(2*i+1))
+	}
+	b.WriteString(" permission all = p0")
+	for i := 1; i < 10; i++ {
+		fmt.Fprintf(&b, " + p%d", i)
+	}
+	b.WriteString("\n}\n")
+	if b.Len() > 3000 {
+		t.Fatalf("the schema is %d bytes, over the request limit", b.Len())
+	}
+	if _, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: b.String(), Force: true})); err != nil {
+		t.Fatal(err)
+	}
+	r := checkReq("doc:d", "all", "user:a")
+	r.Explain = true
+	_, err = admin.perms.Check(ctx, connect.NewRequest(r))
+	wantCode(t, err, connect.CodeResourceExhausted, "exceeds sendMaxBytes 400")
+	r.Explain = false
+	if _, err := admin.perms.Check(ctx, connect.NewRequest(r)); err != nil {
+		t.Errorf("the same check without its explanation fits: %v", err)
+	}
+}
+
+// At the server's own limits a schema can't take the process down, and the
+// longest expression a schema may hold explains in a small, quick reply.
+func TestSchemaAtTheLimits(t *testing.T) {
+	h := start(t, memory.New(), nil)
+	ctx := context.Background()
+	admin := h.as(ScopeAdmin)
+	// 2,000,000 nested parentheses fit under the 4 MiB request limit, and
+	// once overflowed the parser's stack, which Go can't recover from. The
+	// schema size limit refuses them first; with it raised, the lexer does.
+	deep := "definition user {}\ndefinition doc {\n relation v: user\n permission p = " +
+		strings.Repeat("(", 2_000_000) + "v" + strings.Repeat(")", 2_000_000) + "\n}\n"
+	_, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: deep, DryRun: true}))
+	wantCode(t, err, connect.CodeResourceExhausted, "the limit is 1048576")
+	raised := start(t, memory.New(), func(c *Config) { c.Limits = Limits{MaxBodyBytes: 8 << 20, MaxSchemaBytes: 8 << 20} })
+	_, err = raised.as(ScopeAdmin).schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: deep, DryRun: true}))
+	wantCode(t, err, connect.CodeInvalidArgument, "nests parentheses more than 32 deep")
+
+	chain := "viewer" + strings.Repeat(" - viewer", schema.MaxExprTerms-1)
+	src := "definition user {}\ndefinition doc {\n relation viewer: user\n permission view = " + chain + "\n}\n"
+	if _, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: src})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("doc:d#viewer@user:alice")})); err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []string{"user:alice", "user:bob"} {
+		r := checkReq("doc:d", "view", who)
+		r.Explain = true
+		start := time.Now()
+		resp, err := admin.perms.Check(ctx, connect.NewRequest(r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if took, size := time.Since(start), proto.Size(resp.Msg); took > time.Second || size > 1<<20 {
+			t.Errorf("%s: %v, %d bytes", who, took, size)
+		}
+	}
+	tree, err := admin.perms.Expand(ctx, connect.NewRequest(&zbarv1.ExpandRequest{Resource: obj("doc", "d"), Relation: "view"}))
+	if err != nil || proto.Size(tree.Msg) > 1<<20 {
+		t.Errorf("expand: %v", err)
+	}
 }
 
 func TestConsistency(t *testing.T) {
@@ -583,9 +695,11 @@ func TestConsistency(t *testing.T) {
 	future := h.srv.tokens.encode(head + 100)
 	_, err = check(fresh(future), "user:b")
 	wantCode(t, err, connect.CodeFailedPrecondition, "newer than the store's head")
+	wantReason(t, err, "future_token")
 	other := newTokens("another store").encode(1)
 	_, err = check(fresh(other), "user:b")
 	wantCode(t, err, connect.CodeInvalidArgument, "from another store")
+	wantReason(t, err, "bad_token")
 	_, err = check(fresh("garbage"), "user:b")
 	wantCode(t, err, connect.CodeInvalidArgument, "invalid revision token")
 	c.advance(2 * time.Minute)
@@ -595,6 +709,7 @@ func TestConsistency(t *testing.T) {
 	store.Compact()
 	_, err = check(exact, "user:b")
 	wantCode(t, err, connect.CodeFailedPrecondition, "outside the store's history")
+	wantReason(t, err, "revision_unavailable")
 }
 
 type fakeClock struct {

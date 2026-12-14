@@ -1,2 +1,18 @@
 # The binary `go build ./cmd/zbar` leaves in the repository root.
 /zbar
+# SDK dependencies and build output.
+/sdk/ts/node_modules/
+/sdk/ts/dist/
+/sdk/python/.venv*/
+/sdk/rust/target/
+/sdk/java/target/
+/sdk/c/build/
+/sdk/cpp/build/
+/sdk/zig/zig-out/
+/sdk/zig/.zig-cache/
+# The website's dependencies, compiled TypeScript and build.
+/site/node_modules/
+/site/.ts-out/
+/site/dist/
+__pycache__/
+.ruff_cache/

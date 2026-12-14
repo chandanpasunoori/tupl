@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	mdb "go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
@@ -234,6 +236,119 @@ func TestTransactionTimeout(t *testing.T) {
 	}
 	if err := s.txnError(context.Background(), errors.New("other")); err.Error() != "other" {
 		t.Fatalf("other errors pass through: %v", err)
+	}
+}
+
+// Each read batch must be exactly one aggregate at snapshot read concern
+// that also returns the head document, so its rows and its range check come
+// from one snapshot. CompactionRace can't hit the window a split read leaves,
+// so this checks the commands themselves.
+func TestOneSnapshotPerRead(t *testing.T) {
+	uri, db := freshDatabase(t)
+	var mu sync.Mutex
+	var cmds []*event.CommandStartedEvent
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
+		if e.DatabaseName == db {
+			mu.Lock()
+			cmds = append(cmds, e)
+			mu.Unlock()
+		}
+	}}
+	s := open(t, uri, WithDatabase(db))
+	defer func() { _ = s.Close() }()
+	watched := open(t, uri, WithDatabase(db), func(c *config) { c.monitor = monitor })
+	defer func() { _ = watched.Close() }()
+	ctx := context.Background()
+	var ups []datastore.Update
+	for i := range 2500 {
+		ups = append(ups, datastore.Update{Op: datastore.Touch, Rel: tuple.MustParse(fmt.Sprintf("doc:%04d#viewer@user:u", i))})
+	}
+	for len(ups) > 0 {
+		n := min(len(ups), 1000)
+		if _, err := s.Write(ctx, datastore.WriteRequest{Updates: ups[:n]}); err != nil {
+			t.Fatal(err)
+		}
+		ups = ups[n:]
+	}
+	if _, err := s.WriteSchema(ctx, datastore.SchemaWrite{Text: "definition doc {}"}); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := s.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := []struct {
+		name    string
+		batches int
+		read    func() error
+	}{
+		{"exact query", 1, func() error {
+			for _, err := range watched.At(rev).Query(ctx, datastore.Filter{ResourceType: "doc", ResourceID: "0001", Relation: "viewer",
+				Subject: &datastore.SubjectFilter{Type: "user", ID: "u", Relation: new("")}}, datastore.Page{}) {
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{"query of three batches", 3, func() error {
+			n := 0
+			for _, err := range watched.At(rev).Query(ctx, datastore.Filter{ResourceType: "doc"}, datastore.Page{}) {
+				if err != nil {
+					return err
+				}
+				n++
+			}
+			if n != 2500 {
+				return fmt.Errorf("%d rows", n)
+			}
+			return nil
+		}},
+		{"paged query", 1, func() error {
+			for _, err := range watched.At(rev).Query(ctx, datastore.Filter{ResourceType: "doc"}, datastore.Page{After: "doc:0100#viewer@user:u", Limit: 10}) {
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{"schema read", 1, func() error {
+			_, err := watched.At(rev).Schema(ctx)
+			return err
+		}},
+	}
+	for _, r := range reads {
+		mu.Lock()
+		cmds = nil
+		mu.Unlock()
+		if err := r.read(); err != nil {
+			t.Fatalf("%s: %v", r.name, err)
+		}
+		mu.Lock()
+		got := slices.Clone(cmds)
+		mu.Unlock()
+		aggregates := 0
+		for _, c := range got {
+			switch c.CommandName {
+			case "getMore":
+				// More of the same cursor, at the same snapshot.
+			case "aggregate":
+				aggregates++
+				level, _ := c.Command.Lookup("readConcern", "level").StringValueOK()
+				if level != "snapshot" {
+					t.Errorf("%s: aggregate at read concern %q, want snapshot", r.name, level)
+				}
+				text := c.Command.String()
+				if !strings.Contains(text, `"$unionWith"`) || !strings.Contains(text, `"coll": "meta"`) || !strings.Contains(text, `"_id": "head"`) {
+					t.Errorf("%s: aggregate doesn't also read the head document: %s", r.name, text)
+				}
+			default:
+				t.Errorf("%s: sent %s besides its aggregates", r.name, c.CommandName)
+			}
+		}
+		if aggregates != r.batches {
+			t.Errorf("%s: %d aggregates, want one per batch (%d)", r.name, aggregates, r.batches)
+		}
 	}
 }
 

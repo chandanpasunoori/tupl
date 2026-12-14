@@ -1,0 +1,97 @@
+// The playground's engine, zbar.wasm, through the JavaScript API the page
+// calls, under Node: wasm_exec.js runs there as it does in a browser. Run
+// after the site is built: node --test site/test/
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const dist = fileURLToPath(new URL("../dist/", import.meta.url));
+let z;
+
+before(async () => {
+  await import(pathToFileURL(dist + "playground/wasm_exec.js").href);
+  const go = new globalThis.Go();
+  const { instance } = await WebAssembly.instantiate(readFileSync(dist + "playground/zbar.wasm"), go.importObject);
+  go.run(instance);
+  z = globalThis.zbar;
+  assert.ok(z, "zbar.wasm didn't register globalThis.zbar");
+});
+
+const call = (name, ...args) => JSON.parse(z[name](...args));
+
+test("the samples load cleanly, and their assertions pass", () => {
+  const samples = call("samples");
+  assert.equal(samples.length, 4);
+  for (const s of samples) {
+    const l = call("load", s.schema, s.relationships);
+    assert.deepEqual([l.schema, l.relationships], [[], []], s.name);
+    assert.ok(l.count > 0 && l.types.length > 0, s.name);
+    const as = call("assertions", s.assertions);
+    assert.ok(as.length >= 5 && as.every((a) => a.pass), `${s.name}: ${JSON.stringify(as.filter((a) => !a.pass))}`);
+  }
+});
+
+test("a schema error comes back with its line and column", () => {
+  const l = call("load", "definition user {}\n\ndefinition doc {\n\trelation viewer: nobody\n}\n", "");
+  assert.equal(l.schema.length, 1);
+  assert.equal(l.schema[0].line, 4);
+  assert.ok(l.schema[0].col > 1 && l.schema[0].msg.length > 0);
+  const c = call("check", "doc:a", "viewer", "user:b");
+  assert.match(c.error, /schema has errors/);
+});
+
+test("a check answers, and explains", () => {
+  const s = call("samples")[0];
+  call("load", s.schema, s.relationships);
+  const yes = call("check", "document:readme", "view", "user:alice");
+  assert.equal(yes.allowed, true);
+  assert.equal(yes.explanation.kind, "permission");
+  assert.equal(yes.explanation.allowed, true);
+  assert.ok(yes.explanation.children.length > 0);
+  assert.match(yes.text, /✓ document:readme#view/);
+  const no = call("check", "document:readme", "view", "user:dave");
+  assert.equal(no.allowed, false);
+  assert.match(no.text, /banned/);
+  const bad = call("check", "document:readme", "view", "not a subject");
+  assert.ok(bad.error);
+});
+
+test("lookups and expand", () => {
+  const s = call("samples")[0];
+  call("load", s.schema, s.relationships);
+  assert.deepEqual(call("lookup", "document", "view", "user:alice").items, ["faq", "readme"]);
+  assert.ok(call("lookupSubjects", "document:faq", "view", "user").items.includes("user:*"));
+  const e = call("expand", "folder:docs", "view");
+  assert.ok(e.tree && e.tree.children.length > 0);
+});
+
+test("assertions report each line", () => {
+  const s = call("samples")[0];
+  call("load", s.schema, s.relationships);
+  const as = call("assertions", "allowed document:readme#view@user:dave\nmaybe x\n// skipped\ndenied document:readme#view@user:dave");
+  assert.equal(as.length, 3);
+  assert.deepEqual([as[0].line, as[0].pass, as[0].got], [1, false, false]);
+  assert.ok(as[1].error);
+  assert.deepEqual([as[2].line, as[2].pass], [4, true]);
+});
+
+test("format, and a validation file out and back", () => {
+  assert.match(call("format", "definition user {}\ndefinition doc { relation v: user }").text, /\trelation v: user\n/);
+  assert.ok(call("format", "definition {").problems.length > 0);
+  const s = call("samples")[1];
+  const yaml = JSON.parse(z.exportYAML(s.schema, s.relationships, s.assertions));
+  assert.match(yaml, /^schema: \|/);
+  const back = call("importYAML", yaml);
+  assert.equal(back.schema, s.schema);
+  assert.equal(back.error, undefined);
+  call("load", back.schema, back.relationships);
+  assert.ok(call("assertions", back.assertions).every((a) => a.pass));
+  assert.ok(call("importYAML", "schemaFile: x.zed\n").error);
+});
+
+test("arguments that aren't strings are read as empty", () => {
+  const l = JSON.parse(z.load(42, undefined));
+  assert.ok(l.schema.length > 0 || l.types.length === 0);
+  assert.ok(call("check", null, {}, []).error);
+});

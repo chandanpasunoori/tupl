@@ -64,6 +64,17 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// mustToken fails the test on a write's error: mustToken(t)(z.Grant(...)).
+func mustToken(t *testing.T) func(zbar.Token, error) zbar.Token {
+	return func(tok zbar.Token, err error) zbar.Token {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+}
+
 func allowed(t *testing.T, z *zbar.Engine, c zbar.CheckRequest) bool {
 	t.Helper()
 	ok, err := z.Check(context.Background(), c)
@@ -75,7 +86,7 @@ func allowed(t *testing.T, z *zbar.Engine, c zbar.CheckRequest) bool {
 
 func TestQuickStart(t *testing.T) {
 	z, ctx := newEngine(t)
-	must(t, z.Grant(ctx,
+	mustToken(t)(z.Grant(ctx,
 		zbar.User("alice").As("editor").On("document", "readme"),
 		zbar.Object("team", "eng").Rel("member").As("viewer").On("document", "readme"),
 		zbar.User("bob").As("member").On("team", "eng"),
@@ -113,7 +124,7 @@ func TestQuickStart(t *testing.T) {
 	if !errors.Is(err, datastore.ErrInvalid) {
 		t.Fatalf("checking a wildcard: %v", err)
 	}
-	must(t, z.Revoke(ctx, zbar.User("alice").As("editor").On("document", "readme")))
+	mustToken(t)(z.Revoke(ctx, zbar.User("alice").As("editor").On("document", "readme")))
 	if allowed(t, z, zbar.User("alice").Can("edit").On("document", "readme")) {
 		t.Fatal("revoked access still granted")
 	}
@@ -125,7 +136,7 @@ func TestNoSchema(t *testing.T) {
 	if _, err := z.Check(ctx, zbar.User("a").Can("view").On("doc", "1")); !errors.Is(err, zbar.ErrNoSchema) {
 		t.Fatalf("check: %v", err)
 	}
-	if err := z.Grant(ctx, zbar.User("a").As("viewer").On("doc", "1")); !errors.Is(err, zbar.ErrNoSchema) {
+	if _, err := z.Grant(ctx, zbar.User("a").As("viewer").On("doc", "1")); !errors.Is(err, zbar.ErrNoSchema) {
 		t.Fatalf("grant: %v", err)
 	}
 }
@@ -172,7 +183,7 @@ func TestWriteValidation(t *testing.T) {
 func TestConditionsAreValidated(t *testing.T) {
 	z, ctx := newEngine(t)
 	owner := zbar.User("alice").As("owner").On("account", "acme")
-	must(t, z.Grant(ctx, owner))
+	mustToken(t)(z.Grant(ctx, owner))
 	sub := func(typ, rel string) zbar.Filter {
 		f := zbar.Filter{ResourceType: "account", Subject: &datastore.SubjectFilter{Type: typ}}
 		if rel != "" {
@@ -245,7 +256,7 @@ func TestFailClosed(t *testing.T) {
 	z := zbar.New(store)
 	_, err := z.WriteSchema(ctx, docsSchema)
 	must(t, err)
-	must(t, z.Grant(ctx, zbar.User("alice").As("owner").On("document", "d")))
+	mustToken(t)(z.Grant(ctx, zbar.User("alice").As("owner").On("document", "d")))
 	broken := zbar.New(failingStore{store})
 	c := zbar.User("alice").Can("edit").On("document", "d")
 	if ok, err := broken.Check(ctx, c); ok || !errors.Is(err, errDisk) {
@@ -264,7 +275,7 @@ func TestFailClosed(t *testing.T) {
 
 func TestCheckAllFailsOnAnyError(t *testing.T) {
 	z, ctx := newEngine(t)
-	must(t, z.Grant(ctx, zbar.User("alice").As("owner").On("document", "d")))
+	mustToken(t)(z.Grant(ctx, zbar.User("alice").As("owner").On("document", "d")))
 	all, err := z.CheckAll(ctx,
 		zbar.User("alice").Can("edit").On("document", "d"),
 		zbar.User("alice").Can("nope").On("document", "d"),
@@ -277,7 +288,7 @@ func TestCheckAllFailsOnAnyError(t *testing.T) {
 
 func TestMoveIsOneWrite(t *testing.T) {
 	z, ctx := newEngine(t)
-	must(t, z.Grant(ctx,
+	mustToken(t)(z.Grant(ctx,
 		zbar.User("old").As("viewer").On("folder", "a"),
 		zbar.User("new").As("viewer").On("folder", "b"),
 		zbar.Object("folder", "a").As("parent").On("document", "d"),
@@ -295,7 +306,7 @@ func TestMoveIsOneWrite(t *testing.T) {
 func TestKeepAnOwner(t *testing.T) {
 	z, ctx := newEngine(t)
 	owner := func(id string) zbar.Relationship { return zbar.User(id).As("owner").On("account", "1") }
-	must(t, z.Grant(ctx, owner("alice"), owner("bob")))
+	mustToken(t)(z.Grant(ctx, owner("alice"), owner("bob")))
 	keep := zbar.Ensure(zbar.Match("account", "1", "owner"))
 	if _, err := z.Write(ctx, zbar.Delete(owner("alice")), keep); err != nil {
 		t.Fatal(err)
@@ -392,7 +403,7 @@ func TestSchemaOrphans(t *testing.T) {
 				_, err := z.WriteSchema(ctx, orphanBase)
 				must(t, err)
 				for _, r := range c.stored {
-					must(t, z.Grant(ctx, tuple.MustParse(r)))
+					mustToken(t)(z.Grant(ctx, tuple.MustParse(r)))
 				}
 				_, rev, err := z.Schema(ctx)
 				must(t, err)
@@ -526,7 +537,7 @@ func TestWriteRevalidatesAfterSchemaChange(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	err = z.Grant(ctx, zbar.User("dan").As("banned").On("document", "d"))
+	_, err = z.Grant(ctx, zbar.User("dan").As("banned").On("document", "d"))
 	if !errors.Is(err, datastore.ErrInvalid) || !strings.Contains(err.Error(), `"document" has no relation "banned"`) {
 		t.Fatalf("got %v, want the write rejected under the new schema", err)
 	}
@@ -551,9 +562,9 @@ func TestWriteRetriesOnce(t *testing.T) {
 		}
 	}
 	hs.runs = 1
-	must(t, z.Grant(ctx, zbar.User("a").As("owner").On("document", "d")))
+	mustToken(t)(z.Grant(ctx, zbar.User("a").As("owner").On("document", "d")))
 	hs.runs = 2
-	err = z.Grant(ctx, zbar.User("b").As("owner").On("document", "d"))
+	_, err = z.Grant(ctx, zbar.User("b").As("owner").On("document", "d"))
 	if !errors.Is(err, datastore.ErrSchemaChanged) {
 		t.Fatalf("got %v, want ErrSchemaChanged after two schema changes", err)
 	}
@@ -561,7 +572,7 @@ func TestWriteRetriesOnce(t *testing.T) {
 
 func TestExplainAndExpand(t *testing.T) {
 	z, ctx := newEngine(t)
-	must(t, z.Grant(ctx, zbar.User("alice").As("owner").On("document", "d")))
+	mustToken(t)(z.Grant(ctx, zbar.User("alice").As("owner").On("document", "d")))
 	ok, exp, err := z.Explain(ctx, zbar.User("alice").Can("edit").On("document", "d"))
 	if err != nil || !ok || !strings.Contains(exp.String(), "document:d#owner@user:alice") {
 		t.Fatalf("%v %v\n%v", ok, err, exp)

@@ -1,0 +1,585 @@
+package com.example.zbar;
+
+import static com.example.zbar.Zbar.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.example.zbar.Support.Fake;
+import com.example.zbar.Support.Raw;
+import com.example.zbar.Support.Reply;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.IntFunction;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+class ClientTest {
+    static final String KEY = "zbar_THISKEYMUSTNEVERBEPRINTED";
+    static final CheckRequest ALICE_EDITS = user("alice").can("edit").on("document", "readme");
+    static final Relationship REL = user("a").as("owner").on("document", "x");
+
+    static Client client(String url) {
+        return Client.builder(url).key(KEY).retryBackoff(Duration.ofMillis(1)).build();
+    }
+
+    static Reply ok() {
+        return Reply.json(200, "{\"result\":\"RESULT_HAS_PERMISSION\",\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"}],\"writtenAt\":\"tok\"}");
+    }
+
+    static Reply unavailable() {
+        return Reply.json(503, "{\"code\":\"unavailable\",\"message\":\"down\"}");
+    }
+
+    static Reply aborted() {
+        return Reply.json(409, "{\"code\":\"aborted\",\"message\":\"schema changed\"}").with("Zbar-Error-Reason", "schema_changed");
+    }
+
+    static ZbarException fails(Runnable r) {
+        return assertThrows(ZbarException.class, r::run);
+    }
+
+    /** Only RESULT_HAS_PERMISSION allows, whatever allowed says: an unknown name, an unknown number and a missing result are denials. */
+    @Test
+    void denyUnlessExplicit() throws Exception {
+        for (String result : new String[] {"\"RESULT_UNSPECIFIED\"", "\"RESULT_CONDITIONAL\"", "\"RESULT_NO_PERMISSION\"", "\"RESULT_SURPRISE\"", "7", null}) {
+            String item = result == null ? "{\"allowed\":true}" : "{\"result\":" + result + ",\"allowed\":true}";
+            try (Fake f = new Fake((n, r) -> Reply.json(200, r.path().endsWith("/BulkCheck") ? "{\"results\":[" + item + "," + item + "]}" : item));
+                    Client z = client(f.url)) {
+                assertFalse(z.check(ALICE_EDITS), "check with " + result);
+                assertFalse(z.explain(ALICE_EDITS).allowed(), "explain with " + result);
+                assertEquals(List.of(false, false), z.checkAll(List.of(ALICE_EDITS, ALICE_EDITS)), "checkAll with " + result);
+            }
+        }
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{\"result\":\"RESULT_HAS_PERMISSION\"}")); Client z = client(f.url)) {
+            assertTrue(z.check(ALICE_EDITS));
+        }
+    }
+
+    /** The key appears in no printed form of a client, a builder or an error. */
+    @Test
+    void keyNeverPrinted() throws Exception {
+        List<String> printed = new ArrayList<>();
+        try (Fake denied = new Fake((n, r) -> Reply.json(401, "{\"code\":\"unauthenticated\",\"message\":\"no such key\"}"));
+                Fake lost = new Fake((n, r) -> unavailable());
+                Raw slow = new Raw(s -> sleep(2000));
+                Client z = client(denied.url)) {
+            printed.add(z.toString());
+            printed.add(z.using(full()).toString());
+            printed.add(Client.builder(denied.url).key(KEY).toString());
+            List<ZbarException> errs = new ArrayList<>();
+            errs.add(fails(() -> z.check(ALICE_EDITS)));
+            errs.add(fails(() -> client(lost.url).grant(REL)));
+            errs.add(fails(() -> Client.builder(slow.url).key(KEY).timeout(Duration.ofMillis(50)).build().check(ALICE_EDITS)));
+            errs.add(fails(() -> z.withDeadline(Instant.now()).check(ALICE_EDITS)));
+            String down = "http://127.0.0.1:" + Support.closedPort();
+            errs.add(fails(() -> client(down).check(ALICE_EDITS)));
+            for (ZbarException e : errs) {
+                StringWriter trace = new StringWriter();
+                e.printStackTrace(new PrintWriter(trace));
+                printed.add(e.toString());
+                printed.add(e.getMessage());
+                printed.add(trace.toString());
+            }
+            for (String p : printed) {
+                assertFalse(p.contains("THISKEY"), "the key is printed: " + p);
+            }
+            // It is sent, though.
+            assertEquals("Bearer " + KEY, denied.got.getFirst().header("Authorization"));
+        }
+    }
+
+    /**
+     * The JDK's own header logging, which is off unless asked for, prints every request header, the key included.
+     * The README says so; this keeps that true, and shows the key isn't logged without it.
+     */
+    @Test
+    void jdkHeaderLoggingPrintsTheKey() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{\"result\":\"RESULT_HAS_PERMISSION\"}"))) {
+            for (boolean logging : new boolean[] {false, true}) {
+                List<String> cmd = new ArrayList<>(List.of(System.getenv("ZBAR_JAVA_HOME") + "/bin/java"));
+                if (logging) {
+                    cmd.add("-Djdk.httpclient.HttpClient.log=headers");
+                }
+                cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), "com.example.zbar.LogProbe", f.url, KEY));
+                Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+                String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                assertEquals(0, p.waitFor(), out);
+                assertEquals(logging, out.contains(KEY), "with jdk.httpclient.HttpClient.log=headers " + (logging ? "on" : "off") + ":\n" + out);
+            }
+            assertEquals(2, f.count());
+        }
+    }
+
+    record Call(String name, Consumer<Client> run) {}
+
+    static final List<Call> READS = List.of(new Call("check", z -> z.check(ALICE_EDITS)), new Call("checkAll", z -> z.checkAll(List.of(ALICE_EDITS))));
+
+    static final List<Call> WRITES = List.of(
+            new Call("touch", z -> z.grant(REL)),
+            new Call("delete", z -> z.revoke(REL)),
+            new Call("create", z -> z.write(create(REL))),
+            new Call("require", z -> z.write(touch(REL), require(match("document", "x", "owner")))),
+            new Call("forbid", z -> z.write(touch(REL), forbid(match("document", "x", "owner")))),
+            new Call("ensure", z -> z.write(delete(REL), ensure(match("document", "x", "owner")))),
+            new Call("schema", z -> z.writeSchema("definition user {}", SchemaOptions.NONE)));
+
+    /** One retry case: the reply to the nth request, the requests the server must get, and whether the call succeeds. */
+    static void run(Call c, IntFunction<Reply> reply, int received, boolean succeeds, String outcome) throws Exception {
+        try (Fake f = new Fake((n, r) -> reply.apply(n)); Client z = client(f.url)) {
+            boolean ok = true;
+            try {
+                c.run().accept(z);
+            } catch (ZbarException e) {
+                ok = false;
+            }
+            assertEquals(List.of(received, succeeds), List.of(f.count(), ok), c.name() + " " + outcome);
+        }
+    }
+
+    @Test
+    void readRetries() throws Exception {
+        for (Call c : READS) {
+            run(c, n -> n <= 2 ? unavailable() : ok(), 3, true, "recovers from unavailable");
+            run(c, n -> unavailable(), 3, false, "gives up after 3");
+            run(c, n -> n <= 1 ? aborted() : ok(), 2, true, "retries aborted");
+            run(c, n -> Reply.json(403, "{\"code\":\"permission_denied\",\"message\":\"no\"}"), 1, false, "doesn't retry permission denied");
+        }
+    }
+
+    @Test
+    void writeRetries() throws Exception {
+        for (Call c : WRITES) {
+            // The server applied the write and the reply was lost: a retry
+            // could undo a revoke made in between.
+            run(c, n -> unavailable(), 1, false, "isn't retried after an unknown outcome");
+            run(c, n -> n <= 1 ? aborted() : ok(), 2, true, "is retried after aborted for a schema change");
+            run(c, n -> Reply.json(409, "{\"code\":\"aborted\",\"message\":\"x\"}"), 1, false, "isn't retried after an aborted without the reason");
+        }
+    }
+
+    /**
+     * The JDK retries a connection that failed before anything was sent, inside one send. How many lookups one send
+     * makes, against url, so the tests can tell its retries from the client's.
+     */
+    static int jdkLookupsPerSend(String url) throws Exception {
+        TestResolver.lookups.set(0);
+        TestResolver.refuse.set(1000);
+        try (java.net.http.HttpClient h = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build()) {
+            h.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding());
+        } catch (IOException e) {
+            // refused, as meant
+        }
+        TestResolver.refuse.set(0);
+        return TestResolver.lookups.get();
+    }
+
+    /** A connection never made (here, a refused lookup) means nothing was sent: reads and writes alike are sent again. */
+    @Test
+    void neverSentIsRetried() throws Exception {
+        List<Call> all = new ArrayList<>(READS);
+        all.addAll(WRITES);
+        for (Call c : all) {
+            try (Fake f = new Fake((n, r) -> ok())) {
+                String url = "http://count.zbar.test:" + f.url.substring(f.url.lastIndexOf(':') + 1);
+                int perSend = jdkLookupsPerSend(url);
+                try (Client z = client(url)) {
+                    // Refuse every lookup of the client's first send: only its own retry gets through.
+                    TestResolver.lookups.set(0);
+                    TestResolver.refuse.set(perSend);
+                    c.run().accept(z);
+                    assertEquals(List.of(perSend + 1, 1), List.of(TestResolver.lookups.get(), f.count()), c.name() + ": lookups and requests");
+                }
+            }
+        }
+    }
+
+    /** A write to a closed port was never sent, so the client sends it 3 times. */
+    @Test
+    void closedPortIsRetried() throws Exception {
+        String url = "http://count.zbar.test:" + Support.closedPort();
+        TestResolver.refuse.set(0);
+        TestResolver.lookups.set(0);
+        int perSend;
+        try (java.net.http.HttpClient h = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build()) {
+            h.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding());
+        } catch (IOException e) {
+            // refused, as meant
+        }
+        perSend = TestResolver.lookups.get();
+        TestResolver.lookups.set(0);
+        try (Client z = client(url)) {
+            assertEquals(Code.UNAVAILABLE, fails(() -> z.grant(REL)).code());
+        }
+        assertEquals(3 * perSend, TestResolver.lookups.get(), "3 sends of " + perSend + " lookups each");
+    }
+
+    @Test
+    void retryStopsAtDeadline() throws Exception {
+        try (Fake f = new Fake((n, r) -> unavailable()); Client z = Client.builder(f.url).retryBackoff(Duration.ofSeconds(2)).build()) {
+            // The first wait is uniform up to 2s, so about 1 call in 20 sleeps less than the 100ms and tries again with
+            // almost no time left: then deadline_exceeded is as right as unavailable. What matters is the time, over
+            // five calls, as a wait slept anyway shows on most but not all of them.
+            for (int i = 0; i < 5; i++) {
+                Instant start = Instant.now();
+                Code c = fails(() -> z.withDeadline(Instant.now().plusMillis(100)).check(ALICE_EDITS)).code();
+                assertTrue(c == Code.UNAVAILABLE || c == Code.DEADLINE_EXCEEDED, c.toString());
+                assertTrue(Support.since(start).toMillis() < 300, "call " + i + ": " + Support.since(start));
+            }
+        }
+    }
+
+    @Test
+    void timeoutHeader() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{}"))) {
+            Client.builder(f.url).timeout(Duration.ofMillis(200)).build().check(ALICE_EDITS);
+            long ms = Long.parseLong(f.got.getFirst().header("Connect-Timeout-Ms"));
+            assertTrue(ms > 0 && ms <= 200, "Connect-Timeout-Ms " + ms);
+            client(f.url).check(ALICE_EDITS);
+            long def = Long.parseLong(f.got.get(1).header("Connect-Timeout-Ms"));
+            assertTrue(def > 9000 && def <= 10000, "default Connect-Timeout-Ms " + def);
+        }
+    }
+
+    /** Connect-Timeout-Ms is what is left: of a deadline sooner than the timeout, and of the call on a retry. */
+    @Test
+    void timeoutHeaderIsWhatIsLeft() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{}")); Client z = client(f.url)) {
+            z.withDeadline(Instant.now().plusSeconds(2)).check(ALICE_EDITS);
+            long ms = Long.parseLong(f.got.getFirst().header("Connect-Timeout-Ms"));
+            assertTrue(ms > 1000 && ms <= 2000, "Connect-Timeout-Ms " + ms + " with 2s left");
+        }
+        try (Fake f = new Fake((n, r) -> n == 1 ? slowly(unavailable(), 300) : Reply.json(200, "{}"));
+                Client z = Client.builder(f.url).timeout(Duration.ofSeconds(5)).retryBackoff(Duration.ofMillis(1)).build()) {
+            z.check(ALICE_EDITS);
+            long first = Long.parseLong(f.got.get(0).header("Connect-Timeout-Ms"));
+            long second = Long.parseLong(f.got.get(1).header("Connect-Timeout-Ms"));
+            assertTrue(first > 4500 && first <= 5000 && second > 0 && second <= 4700, "a retry 300ms in sent " + first + ", then " + second);
+        }
+    }
+
+    static Reply slowly(Reply r, long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return r;
+    }
+
+    /**
+     * A backoff that isn't positive is refused; a huge one waits at most 2s, not overflows. 1L << 62 overflows only
+     * when doubled, at the second wait; the first wait is at most 2s, so a 2.5s timeout always reaches it.
+     */
+    @Test
+    void retryBackoffs() throws Exception {
+        for (Duration d : List.of(Duration.ofMillis(-1), Duration.ZERO)) {
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> Client.builder("http://127.0.0.1:1").retryBackoff(d).build()).code(), d.toString());
+        }
+        try (Fake f = new Fake((n, r) -> unavailable())) {
+            for (Duration d : List.of(Duration.ofNanos(1L << 62), Duration.ofDays(400L * 365), Duration.ofSeconds(Long.MAX_VALUE))) {
+                Client z = Client.builder(f.url).timeout(Duration.ofMillis(2500)).retryBackoff(d).build();
+                assertEquals(Code.UNAVAILABLE, fails(() -> z.check(ALICE_EDITS)).code(), d.toString());
+            }
+        }
+    }
+
+    /** A server that answers with the cursor it was sent would page forever: the read ends with internal, after the page's items. An empty page with a new cursor goes on. */
+    @Test
+    void aRepeatedCursorEndsTheRead() throws Exception {
+        try (Fake f = new Fake((n, r) -> r.body().contains("\"cursor\":\"\"") ? Reply.json(200, "{\"nextCursor\":\"a\"}")
+                        : r.body().contains("\"cursor\":\"a\"") ? Reply.json(200, "{\"resourceIds\":[\"x\"],\"nextCursor\":\"b\"}")
+                        : Reply.json(200, "{\"resourceIds\":[\"y\"],\"nextCursor\":\"b\"}"));
+                Client z = client(f.url)) {
+            List<String> got = new java.util.ArrayList<>();
+            ZbarException e = fails(() -> z.lookup(user("alice").can("view").all("document")).limit(10).forEach(got::add));
+            assertEquals(List.of("x", "y"), got);
+            assertEquals(Code.INTERNAL, e.code());
+            assertEquals(3, f.count());
+        }
+    }
+
+    /** A key holding both ends of the range, 0x21 and 0x7E, is sent as it is. */
+    @Test
+    void aKeyAtTheEdgesIsSentAsItIs() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{}")); Client z = Client.create(f.url, "zbar_!x~")) {
+            z.check(ALICE_EDITS);
+            assertEquals("Bearer zbar_!x~", f.got.getFirst().header("Authorization"));
+        }
+    }
+
+    /** A trailing slash is trimmed, not doubled before the path. */
+    @Test
+    void trailingSlashIsTrimmed() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{}")); Client z = client(f.url + "/")) {
+            z.check(ALICE_EDITS);
+            assertEquals("/zbar.v1.PermissionsService/Check", f.got.getFirst().path());
+        }
+    }
+
+    @Test
+    void expiredDeadlineIsntSent() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{}")); Client z = client(f.url)) {
+            assertEquals(Code.DEADLINE_EXCEEDED, fails(() -> z.withDeadline(Instant.now()).check(ALICE_EDITS)).code());
+            assertEquals(0, f.count());
+        }
+    }
+
+    @Test
+    void userAgent() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{}")); Client z = client(f.url)) {
+            z.check(ALICE_EDITS);
+            assertEquals("zbar-java/0.0.0", f.got.getFirst().header("User-Agent"));
+        }
+    }
+
+    @Test
+    void errorFields() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(400, "{\"code\":\"failed_precondition\",\"message\":\"no schema\"}")
+                        .with("Zbar-Error-Reason", "no_schema").with("Zbar-Request-Id", "R1"));
+                Client z = client(f.url)) {
+            ZbarException e = fails(() -> z.check(ALICE_EDITS));
+            assertEquals(List.of(Code.FAILED_PRECONDITION, "no_schema", "R1"), List.of(e.code(), e.reason(), e.requestId()));
+            assertTrue(e.getMessage().contains("R1"), e.getMessage());
+            assertTrue(e.getMessage().contains("no schema"), "the server's message is dropped: " + e.getMessage());
+            assertEquals("failed_precondition", e.code().toString());
+        }
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{\"results\":[{\"error\":{\"code\":\"invalid_argument\",\"message\":\"bad\",\"reason\":\"invalid\"}}]}"));
+                Client z = client(f.url)) {
+            ZbarException e = fails(() -> z.checkAll(List.of(ALICE_EDITS)));
+            assertEquals(List.of(Code.INVALID_ARGUMENT, "invalid"), List.of(e.code(), e.reason()));
+        }
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"}]}")); Client z = client(f.url)) {
+            assertEquals(Code.INTERNAL, fails(() -> z.checkAll(List.of(ALICE_EDITS, ALICE_EDITS))).code());
+        }
+    }
+
+    /** The replies every SDK must deny (sdk/conformance/deny.json): a check returns false or fails, and is never allowed. */
+    @Test
+    void sharedDenials() throws Exception {
+        JsonNode table = Support.JSON.readTree(Support.root().resolve("sdk/conformance/deny.json").toFile());
+        assertTrue(table.get("replies").size() >= 10);
+        for (JsonNode row : table.get("replies")) {
+            String body = row.get("body").stringValue();
+            try (Fake f = new Fake((n, r) -> Reply.json(200, body)); Client z = client(f.url)) {
+                boolean allowed;
+                try {
+                    allowed = z.check(ALICE_EDITS);
+                } catch (ZbarException e) {
+                    allowed = false;
+                }
+                assertFalse(allowed, row.get("name").stringValue());
+            }
+        }
+    }
+
+    /** The replies every SDK must read the same way (sdk/conformance/http-errors.json). */
+    @Test
+    void httpErrors() throws Exception {
+        JsonNode table = Support.JSON.readTree(Support.root().resolve("sdk/conformance/http-errors.json").toFile());
+        assertFalse(table.get("replies").isEmpty());
+        for (JsonNode row : table.get("replies")) {
+            Map<String, String> headers = new java.util.HashMap<>();
+            row.get("headers").properties().forEach(e -> headers.put(e.getKey(), e.getValue().stringValue()));
+            Reply reply = new Reply(row.get("status").intValue(), headers, row.get("body").stringValue());
+            for (Call c : List.of(WRITES.getFirst(), READS.getFirst())) {
+                int sends = row.get(c == READS.getFirst() ? "read_sends" : "write_sends").intValue();
+                try (Fake f = new Fake((n, r) -> reply); Client z = client(f.url)) {
+                    ZbarException e = fails(() -> c.run().accept(z));
+                    assertEquals(List.of(row.get("code").stringValue(), row.get("reason").stringValue(), sends),
+                            List.of(e.code().toString(), e.reason(), f.count()), row.get("name").stringValue() + ", " + c.name() + ": " + e.getMessage());
+                }
+            }
+        }
+    }
+
+    static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    static void write(Socket s, String text) throws IOException {
+        OutputStream o = s.getOutputStream();
+        o.write(text.getBytes(StandardCharsets.UTF_8));
+        o.flush();
+    }
+
+    /** A write that reached the server isn't retried; a read is. The JDK sends a POST once on a hang-up. */
+    @Test
+    void realSockets() throws Exception {
+        Support.RawAnswer hangUp = s -> {};
+        Support.RawAnswer cutOff = s -> write(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"writ");
+        for (var answer : List.of(Map.entry("hangs up", hangUp), Map.entry("cuts the reply off", cutOff))) {
+            for (var c : List.of(Map.entry(WRITES.getFirst(), 1), Map.entry(READS.getFirst(), 3))) {
+                try (Raw r = new Raw(answer.getValue()); Client z = client(r.url)) {
+                    ZbarException e = fails(() -> c.getKey().run().accept(z));
+                    assertEquals(List.of(Code.UNAVAILABLE, c.getValue()), List.of(e.code(), r.requests.get()),
+                            "a server that " + answer.getKey() + ", " + c.getKey().name() + ": " + e.getMessage());
+                }
+            }
+        }
+    }
+
+    /** The timeout bounds the whole call, not each read: a reply that keeps coming, a byte at a time, still ends at the deadline. */
+    @Test
+    void deadlineHoldsAgainstASlowReply() throws Exception {
+        String body = "{\"result\": \"RESULT_HAS_PERMISSION\"" + " ".repeat(25) + "}";
+        for (String[] drip : new String[][] {
+                {"the body", "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + body.length() + "\r\n\r\n", body},
+                {"the headers", "HTTP/1.1 200 OK\r\n", "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"}}) {
+            try (Raw r = new Raw(s -> {
+                        write(s, drip[1]);
+                        for (char ch : drip[2].toCharArray()) {
+                            sleep(200);
+                            write(s, String.valueOf(ch));
+                        }
+                    });
+                    Client z = Client.builder(r.url).timeout(Duration.ofMillis(500)).build()) {
+                Instant start = Instant.now();
+                ZbarException e = fails(() -> z.check(ALICE_EDITS));
+                Duration took = Support.since(start);
+                assertEquals(Code.DEADLINE_EXCEEDED, e.code(), "a reply that drips " + drip[0] + ": " + e.getMessage());
+                assertTrue(took.toMillis() < 800, "a reply that drips " + drip[0] + ": took " + took);
+            }
+        }
+    }
+
+    /**
+     * When the deadline passes mid-reply, the client cancels the exchange: the server sees the connection close soon
+     * after, rather than the JDK reading the slow reply to its end.
+     */
+    @Test
+    void theExchangeIsCancelledAtTheDeadline() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Instant> closed = new java.util.concurrent.atomic.AtomicReference<>();
+        try (Raw r = new Raw(s -> {
+                    write(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n");
+                    try {
+                        for (int i = 0; i < 100; i++) {
+                            sleep(100);
+                            write(s, " ");
+                        }
+                    } catch (IOException e) {
+                        closed.set(Instant.now());
+                    }
+                });
+                Client z = Client.builder(r.url).timeout(Duration.ofMillis(500)).build()) {
+            assertEquals(Code.DEADLINE_EXCEEDED, fails(() -> z.check(ALICE_EDITS)).code());
+            Instant gaveUp = Instant.now();
+            for (int i = 0; i < 30 && closed.get() == null; i++) {
+                sleep(100);
+            }
+            assertNotNull(closed.get(), "the server could still write 3s after the deadline: the exchange wasn't cancelled");
+            assertTrue(Duration.between(gaveUp, closed.get()).toMillis() < 1500, "closed " + Duration.between(gaveUp, closed.get()) + " after the deadline");
+        }
+    }
+
+    /** A lookup slower than the timeout: the call ends at the deadline, and the request isn't sent later. */
+    @Test
+    void nothingIsSentAfterTheDeadline() throws Exception {
+        try (Raw r = new Raw(s -> write(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"));
+                Client z = Client.builder("http://slow.zbar.test:" + r.port()).timeout(Duration.ofMillis(500)).build()) {
+            Instant start = Instant.now();
+            assertEquals(Code.DEADLINE_EXCEEDED, fails(() -> z.revoke(REL)).code());
+            assertTrue(Support.since(start).toMillis() < 800);
+            sleep(1000);
+            assertEquals(0, r.requests.get(), "the revoke was sent after its deadline");
+        }
+    }
+
+    /** A paged read ends after an error, so a loop that logs errors and goes on doesn't send the same page forever. */
+    @Test
+    void pagesEndAfterAnError() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(403, "{\"code\":\"permission_denied\",\"message\":\"no\"}")); Client z = client(f.url)) {
+            Iterator<Relationship> it = z.read(match("document", "", "")).iterator();
+            assertEquals(Code.PERMISSION_DENIED, fails(it::hasNext).code());
+            assertFalse(it.hasNext());
+            assertEquals(1, f.count());
+        }
+    }
+
+    /** A bad URL is the caller's mistake: invalid_argument when the client is built, never a retried unavailable. */
+    @Test
+    void badUrlsAreRefused() {
+        for (String url : new String[] {"localhost:8080", "not a url", "ftp://x", "", "http://", "http://127.0.0.1:1?x=1", "http://127.0.0.1:1#a", "http://127.0.0.1:1/p?", "http:/x", "http:x",
+                "http://zuser:zpass-123@127.0.0.1:1", "http://zuser@127.0.0.1:1", "http://@127.0.0.1:1", "HTTPS://zuser:zpass-123@127.0.0.1:1/p?x"}) {
+            ZbarException e = fails(() -> Client.create(url, KEY));
+            assertEquals(List.of(Code.INVALID_ARGUMENT, "invalid"), List.of(e.code(), e.reason()), url);
+            // A user or password in the URL is shown nowhere.
+            StringWriter trace = new StringWriter();
+            e.printStackTrace(new PrintWriter(trace));
+            for (String p : List.of(e.toString(), e.getMessage(), trace.toString())) {
+                assertFalse(p.contains("zuser") || p.contains("zpass"), url + ": the credentials are printed: " + p);
+            }
+        }
+        assertEquals(Code.INVALID_ARGUMENT, fails(() -> Client.create(null, KEY)).code());
+    }
+
+    /** Nulls, which a type can't rule out, are invalid_argument before anything is sent. */
+    @Test
+    void nullsAreRefused() throws Exception {
+        try (Fake f = new Fake((n, r) -> ok()); Client z = client(f.url)) {
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> z.check(null)).code());
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> z.write(touch(REL), null)).code());
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> user(null)).code());
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> z.using(null)).code());
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> z.grant((Relationship) null)).code());
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> z.grant((Relationship[]) null)).code());
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> z.write((WriteOp[]) null)).code());
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> z.write(touch(REL, null))).code());
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> z.write(new Touch(java.util.Arrays.asList(REL, null)))).code());
+            assertEquals(0, f.count());
+        }
+    }
+
+    /** Schemes are case-insensitive, and a path prefix is fine. */
+    @Test
+    void urlForms() {
+        // An @ in the path isn't a user.
+        for (String url : new String[] {"HTTP://127.0.0.1:1", "http://127.0.0.1:1/prefix/", "http://127.0.0.1:1/at@path"}) {
+            Client.create(url, null).close();
+        }
+    }
+
+    /** A key with a control character, as a key read from a file may end in a newline, is refused, and nothing shows any part of it. */
+    @Test
+    void badKeysAreRefused() {
+        for (String key : new String[] {"sekrit\nkey-456", "sekrit\rkey-456", "sekrit\0key-456", "sekritkey-456\n", "sekrit\tkey-456", "sekrit key-456", "sekrit€key-456", "sekritékey-456", "sekrit\u007fkey-456"}) {
+            ZbarException e = fails(() -> Client.create("http://zbar.test", key));
+            assertEquals(List.of(Code.INVALID_ARGUMENT, "invalid"), List.of(e.code(), e.reason()));
+            StringWriter trace = new StringWriter();
+            e.printStackTrace(new PrintWriter(trace));
+            for (String p : List.of(e.toString(), e.getMessage(), trace.toString())) {
+                assertFalse(p.contains("sekrit") || p.contains("key-456"), "part of the key is printed: " + p);
+            }
+        }
+    }
+
+    /** A far-off deadline or a timeout of centuries saturates instead of overflowing; the timeout still holds. */
+    @Test
+    void farDeadlinesSaturate() throws Exception {
+        try (Fake f = new Fake((n, r) -> ok())) {
+            assertTrue(client(f.url).withDeadline(Instant.MAX).check(ALICE_EDITS));
+            long ms = Long.parseLong(f.got.getFirst().header("Connect-Timeout-Ms"));
+            assertTrue(ms > 9000 && ms <= 10000, "withDeadline(Instant.MAX) lost the 10s timeout: Connect-Timeout-Ms " + ms);
+            assertTrue(Client.builder(f.url).timeout(Duration.ofDays(400L * 365)).build().check(ALICE_EDITS));
+            // Past 10 digits of ms, as connect-go does, no header: a server refuses a longer one.
+            assertNull(f.got.get(1).header("Connect-Timeout-Ms"), "400 years sent Connect-Timeout-Ms");
+            assertTrue(Client.builder(f.url).timeout(Duration.ofDays(200)).build().check(ALICE_EDITS));
+            assertNull(f.got.get(2).header("Connect-Timeout-Ms"), "200 days sent Connect-Timeout-Ms");
+        }
+    }
+}
