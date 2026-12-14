@@ -611,3 +611,11 @@ playground tags both engine encodings alike @@ internal/playground/playground.go
 playground compares If-None-Match strongly @@ internal/playground/playground.go @@ ./internal/playground @@ 		t = strings.TrimPrefix(strings.TrimSpace(t), "W/") @@ 		t = strings.TrimSpace(t)
 playground won't serve Go's license for wasm_exec.js @@ internal/playground/playground.go @@ ./internal/playground @@ 	".LICENSE": "text/plain; charset=utf-8", @@ 	".LICENSE_": "text/plain; charset=utf-8",
 site ships wasm_exec.js without Go's license @@ site/build/main.go @@ site @@ 			return write(filepath.Join(dir, loaderLicense), license) @@ 			_ = license<NL><TAB><TAB><TAB>return nil
+walk cache key leaves out the revision @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission} @@ 	k := walkKey{sub: sub, typ: typ, perm: permission}
+walk cache key leaves out the subject @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission} @@ 	k := walkKey{rev: e.reader.Revision(), typ: typ, perm: permission}
+walk cache key leaves out the type @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission} @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, perm: permission}
+walk cache key leaves out the permission @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission} @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ}
+walk cache never refreshes an entry @@ eval/walkcache.go @@ ./eval @@ 	c.hits++<NL><TAB>c.order.MoveToFront(el) @@ 	c.hits++
+lookup page repeats the cursor's id @@ eval/lookup.go @@ ./eval @@ 		from++ @@ 		from += 0
+server never uses its walk cache @@ server/server.go @@ ./server @@ 		opts = append(opts, zbar.WithWalkCache(walks)) @@ 		_ = walks
+serve ignores ZBAR_WALK_CACHE_BYTES @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ 			cfg.WalkCacheBytes, err = strconv.ParseInt(v, 10, 64) @@ 			_, err = strconv.ParseInt(v, 10, 64)

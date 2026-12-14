@@ -125,6 +125,7 @@ func TestMatchesReferenceRedis(t *testing.T) {
 func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Datastore) {
 	ctx := context.Background()
 	solverCases, undefined, checks, reached, lookups := 0, 0, 0, 0, 0
+	var walkHits, walkEvictions int64
 	for i := range cases {
 		seed := *propSeed + uint64(i)
 		r := rand.New(rand.NewPCG(seed, seed))
@@ -141,6 +142,10 @@ func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Dat
 		}
 		reader := ds.At(rev)
 		opts := Options{MaxDepth: 1000, MaxWork: 10_000_000}
+		// Paged lookups go through a small walk cache, one per store, so
+		// that walks are kept between pages and dropped partway.
+		paged := opts
+		paged.Walks = NewWalkCache(2 << 10)
 		shared := New(c.Schema, reader, opts)
 		fail := func(req Request, got Result, gotErr error, want refeval.Value) {
 			var rels []string
@@ -213,7 +218,7 @@ func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Dat
 					var err error
 					for {
 						var ids []string
-						ids, after, err = New(c.Schema, reader, opts).LookupResources(ctx, d.Name, m.Name, sub, after, 2)
+						ids, after, err = New(c.Schema, reader, paged).LookupResources(ctx, d.Name, m.Name, sub, after, 2)
 						got = append(got, ids...)
 						pages++
 						if err != nil || after == "" {
@@ -239,6 +244,8 @@ func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Dat
 				}
 			}
 		}
+		walkHits += paged.Walks.Stats().Hits
+		walkEvictions += paged.Walks.Stats().Evictions
 		if shared.Stats().Solved > 0 {
 			solverCases++
 		}
@@ -255,7 +262,10 @@ func matchReference(t *testing.T, cases int, open func(*testing.T) datastore.Dat
 			}
 		}
 	}
-	t.Logf("%d cases, %d checks; the fixpoint solver ran in %d cases; %d checks were undefined; reach found %d nodes; %d lookups", cases, checks, solverCases, undefined, reached, lookups)
+	t.Logf("%d cases, %d checks; the fixpoint solver ran in %d cases; %d checks were undefined; reach found %d nodes; %d lookups; the walk cache hit %d times and evicted %d", cases, checks, solverCases, undefined, reached, lookups, walkHits, walkEvictions)
+	if cases >= 20 && (walkHits == 0 || walkEvictions == 0) {
+		t.Fatalf("the walk cache was never used, or never full: %d hits, %d evictions", walkHits, walkEvictions)
+	}
 	if cases >= 20 && (solverCases == 0 || undefined == 0) {
 		t.Fatalf("the generator never reached the fixpoint solver or an undefined answer")
 	}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/chandanpasunoori/zbar"
 	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/zbar/eval"
 	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
 	"github.com/chandanpasunoori/zbar/internal/playground"
 )
@@ -89,6 +90,10 @@ type Config struct {
 	// counted in zbar_mismatches_unlogged_total, and their explanations are
 	// never computed.
 	MismatchLogPerSecond float64
+	// WalkCacheBytes bounds the cache that keeps a lookup's walk between
+	// its pages, so that later pages only check (eval.WalkCache). Default
+	// 64 MiB; negative turns it off.
+	WalkCacheBytes int64
 	// Playground serves the browser playground at /playground/ on the
 	// public listener: static files only, which call nothing. New fails
 	// with playground.ErrNotBuilt if this zbar was built without it.
@@ -142,6 +147,9 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.MismatchLogPerSecond == 0 {
 		cfg.MismatchLogPerSecond = 100
 	}
+	if cfg.WalkCacheBytes == 0 {
+		cfg.WalkCacheBytes = 64 << 20
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -149,12 +157,18 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("server: datastore id: %w", err)
 	}
+	opts := []zbar.Option{zbar.WithLimits(cfg.MaxDepth, cfg.MaxWork)}
+	var walks *eval.WalkCache
+	if cfg.WalkCacheBytes > 0 {
+		walks = eval.NewWalkCache(cfg.WalkCacheBytes)
+		opts = append(opts, zbar.WithWalkCache(walks))
+	}
 	s := &Server{
 		cfg:     cfg,
-		engine:  zbar.New(cfg.Datastore, zbar.WithLimits(cfg.MaxDepth, cfg.MaxWork)),
+		engine:  zbar.New(cfg.Datastore, opts...),
 		tokens:  newTokens(id),
 		log:     cfg.Logger,
-		metrics: newMetrics(),
+		metrics: newMetrics(walks),
 	}
 	s.cache = newCache(cfg.CacheSize)
 	s.feed = newFeed(cfg.Datastore, cfg.MaxStaleness, s.log, s.metrics, s.cache.flush)

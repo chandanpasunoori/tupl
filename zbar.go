@@ -56,7 +56,13 @@ type Option func(*Engine)
 
 // WithLimits sets the depth and work limits of each check.
 func WithLimits(maxDepth, maxWork int) Option {
-	return func(z *Engine) { z.opts = eval.Options{MaxDepth: maxDepth, MaxWork: maxWork} }
+	return func(z *Engine) { z.opts.MaxDepth, z.opts.MaxWork = maxDepth, maxWork }
+}
+
+// WithWalkCache keeps lookups' walks between their pages in c, which must
+// serve this engine's datastore alone.
+func WithWalkCache(c *eval.WalkCache) Option {
+	return func(z *Engine) { z.opts.Walks = c }
 }
 
 // WithPageSize sets how many results a lookup computes at a time. Default

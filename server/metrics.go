@@ -6,6 +6,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/chandanpasunoori/zbar/eval"
 )
 
 type metrics struct {
@@ -22,7 +24,7 @@ type metrics struct {
 	mismatchesUnlogged prometheus.Counter
 }
 
-func newMetrics() *metrics {
+func newMetrics(walks *eval.WalkCache) *metrics {
 	m := &metrics{
 		registry: prometheus.NewRegistry(),
 		checks: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -56,6 +58,25 @@ func newMetrics() *metrics {
 	m.registry.MustRegister(m.checks, m.checkSeconds, m.cacheRequests, m.datastoreErrors, m.feedResets, m.feedRevision,
 		m.compared, m.mismatchesUnlogged,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	if walks != nil {
+		stat := func(f func(eval.WalkCacheStats) int64) func() float64 {
+			return func() float64 { return float64(f(walks.Stats())) }
+		}
+		m.registry.MustRegister(
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "zbar_walk_cache_requests_total", Help: "Lookup pages that asked the walk cache, by outcome.", ConstLabels: prometheus.Labels{"outcome": "hit"},
+			}, stat(func(s eval.WalkCacheStats) int64 { return s.Hits })),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "zbar_walk_cache_requests_total", Help: "Lookup pages that asked the walk cache, by outcome.", ConstLabels: prometheus.Labels{"outcome": "miss"},
+			}, stat(func(s eval.WalkCacheStats) int64 { return s.Misses })),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "zbar_walk_cache_evictions_total", Help: "Walks dropped from the walk cache to make room.",
+			}, stat(func(s eval.WalkCacheStats) int64 { return s.Evictions })),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+				Name: "zbar_walk_cache_bytes", Help: "The walk cache's size, as it counts bytes.",
+			}, stat(func(s eval.WalkCacheStats) int64 { return s.Bytes })),
+		)
+	}
 	for _, r := range []string{"allowed", "denied", "error"} {
 		m.checks.WithLabelValues(r)
 	}

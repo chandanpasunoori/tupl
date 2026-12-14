@@ -740,7 +740,7 @@ func (failingWatch) Watch(context.Context, datastore.Revision) iter.Seq2[datasto
 func TestFeedFlushesOnError(t *testing.T) {
 	var mu sync.Mutex
 	resets := 0
-	f := newFeed(failingWatch{memory.New()}, time.Second, slog.New(slog.DiscardHandler), newMetrics(), func() {
+	f := newFeed(failingWatch{memory.New()}, time.Second, slog.New(slog.DiscardHandler), newMetrics(nil), func() {
 		mu.Lock()
 		resets++
 		mu.Unlock()
@@ -766,7 +766,7 @@ func TestFeedStaleness(t *testing.T) {
 		}
 	}
 	c := &fakeClock{now: time.Unix(1_000_000, 0)}
-	f := newFeed(store, 5*time.Second, slog.Default(), newMetrics(), func() {})
+	f := newFeed(store, 5*time.Second, slog.Default(), newMetrics(nil), func() {})
 	f.now = c.Now
 	f.advance(1, true)
 	if rev, err := f.current(ctx); err != nil || rev != 1 {

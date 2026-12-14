@@ -41,6 +41,7 @@ type serveConfig struct {
 	DeniedSample    float64       `yaml:"denied_sample_rate"`
 	MismatchLogRate float64       `yaml:"mismatch_log_per_second"`
 	Playground      bool          `yaml:"playground"`
+	WalkCacheBytes  int64         `yaml:"walk_cache_bytes"`
 	LogFormat       string        `yaml:"log_format"`
 	MaxDepth        int           `yaml:"max_depth"`
 	MaxWork         int           `yaml:"max_work"`
@@ -72,6 +73,8 @@ variables (ZBAR_DATASTORE, ZBAR_LISTEN, ...), then flags.
   --allowed-sample-rate, --denied-sample-rate  sampling for the decision log (0.01, 0.1)
   --mismatch-log-per-second  disagreements with another system's decision
                       logged each second, unsampled (default 100; -1 logs none)
+  --walk-cache-bytes  bytes of lookups' walks kept between their pages
+                      (default 64 MiB; -1 turns it off)
   --playground        serve the browser playground at /playground/ (default
                       off; needs a zbar built with make zbar)
   --log-format        json or text (default json)
@@ -133,6 +136,7 @@ func parseServe(args []string, stderr io.Writer) (serveConfig, int) {
 	fs.Float64Var(&flagCfg.DeniedSample, "denied-sample-rate", 0, "")
 	fs.Float64Var(&flagCfg.MismatchLogRate, "mismatch-log-per-second", 0, "")
 	fs.BoolVar(&flagCfg.Playground, "playground", false, "")
+	fs.Int64Var(&flagCfg.WalkCacheBytes, "walk-cache-bytes", 0, "")
 	fs.StringVar(&flagCfg.LogFormat, "log-format", "", "")
 	fs.IntVar(&flagCfg.MaxDepth, "max-depth", 0, "")
 	fs.IntVar(&flagCfg.MaxWork, "max-work", 0, "")
@@ -184,6 +188,10 @@ func applyEnv(cfg *serveConfig) error {
 		"max_staleness": func(v string) (err error) { cfg.MaxStaleness, err = time.ParseDuration(v); return err },
 		"insecure_no_auth": func(v string) (err error) {
 			cfg.InsecureNoAuth, err = strconv.ParseBool(v)
+			return err
+		},
+		"walk_cache_bytes": func(v string) (err error) {
+			cfg.WalkCacheBytes, err = strconv.ParseInt(v, 10, 64)
 			return err
 		},
 		"playground": func(v string) (err error) {
@@ -249,6 +257,8 @@ func applyFlag(cfg, f *serveConfig, name string) {
 		cfg.MismatchLogRate = f.MismatchLogRate
 	case "playground":
 		cfg.Playground = f.Playground
+	case "walk-cache-bytes":
+		cfg.WalkCacheBytes = f.WalkCacheBytes
 	case "log-format":
 		cfg.LogFormat = f.LogFormat
 	case "max-depth":
@@ -343,6 +353,7 @@ func runServer(ctx context.Context, cfg serveConfig, log *slog.Logger, stderr io
 		DeniedSampleRate:     cfg.DeniedSample,
 		MismatchLogPerSecond: cfg.MismatchLogRate,
 		Playground:           cfg.Playground,
+		WalkCacheBytes:       cfg.WalkCacheBytes,
 		Limits: server.Limits{
 			MaxBodyBytes: cfg.MaxBodyBytes, MaxReplyBytes: cfg.MaxReplyBytes, MaxSchemaBytes: cfg.MaxSchemaBytes,
 			MaxBulkCheckItems: cfg.MaxBulkCheck, MaxPageSize: cfg.MaxPageSize,

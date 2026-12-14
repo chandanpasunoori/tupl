@@ -59,6 +59,9 @@ type Options struct {
 	// MaxWork limits how many (object, relation) nodes one check may visit.
 	// Default 100000.
 	MaxWork int
+	// Walks, if set, keeps lookups' walks between their pages. It must
+	// belong to the store the evaluator reads.
+	Walks *WalkCache
 }
 
 const (

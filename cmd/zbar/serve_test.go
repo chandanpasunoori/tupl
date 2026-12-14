@@ -101,6 +101,23 @@ func TestServeMismatchLogSetting(t *testing.T) {
 	}
 }
 
+func TestServeWalkCacheSetting(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "zbar.yaml")
+	if err := os.WriteFile(file, []byte("walk_cache_bytes: 1000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := parseServe([]string{"--config", file}, io.Discard); cfg.WalkCacheBytes != 1000 {
+		t.Fatalf("file: %v", cfg.WalkCacheBytes)
+	}
+	t.Setenv("ZBAR_WALK_CACHE_BYTES", "2000")
+	if cfg, _ := parseServe([]string{"--config", file}, io.Discard); cfg.WalkCacheBytes != 2000 {
+		t.Fatalf("env: %v", cfg.WalkCacheBytes)
+	}
+	if cfg, _ := parseServe([]string{"--config", file, "--walk-cache-bytes", "-1"}, io.Discard); cfg.WalkCacheBytes != -1 {
+		t.Fatalf("flag: %v", cfg.WalkCacheBytes)
+	}
+}
+
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer

@@ -34,7 +34,7 @@ Services: PermissionsService (Check, BulkCheck, Expand, LookupResources, LookupS
 
 ## Lookups
 
-LookupResources returns the ids of the objects of a type on which a subject has a permission. LookupSubjects returns the ids of the subjects of a type, among those the store mentions, that have a permission on an object. It also returns `everyoneElse`, which says whether a subject the store never mentions has it, for example through a wildcard. Both page with `limit` and `cursor`, and the cursor pins the revision of the first page. LookupResources finds its candidates by walking back from the subject: the relationships that name it or its type's wildcard, the subject sets those give it, the permissions that use what it reached, and the objects whose arrows lead there. It then checks each candidate, so exclusions and intersections are applied exactly as in Check. Its cost grows with what the subject can reach, not with the number of objects of the type; each page walks again, so a subject that reaches many objects pays for the walk on every page. (Before this, it checked every object of the type.) LookupSubjects still checks every subject the store mentions.
+LookupResources returns the ids of the objects of a type on which a subject has a permission. LookupSubjects returns the ids of the subjects of a type, among those the store mentions, that have a permission on an object. It also returns `everyoneElse`, which says whether a subject the store never mentions has it, for example through a wildcard. Both page with `limit` and `cursor`, and the cursor pins the revision of the first page. LookupResources finds its candidates by walking back from the subject: the relationships that name it or its type's wildcard, the subject sets those give it, the permissions that use what it reached, and the objects whose arrows lead there. It then checks each candidate, so exclusions and intersections are applied exactly as in Check. Its cost grows with what the subject can reach, not with the number of objects of the type. (Before this, it checked every object of the type.) The server keeps each walk's sorted candidates in a cache, by revision, subject, resource type and permission, so a lookup's later pages only check: their cursor pins the revision, and a revision never changes. The cache holds at most `walk_cache_bytes` (64 MiB by default) and drops the least recently used walk first. A page whose walk was dropped, or that reaches another instance of the server, walks again and gets the same answer. LookupSubjects still checks every subject the store mentions.
 
 ## Streams
 
@@ -118,6 +118,7 @@ An explanation lists at most 10 children under a node and 10,000 nodes in all, t
 - `zbar_datastore_errors_total`;
 - `zbar_feed_resets_total`;
 - `zbar_feed_revision`;
+- `zbar_walk_cache_requests_total{outcome}` (hit or miss), `zbar_walk_cache_evictions_total` and `zbar_walk_cache_bytes`, for the lookups' walk cache;
 - `zbar_compared_checks_total{outcome, resource_type, permission}` and `zbar_mismatches_unlogged_total`, for checks compared with another system's decision ([below](#comparing-with-another-system));
 - the Go and process metrics.
 
@@ -165,6 +166,7 @@ Settings come from a YAML file (`--config`), then `ZBAR_*` environment variables
 | `max_staleness`, `cache_size` | `5s`, `100000` (`-1` turns the cache off) |
 | `decision_log`, `allowed_sample_rate`, `denied_sample_rate` | none, 0.01, 0.1 |
 | `mismatch_log_per_second` | 100 (`-1` logs none; they are still counted) |
+| `walk_cache_bytes` | 64 MiB of lookups' walks kept between their pages (`-1` turns it off) |
 | `playground` | false; true serves the browser playground at `/playground/` |
 | `log_format` | `json`, or `text` |
 | the limits above | as listed |

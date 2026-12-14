@@ -20,17 +20,15 @@ func (e *Evaluator) LookupResources(ctx context.Context, typ, permission string,
 	if err := e.validateLookup(typ, permission, sub, limit); err != nil {
 		return nil, "", err
 	}
-	var candidates []string
-	err = e.Reach(ctx, sub, func(o tuple.Object, rel string) {
-		if o.Type == typ && rel == permission && o.ID > after {
-			candidates = append(candidates, o.ID)
-		}
-	})
+	candidates, err := e.candidates(ctx, typ, permission, sub)
 	if err != nil {
 		return nil, "", err
 	}
-	slices.Sort(candidates)
-	for _, id := range candidates {
+	from, _ := slices.BinarySearch(candidates, after)
+	if from < len(candidates) && after != "" && candidates[from] == after {
+		from++
+	}
+	for _, id := range candidates[from:] {
 		res, err := e.Check(ctx, Request{Resource: tuple.Object{Type: typ, ID: id}, Permission: permission, Subject: sub})
 		if err != nil {
 			return ids, pageEnd(ids, limit), err
@@ -44,6 +42,32 @@ func (e *Evaluator) LookupResources(ctx context.Context, typ, permission string,
 		}
 	}
 	return ids, pageEnd(ids, limit), nil
+}
+
+// candidates returns the ids of objects of type typ that the walk back
+// from sub finds with permission, sorted: from the walk cache when it holds
+// them for this revision, else from a walk, which it then keeps.
+func (e *Evaluator) candidates(ctx context.Context, typ, permission string, sub tuple.Subject) ([]string, error) {
+	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission}
+	if c := e.opts.Walks; c != nil {
+		if ids, ok := c.get(k); ok {
+			return ids, nil
+		}
+	}
+	var ids []string
+	err := e.Reach(ctx, sub, func(o tuple.Object, rel string) {
+		if o.Type == typ && rel == permission {
+			ids = append(ids, o.ID)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(ids)
+	if c := e.opts.Walks; c != nil {
+		c.put(k, ids)
+	}
+	return ids, nil
 }
 
 func pageEnd(ids []string, limit int) string {
