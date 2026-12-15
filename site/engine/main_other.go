@@ -1,8 +1,8 @@
 //go:build !(js && wasm)
 
-// Command engine is zbar's playground engine, for the browser only:
+// Command engine is tupl's playground engine, for the browser only:
 //
-//	GOOS=js GOARCH=wasm go build -o zbar.wasm ./site/engine
+//	GOOS=js GOARCH=wasm go build -o tupl.wasm ./site/engine
 package main
 
 import (

@@ -1,18 +1,20 @@
-# zbar
+# tupl
 
-zbar is relationship-based access control (ReBAC) in the style of Zanzibar and SpiceDB, built for applications with a few thousand users and plenty of traffic. You can embed it as a Go library or run it as a server.
+tupl is relationship-based access control (ReBAC) in the style of Zanzibar and SpiceDB, built for applications with a few thousand users and plenty of traffic. You can embed it as a Go library or run it as a server.
 
-Website, docs and a playground in the browser: [chandanpasunoori.github.io/zbar](https://chandanpasunoori.github.io/zbar/).
+Website, docs and a playground in the browser: [chandanpasunoori.github.io/tupl](https://chandanpasunoori.github.io/tupl/).
+
+**The name.** tupl was first called zbar, short for Zanzibar, the Google paper it follows. It was renamed because zbar is already the name of a well-known barcode reader and its packages. tupl is for the relation tuples that Zanzibar stores.
 
 You describe your types, relations and permissions in a schema, store relationships such as "alice is an editor of the readme", and ask questions such as "can alice edit the readme?".
 
-Status: done are the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API and the Go client, one interface over both; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); the `zbar` CLI, locally and against a server; SDKs for TypeScript, Python, Rust, Java, C, C++ and Zig; the website, with a playground that runs the engine in the browser and in the `zbar` binary; migration tools (shadow mode, replay, exhaustive compare and a guarded import); and benchmarks at the target size. Caveats and expiring relationships come next.
+Status: done are the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API and the Go client, one interface over both; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); the `tupl` CLI, locally and against a server; SDKs for TypeScript, Python, Rust, Java, C, C++ and Zig; the website, with a playground that runs the engine in the browser and in the `tupl` binary; migration tools (shadow mode, replay, exhaustive compare and a guarded import); and benchmarks at the target size. Caveats and expiring relationships come next.
 
 ## Quick start
 
 ```go
 ctx := context.Background()
-z := zbar.New(memory.New())
+z := tupl.New(memory.New())
 
 _, err := z.WriteSchema(ctx, `
 	definition user {}
@@ -31,13 +33,13 @@ _, err := z.WriteSchema(ctx, `
 	}`)
 
 _, err = z.Grant(ctx,
-	zbar.User("alice").As("editor").On("document", "readme"),
-	zbar.User("bob").As("viewer").On("folder", "docs"),
-	zbar.Object("folder", "docs").As("parent").On("document", "readme"),
+	tupl.User("alice").As("editor").On("document", "readme"),
+	tupl.User("bob").As("viewer").On("folder", "docs"),
+	tupl.Object("folder", "docs").As("parent").On("document", "readme"),
 )
 
-ok, err := z.Check(ctx, zbar.User("bob").Can("view").On("document", "readme")) // true
-_, why, err := z.Explain(ctx, zbar.User("bob").Can("view").On("document", "readme"))
+ok, err := z.Check(ctx, tupl.User("bob").Can("view").On("document", "readme")) // true
+_, why, err := z.Explain(ctx, tupl.User("bob").Can("view").On("document", "readme"))
 fmt.Print(why)
 ```
 
@@ -57,24 +59,24 @@ Writes are atomic. A write can carry conditions checked before it or against the
 
 ```go
 _, err = z.Write(ctx,
-	zbar.Delete(zbar.Object("folder", "old").As("parent").On("document", "readme")),
-	zbar.Touch(zbar.Object("folder", "new").As("parent").On("document", "readme")),
+	tupl.Delete(tupl.Object("folder", "old").As("parent").On("document", "readme")),
+	tupl.Touch(tupl.Object("folder", "new").As("parent").On("document", "readme")),
 )
 _, err = z.Write(ctx,
-	zbar.Delete(zbar.User("alice").As("owner").On("account", "acme")),
-	zbar.Ensure(zbar.Match("account", "acme", "owner")), // fails if no owner would remain
+	tupl.Delete(tupl.User("alice").As("owner").On("account", "acme")),
+	tupl.Ensure(tupl.Match("account", "acme", "owner")), // fails if no owner would remain
 )
 ```
 
 ## Server
 
 ```
-go install ./cmd/zbar   # from a checkout
+go install ./cmd/tupl   # from a checkout
 
-zbar key new --scope admin --name ops   # prints a key once, and the line for the keys file
-zbar serve --datastore sqlite:zbar.db --keys-file keys
+tupl key new --scope admin --name ops   # prints a key once, and the line for the keys file
+tupl serve --datastore sqlite:tupl.db --keys-file keys
 
-curl -s localhost:8080/zbar.v1.PermissionsService/Check -H 'Content-Type: application/json' \
+curl -s localhost:8080/tupl.v1.PermissionsService/Check -H 'Content-Type: application/json' \
   -H "Authorization: Bearer $KEY" \
   -d '{"resource":{"type":"document","id":"readme"},"permission":"view","subject":{"type":"user","id":"bob"}}'
 ```
@@ -86,29 +88,29 @@ See [docs/server.md](docs/server.md) for consistency, scopes, limits, metrics an
 Local files:
 
 ```
-zbar validate tests.yaml               # schema, relationships, assertions and expected relations, in SpiceDB's format
-zbar schema validate --strict s.zed    # type-check; --strict fails on warnings
-zbar schema fmt -w s.zed               # format in place; --check for CI
+tupl validate tests.yaml               # schema, relationships, assertions and expected relations, in SpiceDB's format
+tupl schema validate --strict s.zed    # type-check; --strict fails on warnings
+tupl schema fmt -w s.zed               # format in place; --check for CI
 ```
 
-Against a server (`ZBAR_SERVER` and `ZBAR_KEY`, or `--server` and `--key`):
+Against a server (`TUPL_SERVER` and `TUPL_KEY`, or `--server` and `--key`):
 
 ```
-zbar schema write s.zed                # refuses to orphan relationships; --dry-run, --force
-zbar schema diff s.zed                 # what would change, and what would be orphaned
-zbar rel write document:readme#viewer@user:alice
-zbar rel import relationships.txt      # one relationship per line, in batches
-zbar check document:readme view user:alice --explain   # exit 0 allowed, 1 denied
-zbar lookup resources document view user:alice
-zbar lookup subjects document:readme view user
-zbar expand document:readme view
-zbar rel read document:readme          # or --subject user:alice
-zbar rel delete --where document --subject user:alice --dry-run
-zbar rel export > backup.txt
-zbar replay decisions.txt server       # the old system's decisions against zbar; exit 1 on a difference
-zbar compare server server --b-schema new.zed   # every access a schema change would change
-zbar rel import translated.txt --legacy old-system.txt   # refused, writing nothing, if access widens
-zbar playground model.yaml             # the browser playground, opened with a validation file (make zbar)
+tupl schema write s.zed                # refuses to orphan relationships; --dry-run, --force
+tupl schema diff s.zed                 # what would change, and what would be orphaned
+tupl rel write document:readme#viewer@user:alice
+tupl rel import relationships.txt      # one relationship per line, in batches
+tupl check document:readme view user:alice --explain   # exit 0 allowed, 1 denied
+tupl lookup resources document view user:alice
+tupl lookup subjects document:readme view user
+tupl expand document:readme view
+tupl rel read document:readme          # or --subject user:alice
+tupl rel delete --where document --subject user:alice --dry-run
+tupl rel export > backup.txt
+tupl replay decisions.txt server       # the old system's decisions against tupl; exit 1 on a difference
+tupl compare server server --b-schema new.zed   # every access a schema change would change
+tupl rel import translated.txt --legacy old-system.txt   # refused, writing nothing, if access widens
+tupl playground model.yaml             # the browser playground, opened with a validation file (make tupl)
 ```
 
 ## Running it in containers
@@ -122,8 +124,8 @@ zbar playground model.yaml             # the browser playground, opened with a v
 - [Datastores](docs/datastore.md): the backend contract, the backends, benchmarks, and testing against PostgreSQL.
 - [SDKs](docs/sdks.md): the API every SDK shares, the rules they all follow (deny unless explicit, retries, timeouts, keys), and the Go client.
 - [Benchmarks](docs/benchmarks.md): Check, cached and cold, and Lookup on every datastore at the target size, and compare's run time.
-- [Migrating to zbar](docs/migration.md): shadow mode, replaying the old system's decisions, and comparing all the access two sources give.
-- [Compared with SpiceDB and OpenFGA](docs/comparison.md): what each does today, and what zbar doesn't have yet.
+- [Migrating to tupl](docs/migration.md): shadow mode, replaying the old system's decisions, and comparing all the access two sources give.
+- [Compared with SpiceDB and OpenFGA](docs/comparison.md): what each does today, and what tupl doesn't have yet.
 
 ## Development
 
@@ -133,7 +135,7 @@ make fuzz                                         # fuzz the schema parser and t
 go test ./eval -run TestMatchesReference -v -cases=5000 -seed=7   # property tests against the naive reference
 make mutants                                      # plant each bug in scripts/mutants.txt; every one must be caught
 make site                                         # the website, in site/dist: docs, landing page, playground
-make zbar                                         # bin/zbar with the playground built in (zbar playground, serve --playground)
+make tupl                                         # bin/tupl with the playground built in (tupl playground, serve --playground)
 make site-check                                   # its tests, the engine under Node, the pages in headless Chrome
 ```
 
@@ -141,9 +143,9 @@ The website is static, so any static host serves `site/dist`. It loads nothing f
 
 New datastore backends run the shared suite in `datastore/conformance` unchanged.
 
-## How zbar is built
+## How tupl is built
 
-zbar is my design. I've worked on it through several earlier versions, and this one keeps the architecture I settled on:
+tupl is my design. I've worked on it through several earlier versions, and this one keeps the architecture I settled on:
 
 - SpiceDB's schema language;
 - one interface over the embedded engine and the server;

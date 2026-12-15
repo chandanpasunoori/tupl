@@ -17,17 +17,17 @@ import (
 	mdb "go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/conformance"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/conformance"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
-// testURI returns the test server from ZBAR_TEST_MONGO. Tests skip only when
+// testURI returns the test server from TUPL_TEST_MONGO. Tests skip only when
 // it is unset; `make check` sets it.
 func testURI(t testing.TB) string {
-	uri := os.Getenv("ZBAR_TEST_MONGO")
+	uri := os.Getenv("TUPL_TEST_MONGO")
 	if uri == "" {
-		t.Skip("ZBAR_TEST_MONGO is not set")
+		t.Skip("TUPL_TEST_MONGO is not set")
 	}
 	return uri
 }
@@ -41,9 +41,9 @@ func freshDatabase(t testing.TB) (string, string) {
 		t.Fatal(err)
 	}
 	if err := client.Ping(context.Background(), nil); err != nil {
-		t.Fatalf("ZBAR_TEST_MONGO is set but the server doesn't answer: %v", err)
+		t.Fatalf("TUPL_TEST_MONGO is set but the server doesn't answer: %v", err)
 	}
-	name := "zbar_t_" + strings.ToLower(rand.Text()[:12])
+	name := "tupl_t_" + strings.ToLower(rand.Text()[:12])
 	t.Cleanup(func() {
 		_ = client.Database(name).Drop(context.Background())
 		_ = client.Disconnect(context.Background())

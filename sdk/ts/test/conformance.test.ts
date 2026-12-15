@@ -1,5 +1,5 @@
 // The SDK conformance cases (sdk/conformance/cases) against a real server,
-// started per case by the helper in $ZBAR_TESTSERVER. See
+// started per case by the helper in $TUPL_TESTSERVER. See
 // sdk/conformance/README.md for the format.
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import {
   Client,
-  ZbarError,
+  TuplError,
   atLeast,
   exact,
   full,
@@ -140,7 +140,7 @@ async function runCase(t: { after(fn: () => Promise<void> | void): void }, file:
       err = e;
     }
     if (s.error) {
-      if (!(err instanceof ZbarError)) assert.fail(`${where}: got ${JSON.stringify(got)} (${err}); want error ${s.error}`);
+      if (!(err instanceof TuplError)) assert.fail(`${where}: got ${JSON.stringify(got)} (${err}); want error ${s.error}`);
       assert.equal(err.code, s.error, `${where}: ${err.message}`);
       if (s.reason) assert.equal(err.reason, s.reason, `${where}: reason of ${err.message}`);
       continue;

@@ -1,7 +1,7 @@
-// Package playground serves the browser playground from the zbar binary:
+// Package playground serves the browser playground from the tupl binary:
 // the standalone build of the site's playground page, its engine compiled
 // to WebAssembly, and its assets. The files are embedded only in a build
-// with the playground tag (make zbar), after make playground has put them
+// with the playground tag (make tupl), after make playground has put them
 // in dist; other builds have none and say so.
 package playground
 
@@ -26,12 +26,12 @@ import (
 const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
 	"connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
-// ErrNotBuilt is what a zbar built without the playground says when asked
+// ErrNotBuilt is what a tupl built without the playground says when asked
 // to serve it.
-var ErrNotBuilt = errors.New("this zbar was built without the playground; build it with make zbar")
+var ErrNotBuilt = errors.New("this tupl was built without the playground; build it with make tupl")
 
 // Engine is the engine's file, which the bundle holds gzipped as Engine+".gz".
-const Engine = "zbar.wasm"
+const Engine = "tupl.wasm"
 
 // Handler serves the playground at the root of the paths it is given; mount
 // it under a prefix with http.StripPrefix. It fails with ErrNotBuilt in a

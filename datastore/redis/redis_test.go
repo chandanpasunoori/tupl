@@ -17,17 +17,17 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/conformance"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/conformance"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
-// testURL returns the test server from ZBAR_TEST_REDIS. Tests skip only when
+// testURL returns the test server from TUPL_TEST_REDIS. Tests skip only when
 // it is unset; `make check` sets it.
 func testURL(t testing.TB) string {
-	url := os.Getenv("ZBAR_TEST_REDIS")
+	url := os.Getenv("TUPL_TEST_REDIS")
 	if url == "" {
-		t.Skip("ZBAR_TEST_REDIS is not set")
+		t.Skip("TUPL_TEST_REDIS is not set")
 	}
 	return url
 }
@@ -41,7 +41,7 @@ func freshPrefix(t testing.TB) (string, string) {
 	}
 	client := goredis.NewClient(opts)
 	if err := client.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("ZBAR_TEST_REDIS is set but the server doesn't answer: %v", err)
+		t.Fatalf("TUPL_TEST_REDIS is set but the server doesn't answer: %v", err)
 	}
 	prefix := "t_" + strings.ToLower(rand.Text()[:12])
 	t.Cleanup(func() {

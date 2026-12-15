@@ -27,14 +27,14 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/datastore/sqlite"
-	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
-	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
-	"github.com/chandanpasunoori/zbar/schema"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/datastore/sqlite"
+	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
+	"github.com/chandanpasunoori/tupl/gen/tupl/v1/tuplv1connect"
+	"github.com/chandanpasunoori/tupl/schema"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 const testSchema = `definition user {}
@@ -132,46 +132,46 @@ func (b bearer) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.
 }
 
 type clients struct {
-	perms  zbarv1connect.PermissionsServiceClient
-	rels   zbarv1connect.RelationshipsServiceClient
-	schema zbarv1connect.SchemaServiceClient
-	watch  zbarv1connect.WatchServiceClient
+	perms  tuplv1connect.PermissionsServiceClient
+	rels   tuplv1connect.RelationshipsServiceClient
+	schema tuplv1connect.SchemaServiceClient
+	watch  tuplv1connect.WatchServiceClient
 }
 
 func (h *harness) as(scope Scope) clients {
 	opt := connect.WithInterceptors(bearer(h.keys[scope]))
 	c := http.DefaultClient
 	return clients{
-		perms:  zbarv1connect.NewPermissionsServiceClient(c, h.url, opt),
-		rels:   zbarv1connect.NewRelationshipsServiceClient(c, h.url, opt),
-		schema: zbarv1connect.NewSchemaServiceClient(c, h.url, opt),
-		watch:  zbarv1connect.NewWatchServiceClient(c, h.url, opt),
+		perms:  tuplv1connect.NewPermissionsServiceClient(c, h.url, opt),
+		rels:   tuplv1connect.NewRelationshipsServiceClient(c, h.url, opt),
+		schema: tuplv1connect.NewSchemaServiceClient(c, h.url, opt),
+		watch:  tuplv1connect.NewWatchServiceClient(c, h.url, opt),
 	}
 }
 
-func obj(typ, id string) *zbarv1.ObjectRef { return &zbarv1.ObjectRef{Type: typ, Id: id} }
+func obj(typ, id string) *tuplv1.ObjectRef { return &tuplv1.ObjectRef{Type: typ, Id: id} }
 
-func sub(s string) *zbarv1.SubjectRef {
+func sub(s string) *tuplv1.SubjectRef {
 	x, err := tuple.ParseSubject(s)
 	if err != nil {
 		panic(err)
 	}
-	return &zbarv1.SubjectRef{Type: x.Type, Id: x.ID, Relation: x.Relation}
+	return &tuplv1.SubjectRef{Type: x.Type, Id: x.ID, Relation: x.Relation}
 }
 
-func rel(s string) *zbarv1.Relationship { return relOut(tuple.MustParse(s)) }
+func rel(s string) *tuplv1.Relationship { return relOut(tuple.MustParse(s)) }
 
-func touches(rels ...string) []*zbarv1.Update {
-	var out []*zbarv1.Update
+func touches(rels ...string) []*tuplv1.Update {
+	var out []*tuplv1.Update
 	for _, r := range rels {
-		out = append(out, &zbarv1.Update{Op: zbarv1.Update_OP_TOUCH, Relationship: rel(r)})
+		out = append(out, &tuplv1.Update{Op: tuplv1.Update_OP_TOUCH, Relationship: rel(r)})
 	}
 	return out
 }
 
-func checkReq(resource, perm, subject string) *zbarv1.CheckRequest {
+func checkReq(resource, perm, subject string) *tuplv1.CheckRequest {
 	t, id, _ := strings.Cut(resource, ":")
-	return &zbarv1.CheckRequest{Resource: obj(t, id), Permission: perm, Subject: sub(subject)}
+	return &tuplv1.CheckRequest{Resource: obj(t, id), Permission: perm, Subject: sub(subject)}
 }
 
 func wantCode(t *testing.T, err error, code connect.Code, msg string) {
@@ -181,11 +181,11 @@ func wantCode(t *testing.T, err error, code connect.Code, msg string) {
 	}
 }
 
-// wantReason checks the Zbar-Error-Reason an error reply carries.
+// wantReason checks the Tupl-Error-Reason an error reply carries.
 func wantReason(t *testing.T, err error, reason string) {
 	t.Helper()
 	ce, ok := errors.AsType[*connect.Error](err)
-	if !ok || ce.Meta().Get(zbar.ReasonHeader) != reason {
+	if !ok || ce.Meta().Get(tupl.ReasonHeader) != reason {
 		t.Fatalf("%v: want reason %q", err, reason)
 	}
 }
@@ -194,10 +194,10 @@ func (h *harness) setup(rels ...string) string {
 	h.t.Helper()
 	ctx := context.Background()
 	admin := h.as(ScopeAdmin)
-	if _, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: testSchema})); err != nil {
+	if _, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: testSchema})); err != nil {
 		h.t.Fatal(err)
 	}
-	resp, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches(rels...)}))
+	resp, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches(rels...)}))
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -216,8 +216,8 @@ func (h *harness) setup(rels ...string) string {
 	return resp.Msg.GetWrittenAt()
 }
 
-func fresh(tok string) *zbarv1.Consistency {
-	return &zbarv1.Consistency{Requirement: &zbarv1.Consistency_AtLeastAsFresh{AtLeastAsFresh: tok}}
+func fresh(tok string) *tuplv1.Consistency {
+	return &tuplv1.Consistency{Requirement: &tuplv1.Consistency_AtLeastAsFresh{AtLeastAsFresh: tok}}
 }
 
 func TestEndToEnd(t *testing.T) {
@@ -236,9 +236,9 @@ func TestEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := zbarv1.Result_RESULT_NO_PERMISSION
+		want := tuplv1.Result_RESULT_NO_PERMISSION
 		if c.want {
-			want = zbarv1.Result_RESULT_HAS_PERMISSION
+			want = tuplv1.Result_RESULT_HAS_PERMISSION
 		}
 		if resp.Msg.GetAllowed() != c.want || resp.Msg.GetResult() != want || resp.Msg.GetCheckedAt() == "" {
 			t.Errorf("%s: %+v", c.subject, resp.Msg)
@@ -253,7 +253,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("explain: %v %v", resp, err)
 	}
 
-	bulk, err := checker.perms.BulkCheck(ctx, connect.NewRequest(&zbarv1.BulkCheckRequest{Items: []*zbarv1.BulkCheckItem{
+	bulk, err := checker.perms.BulkCheck(ctx, connect.NewRequest(&tuplv1.BulkCheckRequest{Items: []*tuplv1.BulkCheckItem{
 		{Resource: obj("document", "readme"), Permission: "edit", Subject: sub("user:olga")},
 		{Resource: obj("document", "readme"), Permission: "nope", Subject: sub("user:olga")},
 		{Resource: obj("document", "readme"), Permission: "edit", Subject: sub("user:alice")},
@@ -266,27 +266,27 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("bulk: %+v", bulk.Msg)
 	}
 
-	exp, err := reader.perms.Expand(ctx, connect.NewRequest(&zbarv1.ExpandRequest{Resource: obj("document", "readme"), Relation: "viewer"}))
+	exp, err := reader.perms.Expand(ctx, connect.NewRequest(&tuplv1.ExpandRequest{Resource: obj("document", "readme"), Relation: "viewer"}))
 	if err != nil || len(exp.Msg.GetTree().GetSubjects()) != 1 || exp.Msg.GetTree().GetSubjects()[0].GetRelation() != "member" || exp.Msg.GetReadAt() == "" {
 		t.Fatalf("expand: %v %v", exp, err)
 	}
 
-	sch, err := reader.schema.ReadSchema(ctx, connect.NewRequest(&zbarv1.ReadSchemaRequest{}))
+	sch, err := reader.schema.ReadSchema(ctx, connect.NewRequest(&tuplv1.ReadSchemaRequest{}))
 	if err != nil || sch.Msg.GetSchema() != testSchema || sch.Msg.GetReadAt() == "" {
 		t.Fatalf("read schema: %v %v", sch, err)
 	}
 
 	// Every response that read or wrote names its revision.
 	admin := h.as(ScopeAdmin)
-	read, err := reader.rels.ReadRelationships(ctx, connect.NewRequest(&zbarv1.ReadRelationshipsRequest{Filter: &zbarv1.RelationshipFilter{All: true}}))
+	read, err := reader.rels.ReadRelationships(ctx, connect.NewRequest(&tuplv1.ReadRelationshipsRequest{Filter: &tuplv1.RelationshipFilter{All: true}}))
 	if err != nil || read.Msg.GetReadAt() == "" || len(read.Msg.GetRelationships()) != 5 {
 		t.Fatalf("read: %v %v", read, err)
 	}
-	imp, err := admin.rels.ImportRelationships(ctx, connect.NewRequest(&zbarv1.ImportRelationshipsRequest{Relationships: []*zbarv1.Relationship{rel("document:new#owner@user:olga")}}))
+	imp, err := admin.rels.ImportRelationships(ctx, connect.NewRequest(&tuplv1.ImportRelationshipsRequest{Relationships: []*tuplv1.Relationship{rel("document:new#owner@user:olga")}}))
 	if err != nil || imp.Msg.GetWrittenAt() == "" || imp.Msg.GetCount() != 1 {
 		t.Fatalf("import: %v %v", imp, err)
 	}
-	del, err := admin.rels.DeleteRelationships(ctx, connect.NewRequest(&zbarv1.DeleteRelationshipsRequest{Filter: &zbarv1.RelationshipFilter{ResourceType: "document", ResourceId: "new"}}))
+	del, err := admin.rels.DeleteRelationships(ctx, connect.NewRequest(&tuplv1.DeleteRelationshipsRequest{Filter: &tuplv1.RelationshipFilter{ResourceType: "document", ResourceId: "new"}}))
 	if err != nil || del.Msg.GetDeletedAt() == "" || del.Msg.GetCount() != 1 {
 		t.Fatalf("delete: %v %v", del, err)
 	}
@@ -294,27 +294,27 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("the delete reports the import's revision")
 	}
 
-	lr, err := reader.perms.LookupResources(ctx, connect.NewRequest(&zbarv1.LookupResourcesRequest{
+	lr, err := reader.perms.LookupResources(ctx, connect.NewRequest(&tuplv1.LookupResourcesRequest{
 		ResourceType: "document", Permission: "view", Subject: sub("user:alice"), Limit: 1, Consistency: fresh(tok),
 	}))
 	if err != nil || !slices.Equal(lr.Msg.GetResourceIds(), []string{"readme"}) || lr.Msg.GetReadAt() == "" {
 		t.Fatalf("lookup resources: %v %v", lr, err)
 	}
 	if lr.Msg.GetNextCursor() != "" {
-		more, err := reader.perms.LookupResources(ctx, connect.NewRequest(&zbarv1.LookupResourcesRequest{
+		more, err := reader.perms.LookupResources(ctx, connect.NewRequest(&tuplv1.LookupResourcesRequest{
 			ResourceType: "document", Permission: "view", Subject: sub("user:alice"), Limit: 1, Cursor: lr.Msg.GetNextCursor(),
 		}))
 		if err != nil || len(more.Msg.GetResourceIds()) != 0 || more.Msg.GetNextCursor() != "" {
 			t.Fatalf("lookup resources, page 2: %v %v", more, err)
 		}
 	}
-	ls, err := reader.perms.LookupSubjects(ctx, connect.NewRequest(&zbarv1.LookupSubjectsRequest{
+	ls, err := reader.perms.LookupSubjects(ctx, connect.NewRequest(&tuplv1.LookupSubjectsRequest{
 		Resource: obj("document", "readme"), Permission: "view", SubjectType: "user", Consistency: fresh(tok),
 	}))
 	if err != nil || !slices.Equal(ls.Msg.GetSubjectIds(), []string{"alice", "olga"}) || ls.Msg.GetEveryoneElse() {
 		t.Fatalf("lookup subjects: %v %v", ls, err)
 	}
-	_, err = reader.perms.LookupResources(ctx, connect.NewRequest(&zbarv1.LookupResourcesRequest{ResourceType: "document", Permission: "view", Subject: sub("user:alice"), Limit: 5000}))
+	_, err = reader.perms.LookupResources(ctx, connect.NewRequest(&tuplv1.LookupResourcesRequest{ResourceType: "document", Permission: "view", Subject: sub("user:alice"), Limit: 5000}))
 	wantCode(t, err, connect.CodeResourceExhausted, "maximum page size")
 }
 
@@ -325,7 +325,7 @@ func TestJSONAndGRPC(t *testing.T) {
 	h.setup("document:readme#owner@user:olga")
 
 	body := `{"resource":{"type":"document","id":"readme"},"permission":"edit","subject":{"type":"user","id":"olga"},"consistency":{"fullyConsistent":true}}`
-	req, err := http.NewRequest(http.MethodPost, h.url+"/zbar.v1.PermissionsService/Check", strings.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, h.url+"/tupl.v1.PermissionsService/Check", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,15 +353,15 @@ func TestJSONAndGRPC(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+h.keys[ScopeCheck])
-	var got zbarv1.CheckResponse
-	if err := conn.Invoke(ctx, zbarv1connect.PermissionsServiceCheckProcedure, checkReq("document:readme", "edit", "user:olga"), &got); err != nil {
+	var got tuplv1.CheckResponse
+	if err := conn.Invoke(ctx, tuplv1connect.PermissionsServiceCheckProcedure, checkReq("document:readme", "edit", "user:olga"), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.GetAllowed() || got.GetResult() != zbarv1.Result_RESULT_HAS_PERMISSION {
+	if !got.GetAllowed() || got.GetResult() != tuplv1.Result_RESULT_HAS_PERMISSION {
 		t.Fatalf("gRPC: %+v", &got)
 	}
 	err = conn.Invoke(metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer nope"),
-		zbarv1connect.PermissionsServiceCheckProcedure, checkReq("document:readme", "edit", "user:olga"), &got)
+		tuplv1connect.PermissionsServiceCheckProcedure, checkReq("document:readme", "edit", "user:olga"), &got)
 	if err == nil || !strings.Contains(err.Error(), "Unauthenticated") {
 		t.Fatalf("gRPC with a bad key: %v", err)
 	}
@@ -387,35 +387,35 @@ func TestScopes(t *testing.T) {
 			return err
 		}},
 		{"expand", ScopeRead, func(c clients) error {
-			_, err := c.perms.Expand(ctx, connect.NewRequest(&zbarv1.ExpandRequest{Resource: obj("document", "readme"), Relation: "owner"}))
+			_, err := c.perms.Expand(ctx, connect.NewRequest(&tuplv1.ExpandRequest{Resource: obj("document", "readme"), Relation: "owner"}))
 			return err
 		}},
 		{"lookup resources", ScopeRead, func(c clients) error {
-			_, err := c.perms.LookupResources(ctx, connect.NewRequest(&zbarv1.LookupResourcesRequest{ResourceType: "document", Permission: "edit", Subject: sub("user:olga")}))
+			_, err := c.perms.LookupResources(ctx, connect.NewRequest(&tuplv1.LookupResourcesRequest{ResourceType: "document", Permission: "edit", Subject: sub("user:olga")}))
 			return err
 		}},
 		{"lookup subjects", ScopeRead, func(c clients) error {
-			_, err := c.perms.LookupSubjects(ctx, connect.NewRequest(&zbarv1.LookupSubjectsRequest{Resource: obj("document", "readme"), Permission: "edit", SubjectType: "user"}))
+			_, err := c.perms.LookupSubjects(ctx, connect.NewRequest(&tuplv1.LookupSubjectsRequest{Resource: obj("document", "readme"), Permission: "edit", SubjectType: "user"}))
 			return err
 		}},
 		{"read", ScopeRead, func(c clients) error {
-			_, err := c.rels.ReadRelationships(ctx, connect.NewRequest(&zbarv1.ReadRelationshipsRequest{Filter: &zbarv1.RelationshipFilter{ResourceType: "document"}}))
+			_, err := c.rels.ReadRelationships(ctx, connect.NewRequest(&tuplv1.ReadRelationshipsRequest{Filter: &tuplv1.RelationshipFilter{ResourceType: "document"}}))
 			return err
 		}},
 		{"write", ScopeWrite, func(c clients) error {
-			_, err := c.rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("document:x#owner@user:a")}))
+			_, err := c.rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches("document:x#owner@user:a")}))
 			return err
 		}},
 		{"delete by filter", ScopeAdmin, func(c clients) error {
-			_, err := c.rels.DeleteRelationships(ctx, connect.NewRequest(&zbarv1.DeleteRelationshipsRequest{Filter: &zbarv1.RelationshipFilter{ResourceType: "document", ResourceId: "none"}}))
+			_, err := c.rels.DeleteRelationships(ctx, connect.NewRequest(&tuplv1.DeleteRelationshipsRequest{Filter: &tuplv1.RelationshipFilter{ResourceType: "document", ResourceId: "none"}}))
 			return err
 		}},
 		{"import", ScopeAdmin, func(c clients) error {
-			_, err := c.rels.ImportRelationships(ctx, connect.NewRequest(&zbarv1.ImportRelationshipsRequest{Relationships: []*zbarv1.Relationship{rel("document:y#owner@user:a")}}))
+			_, err := c.rels.ImportRelationships(ctx, connect.NewRequest(&tuplv1.ImportRelationshipsRequest{Relationships: []*tuplv1.Relationship{rel("document:y#owner@user:a")}}))
 			return err
 		}},
 		{"write schema", ScopeAdmin, func(c clients) error {
-			_, err := c.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: testSchema}))
+			_, err := c.schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: testSchema}))
 			return err
 		}},
 	}
@@ -430,10 +430,10 @@ func TestScopes(t *testing.T) {
 			}
 		}
 	}
-	anon := clients{perms: zbarv1connect.NewPermissionsServiceClient(http.DefaultClient, h.url)}
+	anon := clients{perms: tuplv1connect.NewPermissionsServiceClient(http.DefaultClient, h.url)}
 	_, err := anon.perms.Check(ctx, connect.NewRequest(checkReq("document:readme", "edit", "user:olga")))
 	wantCode(t, err, connect.CodeUnauthenticated, "missing API key")
-	wrong := clients{perms: zbarv1connect.NewPermissionsServiceClient(http.DefaultClient, h.url, connect.WithInterceptors(bearer("zbar_wrong")))}
+	wrong := clients{perms: tuplv1connect.NewPermissionsServiceClient(http.DefaultClient, h.url, connect.WithInterceptors(bearer("tupl_wrong")))}
 	_, err = wrong.perms.Check(ctx, connect.NewRequest(checkReq("document:readme", "edit", "user:olga")))
 	wantCode(t, err, connect.CodeUnauthenticated, "unknown API key")
 	for scope, secret := range h.keys {
@@ -447,8 +447,8 @@ func TestScopes(t *testing.T) {
 // needs admin.
 func TestEveryProcedureHasAScope(t *testing.T) {
 	for _, f := range []protoreflect.FileDescriptor{
-		zbarv1.File_zbar_v1_permissions_proto, zbarv1.File_zbar_v1_relationships_proto,
-		zbarv1.File_zbar_v1_schema_proto, zbarv1.File_zbar_v1_watch_proto,
+		tuplv1.File_tupl_v1_permissions_proto, tuplv1.File_tupl_v1_relationships_proto,
+		tuplv1.File_tupl_v1_schema_proto, tuplv1.File_tupl_v1_watch_proto,
 	} {
 		for i := range f.Services().Len() {
 			svc := f.Services().Get(i)
@@ -463,10 +463,10 @@ func TestEveryProcedureHasAScope(t *testing.T) {
 	h := start(t, memory.New(), nil)
 	hdr := http.Header{}
 	hdr.Set("Authorization", "Bearer "+h.keys[ScopeWrite])
-	_, err := h.srv.authorize(context.Background(), "/zbar.v1.NewService/Thing", hdr)
+	_, err := h.srv.authorize(context.Background(), "/tupl.v1.NewService/Thing", hdr)
 	wantCode(t, err, connect.CodePermissionDenied, "needs admin")
 	hdr.Set("Authorization", "Bearer "+h.keys[ScopeAdmin])
-	if _, err := h.srv.authorize(context.Background(), "/zbar.v1.NewService/Thing", hdr); err != nil {
+	if _, err := h.srv.authorize(context.Background(), "/tupl.v1.NewService/Thing", hdr); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -484,7 +484,7 @@ func TestRefusesToStartWithoutKeys(t *testing.T) {
 // error that must never reach a client.
 type brokenStore struct{ *memory.Store }
 
-const secretDetail = "pq: relation zbar_internal_7731 does not exist at 10.1.2.3"
+const secretDetail = "pq: relation tupl_internal_7731 does not exist at 10.1.2.3"
 
 func (b brokenStore) At(rev datastore.Revision) datastore.Reader {
 	return brokenReader{b.Store.At(rev)}
@@ -503,7 +503,7 @@ func TestErrorsHideInternals(t *testing.T) {
 	h := start(t, brokenStore{store}, nil)
 	h.setup()
 	body := `{"resource":{"type":"document","id":"readme"},"permission":"view","subject":{"type":"user","id":"alice"}}`
-	req, err := http.NewRequest(http.MethodPost, h.url+"/zbar.v1.PermissionsService/Check", strings.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, h.url+"/tupl.v1.PermissionsService/Check", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,20 +519,20 @@ func TestErrorsHideInternals(t *testing.T) {
 	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(raw), `"code":"unavailable"`) {
 		t.Fatalf("got %s %s", resp.Status, raw)
 	}
-	for _, leak := range []string{"zbar_internal_7731", "10.1.2.3", "pq:"} {
+	for _, leak := range []string{"tupl_internal_7731", "10.1.2.3", "pq:"} {
 		if strings.Contains(string(raw), leak) {
 			t.Fatalf("response leaks %q: %s", leak, raw)
 		}
 	}
-	if id == "" || !strings.Contains(h.logs.String(), id) || !strings.Contains(h.logs.String(), "zbar_internal_7731") {
+	if id == "" || !strings.Contains(h.logs.String(), id) || !strings.Contains(h.logs.String(), "tupl_internal_7731") {
 		t.Fatalf("the log must have the request id %q and the real error:\n%s", id, h.logs.String())
 	}
 	// In a bulk check, a failing store fails the whole request rather than
 	// turning into per-item errors.
-	item := &zbarv1.BulkCheckItem{Resource: obj("document", "readme"), Permission: "view", Subject: sub("user:alice")}
-	_, err = h.as(ScopeCheck).perms.BulkCheck(context.Background(), connect.NewRequest(&zbarv1.BulkCheckRequest{Items: []*zbarv1.BulkCheckItem{item}}))
+	item := &tuplv1.BulkCheckItem{Resource: obj("document", "readme"), Permission: "view", Subject: sub("user:alice")}
+	_, err = h.as(ScopeCheck).perms.BulkCheck(context.Background(), connect.NewRequest(&tuplv1.BulkCheckRequest{Items: []*tuplv1.BulkCheckItem{item}}))
 	wantCode(t, err, connect.CodeUnavailable, "the datastore is unavailable")
-	if strings.Contains(err.Error(), "zbar_internal_7731") {
+	if strings.Contains(err.Error(), "tupl_internal_7731") {
 		t.Fatal("bulk check leaks the store error")
 	}
 }
@@ -562,27 +562,27 @@ func TestLimits(t *testing.T) {
 	h.setup()
 	ctx := context.Background()
 	admin := h.as(ScopeAdmin)
-	item := &zbarv1.BulkCheckItem{Resource: obj("document", "d"), Permission: "view", Subject: sub("user:a")}
-	_, err := admin.perms.BulkCheck(ctx, connect.NewRequest(&zbarv1.BulkCheckRequest{Items: []*zbarv1.BulkCheckItem{item, item, item}}))
+	item := &tuplv1.BulkCheckItem{Resource: obj("document", "d"), Permission: "view", Subject: sub("user:a")}
+	_, err := admin.perms.BulkCheck(ctx, connect.NewRequest(&tuplv1.BulkCheckRequest{Items: []*tuplv1.BulkCheckItem{item, item, item}}))
 	wantCode(t, err, connect.CodeResourceExhausted, "bulk check has 3 items; the limit is 2")
-	_, err = admin.rels.ReadRelationships(ctx, connect.NewRequest(&zbarv1.ReadRelationshipsRequest{Filter: &zbarv1.RelationshipFilter{All: true}, Limit: 4}))
+	_, err = admin.rels.ReadRelationships(ctx, connect.NewRequest(&tuplv1.ReadRelationshipsRequest{Filter: &tuplv1.RelationshipFilter{All: true}, Limit: 4}))
 	wantCode(t, err, connect.CodeResourceExhausted, "limit 4 is over the maximum page size 3")
-	_, err = admin.rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("document:a#owner@user:a", "document:b#owner@user:a", "document:c#owner@user:a")}))
+	_, err = admin.rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches("document:a#owner@user:a", "document:b#owner@user:a", "document:c#owner@user:a")}))
 	wantCode(t, err, connect.CodeResourceExhausted, "write has 3 updates and conditions; the limit is 2")
-	_, err = admin.rels.ImportRelationships(ctx, connect.NewRequest(&zbarv1.ImportRelationshipsRequest{Relationships: []*zbarv1.Relationship{rel("document:a#owner@user:a"), rel("document:b#owner@user:a"), rel("document:c#owner@user:a")}}))
+	_, err = admin.rels.ImportRelationships(ctx, connect.NewRequest(&tuplv1.ImportRelationshipsRequest{Relationships: []*tuplv1.Relationship{rel("document:a#owner@user:a"), rel("document:b#owner@user:a"), rel("document:c#owner@user:a")}}))
 	wantCode(t, err, connect.CodeResourceExhausted, "import batch has 3 relationships; the limit is 2")
-	_, err = admin.schema.ValidateSchema(ctx, connect.NewRequest(&zbarv1.ValidateSchemaRequest{Schema: strings.Repeat("// padding\n", 400)}))
+	_, err = admin.schema.ValidateSchema(ctx, connect.NewRequest(&tuplv1.ValidateSchemaRequest{Schema: strings.Repeat("// padding\n", 400)}))
 	wantCode(t, err, connect.CodeResourceExhausted, "larger than configured max")
 	// A schema over its own limit, though under the request's, is refused
 	// by each call that reads one, before it's read.
 	big := testSchema + strings.Repeat("// padding\n", (2600-len(testSchema))/11+1)
-	_, err = admin.schema.ValidateSchema(ctx, connect.NewRequest(&zbarv1.ValidateSchemaRequest{Schema: big}))
+	_, err = admin.schema.ValidateSchema(ctx, connect.NewRequest(&tuplv1.ValidateSchemaRequest{Schema: big}))
 	wantCode(t, err, connect.CodeResourceExhausted, fmt.Sprintf("schema has %d bytes; the limit is 2500", len(big)))
-	_, err = admin.schema.DiffSchema(ctx, connect.NewRequest(&zbarv1.DiffSchemaRequest{Schema: big}))
+	_, err = admin.schema.DiffSchema(ctx, connect.NewRequest(&tuplv1.DiffSchemaRequest{Schema: big}))
 	wantCode(t, err, connect.CodeResourceExhausted, "the limit is 2500")
-	_, err = admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: big, DryRun: true}))
+	_, err = admin.schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: big, DryRun: true}))
 	wantCode(t, err, connect.CodeResourceExhausted, "the limit is 2500")
-	if _, err := admin.schema.ValidateSchema(ctx, connect.NewRequest(&zbarv1.ValidateSchemaRequest{Schema: big[:2500]})); err != nil {
+	if _, err := admin.schema.ValidateSchema(ctx, connect.NewRequest(&tuplv1.ValidateSchemaRequest{Schema: big[:2500]})); err != nil {
 		t.Errorf("a schema at the limit: %v", err)
 	}
 	// A reply over its limit: the explanation of a check through 10
@@ -606,7 +606,7 @@ func TestLimits(t *testing.T) {
 	if b.Len() > 3000 {
 		t.Fatalf("the schema is %d bytes, over the request limit", b.Len())
 	}
-	if _, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: b.String(), Force: true})); err != nil {
+	if _, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: b.String(), Force: true})); err != nil {
 		t.Fatal(err)
 	}
 	r := checkReq("doc:d", "all", "user:a")
@@ -630,18 +630,18 @@ func TestSchemaAtTheLimits(t *testing.T) {
 	// schema size limit refuses them first; with it raised, the lexer does.
 	deep := "definition user {}\ndefinition doc {\n relation v: user\n permission p = " +
 		strings.Repeat("(", 2_000_000) + "v" + strings.Repeat(")", 2_000_000) + "\n}\n"
-	_, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: deep, DryRun: true}))
+	_, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: deep, DryRun: true}))
 	wantCode(t, err, connect.CodeResourceExhausted, "the limit is 1048576")
 	raised := start(t, memory.New(), func(c *Config) { c.Limits = Limits{MaxBodyBytes: 8 << 20, MaxSchemaBytes: 8 << 20} })
-	_, err = raised.as(ScopeAdmin).schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: deep, DryRun: true}))
+	_, err = raised.as(ScopeAdmin).schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: deep, DryRun: true}))
 	wantCode(t, err, connect.CodeInvalidArgument, "nests parentheses more than 32 deep")
 
 	chain := "viewer" + strings.Repeat(" - viewer", schema.MaxExprTerms-1)
 	src := "definition user {}\ndefinition doc {\n relation viewer: user\n permission view = " + chain + "\n}\n"
-	if _, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: src})); err != nil {
+	if _, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: src})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("doc:d#viewer@user:alice")})); err != nil {
+	if _, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches("doc:d#viewer@user:alice")})); err != nil {
 		t.Fatal(err)
 	}
 	for _, who := range []string{"user:alice", "user:bob"} {
@@ -656,7 +656,7 @@ func TestSchemaAtTheLimits(t *testing.T) {
 			t.Errorf("%s: %v, %d bytes", who, took, size)
 		}
 	}
-	tree, err := admin.perms.Expand(ctx, connect.NewRequest(&zbarv1.ExpandRequest{Resource: obj("doc", "d"), Relation: "view"}))
+	tree, err := admin.perms.Expand(ctx, connect.NewRequest(&tuplv1.ExpandRequest{Resource: obj("doc", "d"), Relation: "view"}))
 	if err != nil || proto.Size(tree.Msg) > 1<<20 {
 		t.Errorf("expand: %v", err)
 	}
@@ -669,11 +669,11 @@ func TestConsistency(t *testing.T) {
 	ctx := context.Background()
 	first := h.setup("document:d#owner@user:a")
 	admin := h.as(ScopeAdmin)
-	w, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("document:d#owner@user:b")}))
+	w, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches("document:d#owner@user:b")}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(cons *zbarv1.Consistency, subject string) (*zbarv1.CheckResponse, error) {
+	check := func(cons *tuplv1.Consistency, subject string) (*tuplv1.CheckResponse, error) {
 		r := checkReq("document:d", "edit", subject)
 		r.Consistency = cons
 		resp, err := admin.perms.Check(ctx, connect.NewRequest(r))
@@ -687,7 +687,7 @@ func TestConsistency(t *testing.T) {
 		t.Fatalf("at least as fresh as the write: %v %v", r, err)
 	}
 	// Exactly at the earlier revision, b wasn't an owner yet.
-	exact := &zbarv1.Consistency{Requirement: &zbarv1.Consistency_AtExactSnapshot{AtExactSnapshot: first}}
+	exact := &tuplv1.Consistency{Requirement: &tuplv1.Consistency_AtExactSnapshot{AtExactSnapshot: first}}
 	if r, err := check(exact, "user:b"); err != nil || r.GetAllowed() || r.GetCheckedAt() != first {
 		t.Fatalf("exact snapshot: %v %v", r, err)
 	}
@@ -703,7 +703,7 @@ func TestConsistency(t *testing.T) {
 	_, err = check(fresh("garbage"), "user:b")
 	wantCode(t, err, connect.CodeInvalidArgument, "invalid revision token")
 	c.advance(2 * time.Minute)
-	if _, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("document:e#owner@user:a")})); err != nil {
+	if _, err := admin.rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches("document:e#owner@user:a")})); err != nil {
 		t.Fatal(err)
 	}
 	store.Compact()
@@ -818,8 +818,8 @@ func TestTwoInstances(t *testing.T) {
 	if ok, err := checkB(); !ok || err != nil {
 		t.Fatalf("second check on B (cached): %v %v", ok, err)
 	}
-	if _, err := a.as(ScopeWrite).rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: []*zbarv1.Update{
-		{Op: zbarv1.Update_OP_DELETE, Relationship: rel("document:d#viewer@user:alice")},
+	if _, err := a.as(ScopeWrite).rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: []*tuplv1.Update{
+		{Op: tuplv1.Update_OP_DELETE, Relationship: rel("document:d#viewer@user:alice")},
 	}})); err != nil {
 		t.Fatal(err)
 	}
@@ -840,7 +840,7 @@ func TestTwoInstances(t *testing.T) {
 	t.Logf("instance B denied alice %v after the revoke on A", time.Since(revoked).Round(time.Millisecond))
 
 	// With A's token, B reads A's write at once, whatever its feed has seen.
-	w, err := a.as(ScopeWrite).rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("document:d#viewer@user:bob")}))
+	w, err := a.as(ScopeWrite).rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches("document:d#viewer@user:bob")}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -929,7 +929,7 @@ func TestAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body := get(admin.URL + "/metrics")
-	if code != 200 || !strings.Contains(body, `zbar_checks_total{result="allowed"} 1`) || !strings.Contains(body, "zbar_check_cache_requests_total") {
+	if code != 200 || !strings.Contains(body, `tupl_checks_total{result="allowed"} 1`) || !strings.Contains(body, "tupl_check_cache_requests_total") {
 		t.Fatalf("metrics %d:\n%s", code, body)
 	}
 	for _, p := range []string{"/metrics", "/healthz", "/readyz"} {
@@ -964,8 +964,8 @@ func TestReadExportWatch(t *testing.T) {
 	var got []string
 	cursor := ""
 	for range 10 {
-		resp, err := reader.rels.ReadRelationships(ctx, connect.NewRequest(&zbarv1.ReadRelationshipsRequest{
-			Filter: &zbarv1.RelationshipFilter{ResourceType: "document"}, Limit: 2, Cursor: cursor, Consistency: fresh(tok),
+		resp, err := reader.rels.ReadRelationships(ctx, connect.NewRequest(&tuplv1.ReadRelationshipsRequest{
+			Filter: &tuplv1.RelationshipFilter{ResourceType: "document"}, Limit: 2, Cursor: cursor, Consistency: fresh(tok),
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -975,7 +975,7 @@ func TestReadExportWatch(t *testing.T) {
 		}
 		if cursor == "" {
 			// A write between pages doesn't change what the cursor reads.
-			if _, err := h.as(ScopeWrite).rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("document:d0x#owner@user:a")})); err != nil {
+			if _, err := h.as(ScopeWrite).rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches("document:d0x#owner@user:a")})); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -987,7 +987,7 @@ func TestReadExportWatch(t *testing.T) {
 		t.Fatalf("paged read: %v", got)
 	}
 
-	stream, err := reader.rels.ExportRelationships(ctx, connect.NewRequest(&zbarv1.ExportRelationshipsRequest{Consistency: &zbarv1.Consistency{Requirement: &zbarv1.Consistency_FullyConsistent{FullyConsistent: true}}}))
+	stream, err := reader.rels.ExportRelationships(ctx, connect.NewRequest(&tuplv1.ExportRelationshipsRequest{Consistency: &tuplv1.Consistency{Requirement: &tuplv1.Consistency_FullyConsistent{FullyConsistent: true}}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -999,7 +999,7 @@ func TestReadExportWatch(t *testing.T) {
 		t.Fatalf("export: %d relationships, %v", n, stream.Err())
 	}
 
-	w, err := reader.watch.Watch(ctx, connect.NewRequest(&zbarv1.WatchRequest{After: tok}))
+	w, err := reader.watch.Watch(ctx, connect.NewRequest(&tuplv1.WatchRequest{After: tok}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1017,12 +1017,12 @@ func TestWatchEndsWithError(t *testing.T) {
 	h := start(t, store, nil)
 	tok := h.setup("document:d#owner@user:a")
 	ctx := context.Background()
-	if _, err := h.as(ScopeWrite).rels.WriteRelationships(ctx, connect.NewRequest(&zbarv1.WriteRelationshipsRequest{Updates: touches("document:e#owner@user:a")})); err != nil {
+	if _, err := h.as(ScopeWrite).rels.WriteRelationships(ctx, connect.NewRequest(&tuplv1.WriteRelationshipsRequest{Updates: touches("document:e#owner@user:a")})); err != nil {
 		t.Fatal(err)
 	}
 	c.advance(2 * time.Minute)
 	store.Compact()
-	w, err := h.as(ScopeRead).watch.Watch(ctx, connect.NewRequest(&zbarv1.WatchRequest{After: tok}))
+	w, err := h.as(ScopeRead).watch.Watch(ctx, connect.NewRequest(&tuplv1.WatchRequest{After: tok}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1037,18 +1037,18 @@ func TestSchemaService(t *testing.T) {
 	h.setup("document:d#banned@user:x")
 	ctx := context.Background()
 	admin := h.as(ScopeAdmin)
-	v, err := admin.schema.ValidateSchema(ctx, connect.NewRequest(&zbarv1.ValidateSchemaRequest{Schema: "definition doc {\n relation v: usr\n}"}))
+	v, err := admin.schema.ValidateSchema(ctx, connect.NewRequest(&tuplv1.ValidateSchemaRequest{Schema: "definition doc {\n relation v: usr\n}"}))
 	if err != nil || len(v.Msg.GetErrors()) != 1 || v.Msg.GetErrors()[0].GetLine() != 2 || !strings.Contains(v.Msg.GetErrors()[0].GetMessage(), "unknown type") {
 		t.Fatalf("validate: %v %v", v, err)
 	}
 	noBanned := strings.Replace(strings.Replace(testSchema, "\trelation banned: user\n", "", 1), " - banned", "", 1)
-	d, err := admin.schema.DiffSchema(ctx, connect.NewRequest(&zbarv1.DiffSchemaRequest{Schema: noBanned}))
+	d, err := admin.schema.DiffSchema(ctx, connect.NewRequest(&tuplv1.DiffSchemaRequest{Schema: noBanned}))
 	if err != nil || !slices.Contains(d.Msg.GetChanges(), "relation document#banned removed") || len(d.Msg.GetOrphans()) != 1 || d.Msg.GetOrphans()[0].GetCount() != 1 {
 		t.Fatalf("diff: %v %v", d, err)
 	}
-	_, err = admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: noBanned}))
+	_, err = admin.schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: noBanned}))
 	wantCode(t, err, connect.CodeFailedPrecondition, "relation document#banned removed")
-	res, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: noBanned, Force: true}))
+	res, err := admin.schema.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: noBanned, Force: true}))
 	if err != nil || res.Msg.GetWrittenAt() == "" || res.Msg.GetOrphans()[0].GetSample()[0].GetSubject().GetId() != "x" {
 		t.Fatalf("forced write: %v %v", res, err)
 	}

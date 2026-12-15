@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/conformance"
-	"github.com/chandanpasunoori/zbar/datastore/internal/sqlstore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/conformance"
+	"github.com/chandanpasunoori/tupl/datastore/internal/sqlstore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
-// testDSN returns the test server from ZBAR_TEST_POSTGRES. Tests skip only
+// testDSN returns the test server from TUPL_TEST_POSTGRES. Tests skip only
 // when it is unset; `make test-all` and `make check` set it.
 func testDSN(t testing.TB) string {
-	dsn := os.Getenv("ZBAR_TEST_POSTGRES")
+	dsn := os.Getenv("TUPL_TEST_POSTGRES")
 	if dsn == "" {
-		t.Skip("ZBAR_TEST_POSTGRES is not set")
+		t.Skip("TUPL_TEST_POSTGRES is not set")
 	}
 	return dsn
 }
@@ -37,9 +37,9 @@ func freshSchema(t testing.TB) string {
 		t.Fatal(err)
 	}
 	if err := admin.Ping(); err != nil {
-		t.Fatalf("ZBAR_TEST_POSTGRES is set but the server doesn't answer: %v", err)
+		t.Fatalf("TUPL_TEST_POSTGRES is set but the server doesn't answer: %v", err)
 	}
-	name := "zbar_t_" + strings.ToLower(rand.Text()[:12])
+	name := "tupl_t_" + strings.ToLower(rand.Text()[:12])
 	if _, err := admin.Exec("CREATE SCHEMA " + name); err != nil {
 		t.Fatal(err)
 	}

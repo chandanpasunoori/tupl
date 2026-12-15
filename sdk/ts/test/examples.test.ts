@@ -1,6 +1,6 @@
 // The examples run against a real server, so they can't rot, on each
 // runtime the README names. A missing runtime fails the test: an example
-// never run on Bun or Deno proves nothing there. ZBAR_BUN and ZBAR_DENO name
+// never run on Bun or Deno proves nothing there. TUPL_BUN and TUPL_DENO name
 // other binaries.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -15,12 +15,12 @@ const run = promisify(execFile);
 // read only the two variables the example uses.
 const runtimes: Record<string, (file: string, s: Server) => [string, ...string[]]> = {
   "Node.js": (file) => [process.execPath, file],
-  Bun: (file) => [process.env.ZBAR_BUN || "bun", "--no-install", file],
-  Deno: (file, s) => [process.env.ZBAR_DENO || "deno", "run", "--no-prompt", "--no-lock", `--allow-net=${new URL(s.url).host}`, "--allow-env=ZBAR_URL,ZBAR_KEY", file],
+  Bun: (file) => [process.env.TUPL_BUN || "bun", "--no-install", file],
+  Deno: (file, s) => [process.env.TUPL_DENO || "deno", "run", "--no-prompt", "--no-lock", `--allow-net=${new URL(s.url).host}`, "--allow-env=TUPL_URL,TUPL_KEY", file],
 };
 
 // The same quickstart as TypeScript, as ESM, and as CommonJS JavaScript,
-// which loads the CommonJS build through require("zbar").
+// which loads the CommonJS build through require("tupl-client").
 for (const [name, command] of Object.entries(runtimes)) {
   for (const file of ["quickstart.ts", "quickstart.cjs"]) {
     test(`examples/${file} on ${name}`, async (t) => {
@@ -28,9 +28,9 @@ for (const [name, command] of Object.entries(runtimes)) {
       const [cmd, ...args] = command(new URL(`../examples/${file}`, import.meta.url).pathname, s);
       const { stdout } = await run(cmd, args, {
         cwd: new URL("..", import.meta.url).pathname,
-        env: { ...process.env, ZBAR_URL: s.url, ZBAR_KEY: s.keys.admin, DENO_NO_UPDATE_CHECK: "1" },
+        env: { ...process.env, TUPL_URL: s.url, TUPL_KEY: s.keys.admin, DENO_NO_UPDATE_CHECK: "1" },
       }).catch((e: NodeJS.ErrnoException) => {
-        throw e.code === "ENOENT" ? new Error(`no ${cmd}: the examples must run on ${name}; install it, or name it in ZBAR_${name.toUpperCase()}`) : e;
+        throw e.code === "ENOENT" ? new Error(`no ${cmd}: the examples must run on ${name}; install it, or name it in TUPL_${name.toUpperCase()}`) : e;
       });
       assert.equal(stdout, quickstartOutput);
     });

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // Kind is what an explanation node stands for.

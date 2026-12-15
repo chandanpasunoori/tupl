@@ -1,6 +1,6 @@
 # Datastores
 
-zbar stores relationships and schema versions through the `datastore.Datastore` interface. Every backend passes the suite in `datastore/conformance` unchanged:
+tupl stores relationships and schema versions through the `datastore.Datastore` interface. Every backend passes the suite in `datastore/conformance` unchanged:
 
 ```go
 func TestConformance(t *testing.T) {
@@ -53,15 +53,15 @@ Every backend's exact-relationship lookup must hit its primary key: the Postgres
 
 `make dbs-start` starts throwaway servers, and `make dbs-stop` stops them:
 
-- PostgreSQL in `$TMPDIR/zbar-pg-icu`: port 54329, socket in the data dir, no TCP listener, and an ICU `en-US` collation, so a missing `COLLATE "C"` fails the tests.
-- MongoDB in `$TMPDIR/zbar-mongo`: a single-node replica set on 127.0.0.1:27317.
-- Redis (or Valkey) in `$TMPDIR/zbar-redis`: 127.0.0.1:6389, with AOF and fsync on every write.
+- PostgreSQL in `$TMPDIR/tupl-pg-icu`: port 54329, socket in the data dir, no TCP listener, and an ICU `en-US` collation, so a missing `COLLATE "C"` fails the tests.
+- MongoDB in `$TMPDIR/tupl-mongo`: a single-node replica set on 127.0.0.1:27317.
+- Redis (or Valkey) in `$TMPDIR/tupl-redis`: 127.0.0.1:6389, with AOF and fsync on every write.
 
-None of them runs as a system service. `make check` and `make test-all` start them and set `ZBAR_TEST_POSTGRES`, `ZBAR_TEST_MONGO` and `ZBAR_TEST_REDIS`. A backend's tests skip only when its variable is unset, and fail when it is set but the server doesn't answer. `scripts/mutants.sh` starts them too, so no mutant survives by skipping.
+None of them runs as a system service. `make check` and `make test-all` start them and set `TUPL_TEST_POSTGRES`, `TUPL_TEST_MONGO` and `TUPL_TEST_REDIS`. A backend's tests skip only when its variable is unset, and fail when it is set but the server doesn't answer. `scripts/mutants.sh` starts them too, so no mutant survives by skipping.
 
 ## Durability
 
 - **memory**: none; the data lives in the process.
 - **SQLite**: `synchronous=FULL` in WAL mode, so a committed write survives a crash.
 - **PostgreSQL and MongoDB**: as the server is configured. MongoDB writes use majority write concern.
-- **Redis**: as the server is configured, and zbar logs the setting when it opens the store. With `appendonly yes` and `appendfsync always`, no acknowledged write is lost, and a test kills the server and checks that. With `appendfsync everysec`, a crash may lose up to a second of acknowledged writes. With AOF off, a crash loses everything since the last snapshot.
+- **Redis**: as the server is configured, and tupl logs the setting when it opens the store. With `appendonly yes` and `appendfsync always`, no acknowledged write is lost, and a test kills the server and checks that. With `appendfsync everysec`, a crash may lose up to a second of acknowledged writes. With AOF off, a crash loses everything since the last snapshot.

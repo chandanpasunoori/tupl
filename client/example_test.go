@@ -5,27 +5,27 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/client"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/client"
 )
 
 // Grant, then check at least as fresh as the grant, so the check sees it.
 func Example() {
 	ctx := context.Background()
-	c := client.New("http://localhost:8080", os.Getenv("ZBAR_KEY"))
-	tok, err := c.Grant(ctx, zbar.User("alice").As("editor").On("document", "readme"))
+	c := client.New("http://localhost:8080", os.Getenv("TUPL_KEY"))
+	tok, err := c.Grant(ctx, tupl.User("alice").As("editor").On("document", "readme"))
 	if err != nil {
-		fmt.Println(zbar.CodeOf(err), err)
+		fmt.Println(tupl.CodeOf(err), err)
 		return
 	}
-	ok, err := c.Using(zbar.AtLeast(tok)).Check(ctx, zbar.User("alice").Can("edit").On("document", "readme"))
+	ok, err := c.Using(tupl.AtLeast(tok)).Check(ctx, tupl.User("alice").Can("edit").On("document", "readme"))
 	fmt.Println(ok, err)
 }
 
 // The same code runs embedded or against a server.
 func Example_either() {
-	var z zbar.API = client.New("http://localhost:8080", os.Getenv("ZBAR_KEY"))
-	for id, err := range z.Lookup(context.Background(), zbar.User("alice").Can("view").All("document")) {
+	var z tupl.API = client.New("http://localhost:8080", os.Getenv("TUPL_KEY"))
+	for id, err := range z.Lookup(context.Background(), tupl.User("alice").Can("view").All("document")) {
 		if err != nil {
 			fmt.Println(err)
 			break

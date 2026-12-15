@@ -1,5 +1,5 @@
-// The playground's engine: zbar's own evaluator compiled to WebAssembly,
-// registered by Go as globalThis.zbar. Each call takes strings and returns
+// The playground's engine: tupl's own evaluator compiled to WebAssembly,
+// registered by Go as globalThis.tupl. Each call takes strings and returns
 // JSON.
 
 declare class Go {
@@ -63,7 +63,7 @@ export async function loadEngine(url: string): Promise<Engine> {
     ? await WebAssembly.instantiateStreaming(res, go.importObject)
     : await WebAssembly.instantiate(await res.arrayBuffer(), go.importObject);
   void go.run(instance);
-  const z = (globalThis as unknown as { zbar?: Raw }).zbar;
+  const z = (globalThis as unknown as { tupl?: Raw }).tupl;
   if (!z) throw new Error("the engine started but didn't register itself");
   return new Engine(z);
 }

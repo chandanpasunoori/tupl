@@ -1,6 +1,6 @@
 # Schema language
 
-A zbar schema defines object types, the relations between them, and the permissions computed from those relations. The language follows SpiceDB's, so many SpiceDB schemas load unchanged. The differences are listed at the end.
+A tupl schema defines object types, the relations between them, and the permissions computed from those relations. The language follows SpiceDB's, so many SpiceDB schemas load unchanged. The differences are listed at the end.
 
 ```
 definition user {}
@@ -63,7 +63,7 @@ One permission's expression holds at most 256 terms (relations, arrows and `nil`
 
 ## Comments and formatting
 
-`// line` and `/* block */` comments are allowed anywhere whitespace is. `zbar schema fmt` keeps them. A comment inside an expression moves above its relation or permission. The formatter indents with tabs, writes one member per line and one blank line between definitions, and keeps a single blank line between members where you had one or more. Formatting is idempotent, and formatting never changes what a schema means.
+`// line` and `/* block */` comments are allowed anywhere whitespace is. `tupl schema fmt` keeps them. A comment inside an expression moves above its relation or permission. The formatter indents with tabs, writes one member per line and one blank line between definitions, and keeps a single blank line between members where you had one or more. Formatting is idempotent, and formatting never changes what a schema means.
 
 ## Names
 
@@ -71,7 +71,7 @@ Type, relation and permission names start with a lowercase letter, then lowercas
 
 ## Type checking
 
-`zbar schema validate` and every schema write check that:
+`tupl schema validate` and every schema write check that:
 
 - definition names are unique, and member names are unique within a definition;
 - every type a relation lists exists, and every subject set `type#rel` names a relation or permission of that type;
@@ -134,7 +134,7 @@ The error lists each kind with a count and a few examples. With Force the schema
 
 ## Validation files
 
-`zbar validate file.yaml` runs a SpiceDB-style validation file:
+`tupl validate file.yaml` runs a SpiceDB-style validation file:
 
 ```yaml
 schema: |-
@@ -167,7 +167,7 @@ validation:
     - "[user:* - {user:mallory}] is <document:public#viewer>"
 ```
 
-zbar walks the expansion of the permission, expanding every subject set it meets, and collects each subject named by a stored relation along the way: users, other objects, subject sets and wildcards. It keeps the ones a check allows, each with the relations that named it. A wildcard is kept when it grants the permission, with the known subjects that still lack it, here a banned user, listed after ` - `. The list in the file must match exactly: the same subjects, each through the same relations. Order doesn't matter.
+tupl walks the expansion of the permission, expanding every subject set it meets, and collects each subject named by a stored relation along the way: users, other objects, subject sets and wildcards. It keeps the ones a check allows, each with the relations that named it. A wildcard is kept when it grants the permission, with the known subjects that still lack it, here a banned user, listed after ` - `. The list in the file must match exactly: the same subjects, each through the same relations. Order doesn't matter.
 
 ## Not supported yet
 
@@ -184,7 +184,7 @@ Each of these gives a "not supported yet" error, not a generic parse failure:
 
 "Verified" means checked against SpiceDB's documentation or source (authzed.com/docs/spicedb/concepts/schema, pkg/schemadsl/parser). "Unverified" means it is believed but not confirmed; treat those rows as claims to check.
 
-| Topic | zbar | SpiceDB | Status |
+| Topic | tupl | SpiceDB | Status |
 | :-- | :-- | :-- | :-- |
 | Operator precedence | `->`, `+`, `&`, `-`, left-associative | the same | verified |
 | Mixed operators | warning; fmt adds parentheses | silent | verified (precedence) |

@@ -1,5 +1,5 @@
-# The binary `go build ./cmd/zbar` leaves in the repository root.
-/zbar
+# The binary `go build ./cmd/tupl` leaves in the repository root.
+/tupl
 # SDK dependencies and build output.
 /sdk/ts/node_modules/
 /sdk/ts/dist/

@@ -15,7 +15,7 @@ const say = (text: string, cls = "") => clear($("[data-status]"), cls ? h("span"
 async function main(): Promise<void> {
   let z: Engine;
   try {
-    z = await loadEngine("zbar.wasm");
+    z = await loadEngine("tupl.wasm");
   } catch (e) {
     say(`The engine didn't start: ${(e as Error).message}`, "bad");
     return;

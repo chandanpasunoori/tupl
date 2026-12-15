@@ -2,16 +2,16 @@ services:
   postgres:
     image: postgres:18
     environment:
-      POSTGRES_USER: zbar
+      POSTGRES_USER: tupl
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-      POSTGRES_DB: zbar
+      POSTGRES_DB: tupl
     volumes: ["pg-data:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "zbar"]
+      test: ["CMD", "pg_isready", "-U", "tupl"]
       interval: 2s
-  zbar:
+  tupl:
     build: ../..
-    command: ["--datastore", "postgres:host=postgres user=zbar dbname=zbar sslmode=disable", "--keys-file", "/keys/keys", "--listen", ":8080", "--admin-listen", ":9090"]
+    command: ["--datastore", "postgres:host=postgres user=tupl dbname=tupl sslmode=disable", "--keys-file", "/keys/keys", "--listen", ":8080", "--admin-listen", ":9090"]
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes: ["./keys:/keys/keys:ro"]

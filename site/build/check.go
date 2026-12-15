@@ -12,10 +12,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar/internal/playground"
+	"github.com/chandanpasunoori/tupl/internal/playground"
 )
 
-// csp is the content security policy every page carries; zbar serves the
+// csp is the content security policy every page carries; tupl serves the
 // playground with the same one.
 const csp = playground.CSP
 

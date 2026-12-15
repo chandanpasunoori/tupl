@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "zbar.hpp"
+#include "tupl.hpp"
 
 extern "C" {
 #include "../../c/test/helper.h"
@@ -36,28 +36,28 @@ static bool flag(const cJSON* o, const char* k) {
 }
 
 // "document:readme": the first ':' splits.
-static zbar::Object object(const std::string& s) {
+static tupl::Object object(const std::string& s) {
     size_t c = s.find(':');
     return {s.substr(0, c), c == std::string::npos ? "" : s.substr(c + 1)};
 }
 
 // "team:eng#member": then '#', which ids never hold.
-static zbar::Subject subject(const std::string& s) {
-    zbar::Object o = object(s);
+static tupl::Subject subject(const std::string& s) {
+    tupl::Object o = object(s);
     size_t h = o.id.find('#');
     return {o.type, o.id.substr(0, h), h == std::string::npos ? "" : o.id.substr(h + 1)};
 }
 
 // "document:readme#owner@user:alice": '@' may be in a subject id, but not
 // before the relation ends.
-static zbar::Relationship relationship(const std::string& s) {
+static tupl::Relationship relationship(const std::string& s) {
     size_t h = s.find('#');
     size_t at = s.find('@', h);
     return {object(s.substr(0, h)), s.substr(h + 1, at - h - 1), subject(s.substr(at + 1))};
 }
 
-static std::vector<zbar::Relationship> relationships(const cJSON* a) {
-    std::vector<zbar::Relationship> out;
+static std::vector<tupl::Relationship> relationships(const cJSON* a) {
+    std::vector<tupl::Relationship> out;
     const cJSON* v;
     cJSON_ArrayForEach(v, a) {
         out.push_back(relationship(v->valuestring));
@@ -65,22 +65,22 @@ static std::vector<zbar::Relationship> relationships(const cJSON* a) {
     return out;
 }
 
-static zbar::Filter filter(const cJSON* f) {
-    zbar::Filter out{str(f, "resource_type"), str(f, "resource_id"), str(f, "relation"), std::nullopt};
+static tupl::Filter filter(const cJSON* f) {
+    tupl::Filter out{str(f, "resource_type"), str(f, "resource_id"), str(f, "relation"), std::nullopt};
     if (const cJSON* s = cJSON_GetObjectItemCaseSensitive(f, "subject")) {
         const cJSON* rel = cJSON_GetObjectItemCaseSensitive(s, "relation");
-        out.subject = zbar::SubjectFilter{str(s, "type"), str(s, "id"),
+        out.subject = tupl::SubjectFilter{str(s, "type"), str(s, "id"),
                                           cJSON_IsString(rel) ? std::optional<std::string>(rel->valuestring) : std::nullopt,
                                           flag(s, "non_wildcard")};
     }
     return out;
 }
 
-static zbar::CheckRequest check_of(const cJSON* o) {
+static tupl::CheckRequest check_of(const cJSON* o) {
     return {object(str(o, "resource")), str(o, "permission"), subject(str(o, "subject"))};
 }
 
-static void walk(const zbar::Explanation& e, std::set<std::string>& found) {
+static void walk(const tupl::Explanation& e, std::set<std::string>& found) {
     if (!e.relationship.empty()) {
         found.insert(e.relationship);
     }
@@ -89,7 +89,7 @@ static void walk(const zbar::Explanation& e, std::set<std::string>& found) {
     }
 }
 
-static void walk(const zbar::Tree& t, std::set<std::string>& found) {
+static void walk(const tupl::Tree& t, std::set<std::string>& found) {
     for (const auto& s : t.subjects) {
         found.insert(s.to_string());
     }
@@ -107,14 +107,14 @@ static cJSON* strings(const std::vector<std::string>& v) {
 }
 
 // Runs a step's op: what it gave, as JSON (nullptr for nothing), and its
-// token into tok. A failure throws zbar::Error.
-static cJSON* call(const zbar::Client& z, const cJSON* s, zbar::Token& tok) {
+// token into tok. A failure throws tupl::Error.
+static cJSON* call(const tupl::Client& z, const cJSON* s, tupl::Token& tok) {
     std::string op = str(s, "op");
     if (op == "check") {
         return cJSON_CreateBool(z.check(check_of(s)));
     }
     if (op == "check_all") {
-        std::vector<zbar::CheckRequest> rs;
+        std::vector<tupl::CheckRequest> rs;
         const cJSON* v;
         cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(s, "checks")) {
             rs.push_back(check_of(v));
@@ -126,7 +126,7 @@ static cJSON* call(const zbar::Client& z, const cJSON* s, zbar::Token& tok) {
         return a;
     }
     if (op == "explain") {
-        zbar::Explained x = z.explain(check_of(s));
+        tupl::Explained x = z.explain(check_of(s));
         std::set<std::string> found;
         if (x.explanation) {
             walk(*x.explanation, found);
@@ -148,20 +148,20 @@ static cJSON* call(const zbar::Client& z, const cJSON* s, zbar::Token& tok) {
         return nullptr;
     }
     if (op == "write") {
-        std::vector<zbar::WriteOp> ops;
+        std::vector<tupl::WriteOp> ops;
         if (auto rs = relationships(cJSON_GetObjectItemCaseSensitive(s, "touch")); !rs.empty()) {
-            ops.push_back(zbar::touch(rs));
+            ops.push_back(tupl::touch(rs));
         }
         if (auto rs = relationships(cJSON_GetObjectItemCaseSensitive(s, "create")); !rs.empty()) {
-            ops.push_back(zbar::create(rs));
+            ops.push_back(tupl::create(rs));
         }
         if (auto rs = relationships(cJSON_GetObjectItemCaseSensitive(s, "delete")); !rs.empty()) {
-            ops.push_back(zbar::delete_(rs));
+            ops.push_back(tupl::delete_(rs));
         }
         const struct {
             const char* name;
-            zbar::WriteOp (*make)(zbar::Filter);
-        } conds[] = {{"require", zbar::require}, {"forbid", zbar::forbid}, {"ensure", zbar::ensure}, {"ensure_none", zbar::ensure_none}};
+            tupl::WriteOp (*make)(tupl::Filter);
+        } conds[] = {{"require", tupl::require}, {"forbid", tupl::forbid}, {"ensure", tupl::ensure}, {"ensure_none", tupl::ensure_none}};
         for (const auto& c : conds) {
             const cJSON* f;
             cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(s, c.name)) {
@@ -173,7 +173,7 @@ static cJSON* call(const zbar::Client& z, const cJSON* s, zbar::Token& tok) {
     }
     if (op == "read") {
         std::vector<std::string> got;
-        for (const zbar::Relationship& r : z.read(filter(cJSON_GetObjectItemCaseSensitive(s, "filter")))) {
+        for (const tupl::Relationship& r : z.read(filter(cJSON_GetObjectItemCaseSensitive(s, "filter")))) {
             got.push_back(r.to_string());
         }
         return strings(got);
@@ -187,24 +187,24 @@ static cJSON* call(const zbar::Client& z, const cJSON* s, zbar::Token& tok) {
     }
     if (op == "lookup_subjects") {
         std::vector<std::string> got;
-        for (const zbar::Subject& sub : z.lookup_subjects({object(str(s, "resource")), str(s, "permission"), str(s, "subject_type")})) {
+        for (const tupl::Subject& sub : z.lookup_subjects({object(str(s, "resource")), str(s, "permission"), str(s, "subject_type")})) {
             got.push_back(sub.to_string());
         }
         return strings(got);
     }
     if (op == "expand") {
-        zbar::Object r = object(str(s, "resource"));
+        tupl::Object r = object(str(s, "resource"));
         std::set<std::string> found;
         walk(z.expand(r.type, r.id, str(s, "relation")), found);
         return strings(std::vector<std::string>(found.begin(), found.end()));
     }
     if (op == "read_schema") {
-        zbar::SchemaRead r = z.read_schema();
+        tupl::SchemaRead r = z.read_schema();
         tok = r.token;
         return cJSON_CreateString(r.schema.c_str());
     }
     if (op == "write_schema") {
-        zbar::SchemaResult r = z.write_schema(str(s, "schema"), {.force = flag(s, "force"), .dry_run = flag(s, "dry_run")});
+        tupl::SchemaResult r = z.write_schema(str(s, "schema"), {.force = flag(s, "force"), .dry_run = flag(s, "dry_run")});
         tok = r.token;
         cJSON* o = cJSON_CreateObject();
         cJSON_AddNumberToObject(o, "orphans", static_cast<double>(r.total_orphans));
@@ -222,7 +222,7 @@ static void run(const std::string& file, const cJSON* c, const test_server& srv)
     std::string schema = str(c, "schema");
     where = file + " setup";
     try {
-        zbar::Client admin(srv.url, test_server_key(&srv, "admin"));
+        tupl::Client admin(srv.url, test_server_key(&srv, "admin"));
         if (!schema.empty()) {
             tokens["schema"] = admin.write_schema(schema).token;
         }
@@ -230,7 +230,7 @@ static void run(const std::string& file, const cJSON* c, const test_server& srv)
         if (cJSON_GetArraySize(setup) > 0) {
             tokens["setup"] = admin.grant(relationships(setup));
         }
-    } catch (const zbar::Error& e) {
+    } catch (const tupl::Error& e) {
         fail(e.what());
     }
     int i = 0;
@@ -251,17 +251,17 @@ static void run(const std::string& file, const cJSON* c, const test_server& srv)
         }
         std::string want_error = str(s, "error");
         cJSON* got = nullptr;
-        zbar::Token tok;
+        tupl::Token tok;
         try {
-            zbar::Client z(srv.url, test_server_key(&srv, key.c_str()), {0ms, ps ? static_cast<int>(ps->valuedouble) : 0, 0ms});
-            zbar::Consistency k = mode == "latest"     ? zbar::latest()
-                                  : mode == "at_least" ? zbar::at_least(token)
-                                  : mode == "exact"    ? zbar::exact(token)
-                                                       : zbar::full();
+            tupl::Client z(srv.url, test_server_key(&srv, key.c_str()), {0ms, ps ? static_cast<int>(ps->valuedouble) : 0, 0ms});
+            tupl::Consistency k = mode == "latest"     ? tupl::latest()
+                                  : mode == "at_least" ? tupl::at_least(token)
+                                  : mode == "exact"    ? tupl::exact(token)
+                                                       : tupl::full();
             if (!mode.empty() && mode != "latest" && mode != "at_least" && mode != "exact" && mode != "full") {
                 fail("unknown consistency " + mode);
             }
-            zbar::Client v = z.using_(k);
+            tupl::Client v = z.using_(k);
             if (flag(s, "expired_deadline")) {
                 v = v.with_deadline(std::chrono::steady_clock::now() - 1s);
             }
@@ -285,8 +285,8 @@ static void run(const std::string& file, const cJSON* c, const test_server& srv)
                 }
                 cJSON_Delete(want);
             }
-        } catch (const zbar::Error& e) {
-            std::string code(zbar::name(e.code()));
+        } catch (const tupl::Error& e) {
+            std::string code(tupl::name(e.code()));
             if (want_error.empty()) {
                 fail(code + ": " + e.what());
             } else if (code != want_error) {

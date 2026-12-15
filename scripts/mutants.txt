@@ -67,19 +67,19 @@ engine misses relations turned into permissions @@ schemas.go @@ . @@ case nm.Ki
 engine misses removed types as subjects @@ schemas.go @@ . @@ add(Filter{Subject: &datastore.SubjectFilter{Type: d.Name}}, "type %q removed but used as a subject", d.Name) @@ _ = 0
 engine accepts permissions as writable @@ write.go @@ . @@ if m.Kind == schema.Permission {<NL><TAB><TAB>return datastore.Invalid @@ if false {<NL><TAB><TAB>return datastore.Invalid
 
-validation schema lines off by one @@ validation/validation.go @@ ./cmd/zbar @@ return v.Line + 1, len(lines[i]) - len(strings.TrimLeft(lines[i], " ")) @@ return v.Line, len(lines[i]) - len(strings.TrimLeft(lines[i], " "))
-validation allows duplicates @@ validation/validation.go @@ ./cmd/zbar @@ if prev, dup := seen[r.String()]; dup { @@ if prev, dup := seen[r.String()]; dup && false {
-validation assertFalse expects true @@ validation/validation.go @@ ./cmd/zbar @@ run("assertFalse", f.AssertFalse, false) @@ run("assertFalse", f.AssertFalse, true)
-validation ignores expected relations @@ validation/validation.go @@ ./cmd/zbar @@ if !opts.SkipExpected && len(f.Expected) > 0 { @@ if false {
-validation skips schema checks of relationships @@ validation/validation.go @@ ./cmd/zbar @@ err = zbar.ValidateRelationship(s, r) @@ err = nil
-validation accepts unknown keys @@ validation/validation.go @@ ./cmd/zbar @@ return nil, fmt.Errorf("%s:%d: unknown key %q", path, k.Line, k.Value) @@ continue
-cli validate exits 0 on failures @@ cmd/zbar/main.go @@ ./cmd/zbar @@ fmt.Fprintf(stdout, "FAIL %s: %s\n", path, plural(len(res.Failures), "problem"))<NL><TAB><TAB><TAB>status = 1 @@ fmt.Fprintf(stdout, "FAIL %s: %s\n", path, plural(len(res.Failures), "problem"))
-cli fmt check never fails @@ cmd/zbar/main.go @@ ./cmd/zbar @@ fmt.Fprintln(stdout, path)<NL><TAB><TAB><TAB><TAB>status = 1 @@ fmt.Fprintln(stdout, path)
-cli strict ignored @@ cmd/zbar/main.go @@ ./cmd/zbar @@ if *strict && len(s.Warnings) > 0 { @@ if false && *strict {
+validation schema lines off by one @@ validation/validation.go @@ ./cmd/tupl @@ return v.Line + 1, len(lines[i]) - len(strings.TrimLeft(lines[i], " ")) @@ return v.Line, len(lines[i]) - len(strings.TrimLeft(lines[i], " "))
+validation allows duplicates @@ validation/validation.go @@ ./cmd/tupl @@ if prev, dup := seen[r.String()]; dup { @@ if prev, dup := seen[r.String()]; dup && false {
+validation assertFalse expects true @@ validation/validation.go @@ ./cmd/tupl @@ run("assertFalse", f.AssertFalse, false) @@ run("assertFalse", f.AssertFalse, true)
+validation ignores expected relations @@ validation/validation.go @@ ./cmd/tupl @@ if !opts.SkipExpected && len(f.Expected) > 0 { @@ if false {
+validation skips schema checks of relationships @@ validation/validation.go @@ ./cmd/tupl @@ err = tupl.ValidateRelationship(s, r) @@ err = nil
+validation accepts unknown keys @@ validation/validation.go @@ ./cmd/tupl @@ return nil, fmt.Errorf("%s:%d: unknown key %q", path, k.Line, k.Value) @@ continue
+cli validate exits 0 on failures @@ cmd/tupl/main.go @@ ./cmd/tupl @@ fmt.Fprintf(stdout, "FAIL %s: %s\n", path, plural(len(res.Failures), "problem"))<NL><TAB><TAB><TAB>status = 1 @@ fmt.Fprintf(stdout, "FAIL %s: %s\n", path, plural(len(res.Failures), "problem"))
+cli fmt check never fails @@ cmd/tupl/main.go @@ ./cmd/tupl @@ fmt.Fprintln(stdout, path)<NL><TAB><TAB><TAB><TAB>status = 1 @@ fmt.Fprintln(stdout, path)
+cli strict ignored @@ cmd/tupl/main.go @@ ./cmd/tupl @@ if *strict && len(s.Warnings) > 0 { @@ if false && *strict {
 engine validates only touches @@ write.go @@ . @@ if u.Op == datastore.Delete {<NL><TAB><TAB><TAB><TAB>continue @@ if u.Op != datastore.Touch {<NL><TAB><TAB><TAB><TAB>continue
-engine check fails open @@ zbar.go @@ . @@ return err == nil && res == eval.Allowed, err @@ return res == eval.Allowed || err != nil, err
-engine explain fails open @@ zbar.go @@ . @@ return err == nil && res == eval.Allowed, exp, err @@ return res == eval.Allowed || err != nil, exp, err
-engine check all ignores item errors @@ zbar.go @@ . @@ if o.Err != nil {<NL><TAB><TAB><TAB>return nil, o.Err @@ if false {<NL><TAB><TAB><TAB>return nil, o.Err
+engine check fails open @@ tupl.go @@ . @@ return err == nil && res == eval.Allowed, err @@ return res == eval.Allowed || err != nil, err
+engine explain fails open @@ tupl.go @@ . @@ return err == nil && res == eval.Allowed, exp, err @@ return res == eval.Allowed || err != nil, exp, err
+engine check all ignores item errors @@ tupl.go @@ . @@ if o.Err != nil {<NL><TAB><TAB><TAB>return nil, o.Err @@ if false {<NL><TAB><TAB><TAB>return nil, o.Err
 engine conditions unvalidated @@ write.go @@ . @@ if err := ValidateFilter(snap.Schema(), c.Filter); err != nil { @@ if err := error(nil); err != nil && c.Filter.All {
 engine condition-only writes skip the schema @@ write.go @@ . @@ needsSchema := len(req.Preconditions)+len(req.Postconditions) > 0 @@ needsSchema := false
 engine conditions may name permissions @@ write.go @@ . @@ if m != nil && m.Kind == schema.Permission && f.ResourceType != "" { @@ if false {
@@ -113,7 +113,7 @@ postgres placeholders off by one @@ datastore/postgres/postgres.go @@ ./datastor
 
 server accepts any key @@ server/auth.go @@ ./server @@ if subtle.ConstantTimeCompare(sum[:], s.cfg.Keys[i].Hash[:]) == 1 { @@ if _ = subtle.ConstantTimeCompare(sum[:], s.cfg.Keys[i].Hash[:]); true {
 server ignores scopes @@ server/auth.go @@ ./server @@ if key.Scope < need { @@ if false {
-server delete by filter needs only write @@ server/auth.go @@ ./server @@ zbarv1connect.RelationshipsServiceDeleteRelationshipsProcedure: ScopeAdmin, @@ zbarv1connect.RelationshipsServiceDeleteRelationshipsProcedure: ScopeWrite,
+server delete by filter needs only write @@ server/auth.go @@ ./server @@ tuplv1connect.RelationshipsServiceDeleteRelationshipsProcedure: ScopeAdmin, @@ tuplv1connect.RelationshipsServiceDeleteRelationshipsProcedure: ScopeWrite,
 server unknown procedures need no scope @@ server/auth.go @@ ./server @@ if !ok {<NL><TAB><TAB>need = ScopeAdmin @@ if !ok {<NL><TAB><TAB>need = ScopeCheck
 server explain needs only check @@ server/handlers.go @@ ./server @@ if err := needScope(ctx, ScopeRead, "explain"); err != nil { @@ if err := error(nil); err != nil {
 server leaks internal errors @@ server/errors.go @@ ./server @@ <TAB>return connect.NewError(connect.CodeUnavailable,<NL><TAB><TAB>errors.New("the datastore is unavailable; the request id in the "+RequestIDHeader+" header identifies it in the server log")) @@ <TAB>return connect.NewError(connect.CodeUnavailable, err)
@@ -127,9 +127,9 @@ server cache outlives its revision @@ server/handlers.go @@ ./server @@ s.cache.
 server decision log skips denials @@ server/decisions.go @@ ./server @@ rate := d.denied @@ rate := 0.0
 server ignores the bulk limit @@ server/handlers.go @@ ./server @@ if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit { @@ if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit && false {
 server bulk item failure hides the store error @@ server/handlers.go @@ ./server @@ if ce.Code() == connect.CodeUnavailable || @@ if false ||
-server serve without h2c @@ server/server.go @@ ./cmd/zbar @@ protocols.SetUnencryptedHTTP2(true) @@ protocols.SetUnencryptedHTTP2(false)
+server serve without h2c @@ server/server.go @@ ./cmd/tupl @@ protocols.SetUnencryptedHTTP2(true) @@ protocols.SetUnencryptedHTTP2(false)
 server cursor forgets its revision @@ server/handlers.go @@ ./server @@ resp.NextCursor = s.cursorOut(rev, last) @@ resp.NextCursor = s.cursorOut(rev+1, last)
-cli key line holds the secret @@ server/auth.go @@ ./cmd/zbar @@ return secret, fmt.Sprintf("sha256:%s %s %s", hex.EncodeToString(sum[:]), scope, name) @@ return secret, fmt.Sprintf("sha256:%s %s %s %s", hex.EncodeToString(sum[:]), scope, name, secret)
+cli key line holds the secret @@ server/auth.go @@ ./cmd/tupl @@ return secret, fmt.Sprintf("sha256:%s %s %s", hex.EncodeToString(sum[:]), scope, name) @@ return secret, fmt.Sprintf("sha256:%s %s %s %s", hex.EncodeToString(sum[:]), scope, name, secret)
 sql reads past head @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if int64(rev) > head || int64(rev) < oldest { @@ if int64(rev) < oldest {
 sql empty batch skips the range check @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if !headRow {<NL><TAB><TAB><TAB>if err := readable(r.rev, head, oldest); err != nil { @@ if !headRow && key.Valid {<NL><TAB><TAB><TAB>if err := readable(r.rev, head, oldest); err != nil {
 sql batch order not restored @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ slices.SortFunc(out, func(a, b found) int { return strings.Compare(a.key, b.key) }) @@ slices.SortFunc(out, func(a, b found) int { return strings.Compare(b.key, a.key) })
@@ -140,25 +140,25 @@ lookup resources repeats the cursor's object @@ eval/lookup.go @@ ./eval @@ star
 lookup resources lists an object twice @@ eval/lookup.go @@ ./eval @@ if id == last {<NL><TAB><TAB><TAB>continue @@ if _ = last; false {<NL><TAB><TAB><TAB>continue
 lookup subjects ignores the cursor @@ eval/lookup.go @@ ./eval @@ if id <= after { @@ if false {
 lookup subjects ignores objects that are only resources @@ eval/lookup.go @@ ./eval @@ e.reader.Query(ctx, datastore.Filter{ResourceType: typ}, datastore.Page{}) { @@ e.reader.Query(ctx, datastore.Filter{ResourceType: "zz"}, datastore.Page{}) {
-lookup everyone else uses a mentioned subject @@ eval/lookup.go @@ ./eval @@ id := "zbar-unseen-" + rand.Text() @@ id := "u1" + rand.Text()[:0]
+lookup everyone else uses a mentioned subject @@ eval/lookup.go @@ ./eval @@ id := "tupl-unseen-" + rand.Text() @@ id := "u1" + rand.Text()[:0]
 lookup cursor forgets its revision @@ server/handlers.go @@ ./server @@ resp.NextCursor = s.cursorOut(rev, next)<NL><TAB>}<NL><TAB>return connect.NewResponse(resp), nil<NL>}<NL><NL>func (p *permissions) LookupSubjects @@ resp.NextCursor = s.cursorOut(rev+1, next)<NL><TAB>}<NL><TAB>return connect.NewResponse(resp), nil<NL>}<NL><NL>func (p *permissions) LookupSubjects
-expected lists subjects without the permission @@ validation/expected.go @@ ./cmd/zbar @@ if r == eval.Allowed {<NL><TAB><TAB><TAB>out[k] = @@ if _ = r; true {<NL><TAB><TAB><TAB>out[k] =
-expected doesn't expand subject sets @@ validation/expected.go @@ ./cmd/zbar @@ if s.Relation != "" {<NL><TAB><TAB><TAB><TAB><TAB>if err := expand(s.Object(), s.Relation); err != nil { @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>if err := expand(s.Object(), s.Relation); err != nil {
-expected ignores the relations @@ validation/validation.go @@ ./cmd/zbar @@ case !slices.Equal(got.via, x.via): @@ case false:
-expected drops wildcard exclusions @@ validation/expected.go @@ ./cmd/zbar @@ name := withExclusions(k, excluded) @@ name, _ := k, excluded
-expected ignores unlisted subjects @@ validation/validation.go @@ ./cmd/zbar @@ if !listed[name] { @@ if false {
+expected lists subjects without the permission @@ validation/expected.go @@ ./cmd/tupl @@ if r == eval.Allowed {<NL><TAB><TAB><TAB>out[k] = @@ if _ = r; true {<NL><TAB><TAB><TAB>out[k] =
+expected doesn't expand subject sets @@ validation/expected.go @@ ./cmd/tupl @@ if s.Relation != "" {<NL><TAB><TAB><TAB><TAB><TAB>if err := expand(s.Object(), s.Relation); err != nil { @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>if err := expand(s.Object(), s.Relation); err != nil {
+expected ignores the relations @@ validation/validation.go @@ ./cmd/tupl @@ case !slices.Equal(got.via, x.via): @@ case false:
+expected drops wildcard exclusions @@ validation/expected.go @@ ./cmd/tupl @@ name := withExclusions(k, excluded) @@ name, _ := k, excluded
+expected ignores unlisted subjects @@ validation/validation.go @@ ./cmd/tupl @@ if !listed[name] { @@ if false {
 
-cli check exits 0 when denied @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if verdict != "allowed" {<NL><TAB><TAB>return 1 @@ if false {<NL><TAB><TAB>return 1
-cli check trusts anything but a denial @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if m.GetResult() == zbarv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetResult() != zbarv1.Result_RESULT_NO_PERMISSION {
-cli check trusts allowed @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if m.GetResult() == zbarv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetAllowed() {
-cli lookup reads one page @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if next == "" {<NL><TAB><TAB><TAB>return 0 @@ if true {<NL><TAB><TAB><TAB>return 0
-cli read reads one page @@ cmd/zbar/client.go @@ ./cmd/zbar @@ if cursor = resp.Msg.GetNextCursor(); cursor == "" { @@ if cursor = resp.Msg.GetNextCursor(); true {
-cli import sends one batch @@ cmd/zbar/client.go @@ ./cmd/zbar @@ for start, n := 0, 1; start < len(ordered); start, n = start+importBatch, n+1 { @@ for start, n := 0, 1; start < min(len(ordered), 1); start, n = start+importBatch, n+1 {
+cli check exits 0 when denied @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if verdict != "allowed" {<NL><TAB><TAB>return 1 @@ if false {<NL><TAB><TAB>return 1
+cli check trusts anything but a denial @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if m.GetResult() == tuplv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetResult() != tuplv1.Result_RESULT_NO_PERMISSION {
+cli check trusts allowed @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if m.GetResult() == tuplv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetAllowed() {
+cli lookup reads one page @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if next == "" {<NL><TAB><TAB><TAB>return 0 @@ if true {<NL><TAB><TAB><TAB>return 0
+cli read reads one page @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if cursor = resp.Msg.GetNextCursor(); cursor == "" { @@ if cursor = resp.Msg.GetNextCursor(); true {
+cli import sends one batch @@ cmd/tupl/client.go @@ ./cmd/tupl @@ for start, n := 0, 1; start < len(ordered); start, n = start+importBatch, n+1 { @@ for start, n := 0, 1; start < min(len(ordered), 1); start, n = start+importBatch, n+1 {
 sqlite open never retries a busy file @@ datastore/sqlite/sqlite.go @@ ./datastore/sqlite @@ if err == nil || !busy(err) || time.Now().After(deadline) { @@ if _ = deadline; true {
-cli insecure mode on any address @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ if err != nil || host != "localhost" && !net.ParseIP(host).IsLoopback() { @@ if _, _ = host, err; false {
-cli insecure mode without a warning @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ log.Warn("authentication is off @@ log.Info("authentication is off
-cli flags only before arguments @@ cmd/zbar/main.go @@ ./cmd/zbar @@ pos = append(pos, rest[0])<NL><TAB><TAB>args = rest[1:] @@ return append(pos, rest...), nil
-cli flags after -- still parsed @@ cmd/zbar/main.go @@ ./cmd/zbar @@ if n := len(args) - len(rest); n > 0 && args[n-1] == "--" { @@ if false {
+cli insecure mode on any address @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ if err != nil || host != "localhost" && !net.ParseIP(host).IsLoopback() { @@ if _, _ = host, err; false {
+cli insecure mode without a warning @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ log.Warn("authentication is off @@ log.Info("authentication is off
+cli flags only before arguments @@ cmd/tupl/main.go @@ ./cmd/tupl @@ pos = append(pos, rest[0])<NL><TAB><TAB>args = rest[1:] @@ return append(pos, rest...), nil
+cli flags after -- still parsed @@ cmd/tupl/main.go @@ ./cmd/tupl @@ if n := len(args) - len(rest); n > 0 && args[n-1] == "--" { @@ if false {
 server deadline error passes text through @@ server/errors.go @@ ./server @@ return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the request's deadline passed")) @@ return connect.NewError(connect.CodeDeadlineExceeded, err)
 
 mongo paging repeats the after row @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ Value: bson.D{{Key: "$gte", Value: after + "!"}} @@ Value: bson.D{{Key: "$gte", Value: after}}
@@ -187,23 +187,23 @@ mongo split read: head then rows in two round trips @@ datastore/mongo/mongo.go 
 
 client trusts the allowed field @@ client/client.go @@ ./client @@ return allowed(resp.Msg.GetResult()), nil @@ return resp.Msg.GetAllowed(), nil
 client stops after the first page @@ client/client.go @@ ./client @@ cursor = next @@ return
-client drops the consistency token @@ client/convert.go @@ ./client @@ switch c.Mode() { @@ switch zbar.ModeLatest {
+client drops the consistency token @@ client/convert.go @@ ./client @@ switch c.Mode() { @@ switch tupl.ModeLatest {
 client has no default timeout @@ client/client.go @@ ./client @@ if c.timeout > 0 { @@ if false {
 client puts the key in an error @@ client/client.go @@ ./client @@ e := toError(err) @@ e := toError(err)<NL><TAB><TAB>h := http.Header{}<NL><TAB><TAB>c.auth(h)<NL><TAB><TAB>e.Message += " " + h.Get("Authorization")
-engine ignores exact consistency @@ zbar.go @@ . @@ if z.cons.mode == ModeExact { @@ if false {
-engine lookup stops after the first page @@ zbar.go @@ . @@ <TAB><TAB><TAB><TAB>return<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>after = next @@ <TAB><TAB><TAB><TAB>return<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>return
-engine drops everyone else from subject lookups @@ zbar.go @@ . @@ } else if everyone { @@ } else if everyone && false {
-server sends no error reason @@ server/errors.go @@ ./client @@ ce.Meta().Set(zbar.ReasonHeader, reason) @@ _ = reason
+engine ignores exact consistency @@ tupl.go @@ . @@ if z.cons.mode == ModeExact { @@ if false {
+engine lookup stops after the first page @@ tupl.go @@ . @@ <TAB><TAB><TAB><TAB>return<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>after = next @@ <TAB><TAB><TAB><TAB>return<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>return
+engine drops everyone else from subject lookups @@ tupl.go @@ . @@ } else if everyone { @@ } else if everyone && false {
+server sends no error reason @@ server/errors.go @@ ./client @@ ce.Meta().Set(tupl.ReasonHeader, reason) @@ _ = reason
 reasons map a failed precondition wrongly @@ api.go @@ . ./client @@ {datastore.ErrPrecondition, "precondition", CodeFailedPrecondition}, @@ {datastore.ErrPrecondition, "too_many", CodeFailedPrecondition},
 client retries a write after an unknown outcome @@ client/client.go @@ ./client @@ case k == read: @@ case true:
 client never retries a write that wasn't sent @@ client/client.go @@ ./client @@ return ok && op.Op == "dial" @@ return ok && op.Op == "never"
-client doesn't retry aborted @@ client/client.go @@ ./client @@ case e.Code == zbar.CodeAborted: @@ case false:
-client retries every error @@ client/client.go @@ ./client @@ case e.Code != zbar.CodeUnavailable:<NL><TAB><TAB>return false @@ case false:<NL><TAB><TAB>return false
+client doesn't retry aborted @@ client/client.go @@ ./client @@ case e.Code == tupl.CodeAborted: @@ case false:
+client retries every error @@ client/client.go @@ ./client @@ case e.Code != tupl.CodeUnavailable:<NL><TAB><TAB>return false @@ case false:<NL><TAB><TAB>return false
 client drops a bulk item's reason @@ client/client.go @@ ./client @@ , Reason: e.GetReason()} @@ }
-server drops a bulk item's reason @@ server/handlers.go @@ ./client @@ , Reason: ce.Meta().Get(zbar.ReasonHeader)} @@ }
+server drops a bulk item's reason @@ server/handlers.go @@ ./client @@ , Reason: ce.Meta().Get(tupl.ReasonHeader)} @@ }
 client check_all trusts the result count @@ client/client.go @@ ./client @@ if len(results) != len(cs) { @@ if false {
 errors don't match context.Canceled @@ api.go @@ ./client @@ return e.Code == CodeCanceled @@ return false
-engine accepts future tokens @@ zbar.go @@ . @@ if rev > head { @@ if false {
+engine accepts future tokens @@ tupl.go @@ . @@ if rev > head { @@ if false {
 tokens ignore the version byte @@ token.go @@ . @@ if err != nil || len(b) != 17 || b[0] != tokenVersion { @@ if err != nil || len(b) != 17 {
 cases accept a step that checks nothing @@ sdk/conformance/conformance.go @@ ./sdk/conformance @@ case reads[s.Op] && s.Want == nil && s.Error == "": @@ case false:
 cases accept a save without a token @@ sdk/conformance/conformance.go @@ ./sdk/conformance @@ case s.Save != "" && !tokenOps[s.Op]: @@ case false:
@@ -216,16 +216,16 @@ ts client stops after the first page @@ sdk/ts/src/index.ts @@ ts @@ if (!next) 
 ts client drops the consistency token @@ sdk/ts/src/index.ts @@ ts @@ return { atLeastAsFresh: this.#c.token };<NL>      case "exact":<NL>        return { atExactSnapshot: this.#c.token }; @@ return { minimizeLatency: true };<NL>      case "exact":<NL>        return { minimizeLatency: true };
 ts client puts the key in an error @@ sdk/ts/src/index.ts @@ ts @@ typeof m.message === "string" ? m.message : `HTTP ${resp.status}` @@ `${m.message} ${headers.get("Authorization")}`
 ts client has no default timeout @@ sdk/ts/src/index.ts @@ ts @@ Math.min(now + this.#s.timeoutMs, @@ Math.min(now + 3_600_000,
-ts client drops the error reason @@ sdk/ts/src/index.ts @@ ts @@ resp.headers.get("Zbar-Error-Reason") ?? "" @@ ""
+ts client drops the error reason @@ sdk/ts/src/index.ts @@ ts @@ resp.headers.get("Tupl-Error-Reason") ?? "" @@ ""
 ts client drops everyone else from subject lookups @@ sdk/ts/src/index.ts @@ ts @@ if (!m.nextCursor && m.everyoneElse) @@ if (!m.nextCursor && m.everyoneElse && false)
 ts client check_all trusts the result count @@ sdk/ts/src/index.ts @@ ts @@ if (results.length !== reqs.length) { @@ if (results.length !== reqs.length && false) {
 client retries a write on any aborted @@ client/client.go @@ ./client @@ return k == read || e.Reason == "schema_changed" @@ return true
-client leaves a cut-off reply unknown @@ client/client.go @@ ./client @@ if code == zbar.CodeUnknown && errors.Is(err, io.ErrUnexpectedEOF) { @@ if false && errors.Is(err, io.ErrUnexpectedEOF) {
+client leaves a cut-off reply unknown @@ client/client.go @@ ./client @@ if code == tupl.CodeUnknown && errors.Is(err, io.ErrUnexpectedEOF) { @@ if false && errors.Is(err, io.ErrUnexpectedEOF) {
 ts client retries a write on any aborted @@ sdk/ts/src/index.ts @@ ts @@ ? kind === "read" || err.reason === "schema_changed" @@ ? true
 ts client reads a Connect error from any content type @@ sdk/ts/src/index.ts @@ ts @@ const json = (resp.headers.get("Content-Type") ?? "").toLowerCase().startsWith("application/json"); @@ const json = true;
 ts client maps a bare 400 to invalid_argument @@ sdk/ts/src/index.ts @@ ts @@ case 400:<NL>      return "internal"; @@ case 400:<NL>      return "invalid_argument";
 ts client maps a bare 409 to aborted @@ sdk/ts/src/index.ts @@ ts @@     case 401:<NL>      return "unauthenticated"; @@     case 409:<NL>      return "aborted";<NL>    case 401:<NL>      return "unauthenticated";
-ts client takes the reason header from a bare status @@ sdk/ts/src/index.ts @@ ts @@ throw new ZbarError(codeOfStatus(resp.status), `HTTP ${resp.status}`, "", requestId); @@ throw new ZbarError(codeOfStatus(resp.status), `HTTP ${resp.status}`, resp.headers.get("Zbar-Error-Reason") ?? "", requestId);
+ts client takes the reason header from a bare status @@ sdk/ts/src/index.ts @@ ts @@ throw new TuplError(codeOfStatus(resp.status), `HTTP ${resp.status}`, "", requestId); @@ throw new TuplError(codeOfStatus(resp.status), `HTTP ${resp.status}`, resp.headers.get("Tupl-Error-Reason") ?? "", requestId);
 ts client trusts an unknown code @@ sdk/ts/src/index.ts @@ ts @@ typeof m.code === "string" && codes.has(m.code) ? m.code : "unknown" @@ typeof m.code === "string" ? m.code : "unknown"
 ts client accepts an unknown op kind @@ sdk/ts/src/index.ts @@ ts @@   } else {<NL>    throw invalid(`unknown write op @@   } else if (false) {<NL>    throw invalid(`unknown write op
 ts client accepts an unknown consistency mode @@ sdk/ts/src/index.ts @@ ts @@   } else {<NL>    throw invalid(`unknown consistency mode @@   } else if (false) {<NL>    throw invalid(`unknown consistency mode
@@ -233,30 +233,30 @@ ts client accepts unknown filter fields @@ sdk/ts/src/index.ts @@ ts @@ const v 
 ts client accepts unknown subject fields @@ sdk/ts/src/index.ts @@ ts @@ optionalString(fields(s, what, ["type", "id", "relation"], ["type", "id"]), "relation", what); @@ optionalString(s as Wire, "relation", what);
 ts client accepts unknown relationship fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a relationship", ["resource", "relation", "subject"], ["relation"]); @@ const v: Wire = r;
 ts client accepts unknown check fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a check", ["resource", "permission", "subject"], ["permission"]); @@ const v: Wire = r;
-ts client calls an aborted signal a deadline @@ sdk/ts/src/index.ts @@ ts @@ if (left <= 0) throw new ZbarError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new ZbarError("canceled", "the call was canceled"); @@ if (left <= 0) throw new ZbarError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new ZbarError("deadline_exceeded", "the call was canceled");
-ts client counts a cut-off reply as never sent @@ sdk/ts/src/index.ts @@ ts @@ throw new ZbarError("unavailable", "the reply was cut off", "", requestId); @@ const cut = new ZbarError("unavailable", "the reply was cut off", "", requestId);<NL>      unsent.add(cut);<NL>      throw cut;
+ts client calls an aborted signal a deadline @@ sdk/ts/src/index.ts @@ ts @@ if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new TuplError("canceled", "the call was canceled"); @@ if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new TuplError("deadline_exceeded", "the call was canceled");
+ts client counts a cut-off reply as never sent @@ sdk/ts/src/index.ts @@ ts @@ throw new TuplError("unavailable", "the reply was cut off", "", requestId); @@ const cut = new TuplError("unavailable", "the reply was cut off", "", requestId);<NL>      unsent.add(cut);<NL>      throw cut;
 
-py client trusts the allowed field @@ sdk/python/src/zbar/_client.py @@ py @@         return _allowed(m.get("result"))<NL><NL>    def _check_all_op @@         return bool(m.get("allowed"))<NL><NL>    def _check_all_op
-py client retries a write after an unknown outcome @@ sdk/python/src/zbar/_client.py @@ py @@ return err.code == "unavailable" and (kind == "read" or not sent) @@ return err.code == "unavailable"
-py client retries a write on any aborted @@ sdk/python/src/zbar/_client.py @@ py @@ return kind == "read" or err.reason == "schema_changed" @@ return True
-py client never retries a write that wasn't sent @@ sdk/python/src/zbar/_client.py @@ py @@ not isinstance(e, httpx.ConnectError) @@ True
-py client counts a cut-off reply as never sent @@ sdk/python/src/zbar/_client.py @@ py @@ f"{type(e).__name__}: {e}"), not isinstance(e, httpx.ConnectError) @@ f"{type(e).__name__}: {e}"), False
-py client stops after the first page @@ sdk/python/src/zbar/_client.py @@ py @@ nxt = m.get("nextCursor", "") @@ nxt = ""
-py client drops the consistency token @@ sdk/python/src/zbar/_client.py @@ py @@ return {"atLeastAsFresh": c.token} @@ return {"minimizeLatency": True}
-py client puts the key in an error @@ sdk/python/src/zbar/_client.py @@ py @@                 return _reply(*self._exchange(self._build(r, left), deadline)) @@                 req = self._build(r, left)<NL>                try:<NL>                    return _reply(*self._exchange(req, deadline))<NL>                except ZbarError as x:<NL>                    raise ZbarError(x.code, x.message + req.headers.get("authorization", ""), x.reason) from None
-py client has no default timeout @@ sdk/python/src/zbar/_client.py @@ py @@ d = now + min(self._timeout, LONGEST) @@ d = now + min(3600, LONGEST)
-py client drops the error reason @@ sdk/python/src/zbar/_client.py @@ py @@ raise ZbarError(code, message, headers.get("zbar-error-reason", ""), request_id) @@ raise ZbarError(code, message, "", request_id)
-py client drops everyone else from subject lookups @@ sdk/python/src/zbar/_client.py @@ py @@ if not m.get("nextCursor") and m.get("everyoneElse"): @@ if False:
-py client check_all trusts the result count @@ sdk/python/src/zbar/_client.py @@ py @@ if len(results) != len(rs): @@ if False:
-py client reads a Connect error from any content type @@ sdk/python/src/zbar/_client.py @@ py @@ is_json = headers.get("content-type", "").lower().startswith("application/json") @@ is_json = True
-py client maps a bare 409 to aborted @@ sdk/python/src/zbar/_client.py @@ py @@     if status == 401: @@     if status == 409:<NL>        return "aborted"<NL>    if status == 401:
-py client drops unknown dict fields @@ sdk/python/src/zbar/_types.py @@ py @@ for k, x in v.items()}) @@ for k, x in v.items() if k in names})
-py client skips the field type checks @@ sdk/python/src/zbar/_types.py @@ py @@         elif not isinstance(x, str):<NL>            raise invalid(f"{what}: {f.name} must be a str") @@         elif False:<NL>            raise invalid(f"{what}: {f.name} must be a str")
-py client accepts an unknown op kind @@ sdk/python/src/zbar/_types.py @@ py @@     raise invalid(f"unknown write op @@     return o<NL>    raise invalid(f"unknown write op
-py client accepts an unknown consistency mode @@ sdk/python/src/zbar/_types.py @@ py @@         raise invalid(f"unknown consistency mode @@         return c<NL>        raise invalid(f"unknown consistency mode
-py client drops an empty subject relation @@ sdk/python/src/zbar/_client.py @@ py @@ if f.subject.relation is not None: @@ if f.subject.relation:
-py sync client waits past its deadline for a slow reply @@ sdk/python/src/zbar/_client.py @@ py @@ if not done.wait(max(0.0, deadline - time.monotonic())): @@ if not done.wait(3600):
-py async client waits past its deadline for a slow reply @@ sdk/python/src/zbar/_client.py @@ py @@ async with asyncio.timeout(left): @@ async with asyncio.timeout(None):
+py client trusts the allowed field @@ sdk/python/src/tupl/_client.py @@ py @@         return _allowed(m.get("result"))<NL><NL>    def _check_all_op @@         return bool(m.get("allowed"))<NL><NL>    def _check_all_op
+py client retries a write after an unknown outcome @@ sdk/python/src/tupl/_client.py @@ py @@ return err.code == "unavailable" and (kind == "read" or not sent) @@ return err.code == "unavailable"
+py client retries a write on any aborted @@ sdk/python/src/tupl/_client.py @@ py @@ return kind == "read" or err.reason == "schema_changed" @@ return True
+py client never retries a write that wasn't sent @@ sdk/python/src/tupl/_client.py @@ py @@ not isinstance(e, httpx.ConnectError) @@ True
+py client counts a cut-off reply as never sent @@ sdk/python/src/tupl/_client.py @@ py @@ f"{type(e).__name__}: {e}"), not isinstance(e, httpx.ConnectError) @@ f"{type(e).__name__}: {e}"), False
+py client stops after the first page @@ sdk/python/src/tupl/_client.py @@ py @@ nxt = m.get("nextCursor", "") @@ nxt = ""
+py client drops the consistency token @@ sdk/python/src/tupl/_client.py @@ py @@ return {"atLeastAsFresh": c.token} @@ return {"minimizeLatency": True}
+py client puts the key in an error @@ sdk/python/src/tupl/_client.py @@ py @@                 return _reply(*self._exchange(self._build(r, left), deadline)) @@                 req = self._build(r, left)<NL>                try:<NL>                    return _reply(*self._exchange(req, deadline))<NL>                except TuplError as x:<NL>                    raise TuplError(x.code, x.message + req.headers.get("authorization", ""), x.reason) from None
+py client has no default timeout @@ sdk/python/src/tupl/_client.py @@ py @@ d = now + min(self._timeout, LONGEST) @@ d = now + min(3600, LONGEST)
+py client drops the error reason @@ sdk/python/src/tupl/_client.py @@ py @@ raise TuplError(code, message, headers.get("tupl-error-reason", ""), request_id) @@ raise TuplError(code, message, "", request_id)
+py client drops everyone else from subject lookups @@ sdk/python/src/tupl/_client.py @@ py @@ if not m.get("nextCursor") and m.get("everyoneElse"): @@ if False:
+py client check_all trusts the result count @@ sdk/python/src/tupl/_client.py @@ py @@ if len(results) != len(rs): @@ if False:
+py client reads a Connect error from any content type @@ sdk/python/src/tupl/_client.py @@ py @@ is_json = headers.get("content-type", "").lower().startswith("application/json") @@ is_json = True
+py client maps a bare 409 to aborted @@ sdk/python/src/tupl/_client.py @@ py @@     if status == 401: @@     if status == 409:<NL>        return "aborted"<NL>    if status == 401:
+py client drops unknown dict fields @@ sdk/python/src/tupl/_types.py @@ py @@ for k, x in v.items()}) @@ for k, x in v.items() if k in names})
+py client skips the field type checks @@ sdk/python/src/tupl/_types.py @@ py @@         elif not isinstance(x, str):<NL>            raise invalid(f"{what}: {f.name} must be a str") @@         elif False:<NL>            raise invalid(f"{what}: {f.name} must be a str")
+py client accepts an unknown op kind @@ sdk/python/src/tupl/_types.py @@ py @@     raise invalid(f"unknown write op @@     return o<NL>    raise invalid(f"unknown write op
+py client accepts an unknown consistency mode @@ sdk/python/src/tupl/_types.py @@ py @@         raise invalid(f"unknown consistency mode @@         return c<NL>        raise invalid(f"unknown consistency mode
+py client drops an empty subject relation @@ sdk/python/src/tupl/_client.py @@ py @@ if f.subject.relation is not None: @@ if f.subject.relation:
+py sync client waits past its deadline for a slow reply @@ sdk/python/src/tupl/_client.py @@ py @@ if not done.wait(max(0.0, deadline - time.monotonic())): @@ if not done.wait(3600):
+py async client waits past its deadline for a slow reply @@ sdk/python/src/tupl/_client.py @@ py @@ async with asyncio.timeout(left): @@ async with asyncio.timeout(None):
 ts client drops an empty subject relation @@ sdk/ts/src/index.ts @@ ts @@     // An empty relation is meaningful: plain subjects only.<NL>    if (f.subject.relation !== undefined) out.subject.relation = f.subject.relation; @@     if (f.subject.relation) out.subject.relation = f.subject.relation;
 server drops an empty subject relation @@ server/convert.go @@ ./client @@ Relation: s.Relation, NonWildcard: s.GetNonWildcard()} @@ Relation: map[bool]*string{false: s.Relation}[s.GetRelation() == ""], NonWildcard: s.GetNonWildcard()}
 rs client trusts the allowed field @@ sdk/rust/src/wire.rs @@ rs @@ m.get("result").and_then(Value::as_str) == Some("RESULT_HAS_PERMISSION") @@ m.get("allowed").and_then(Value::as_bool) == Some(true)
@@ -272,241 +272,241 @@ rs client doesn't mark the key sensitive @@ sdk/rust/src/wire.rs @@ rs @@ v.set_
 rs client has no default timeout @@ sdk/rust/src/client.rs @@ rs @@         timeout: Duration::from_secs(10),<NL>        page_size: 0, @@         timeout: Duration::from_secs(3600),<NL>        page_size: 0,
 rs async client waits past its deadline for a slow reply @@ sdk/rust/src/client.rs @@ rs @@             .timeout(left) @@             .timeout(left * 100)
 rs blocking client waits past its deadline for a slow reply @@ sdk/rust/src/blocking.rs @@ rs @@             .timeout(left) @@             .timeout(left * 100)
-rs client drops the error reason @@ sdk/rust/src/wire.rs @@ rs @@             get("zbar-error-reason"), @@             "",
+rs client drops the error reason @@ sdk/rust/src/wire.rs @@ rs @@             get("tupl-error-reason"), @@             "",
 rs client check_all trusts the result count @@ sdk/rust/src/wire.rs @@ rs @@ if results.len() != n { @@ if results.len() != n && false {
 rs client reads a Connect error from any content type @@ sdk/rust/src/wire.rs @@ rs @@     let is_json = get("content-type")<NL>        .to_ascii_lowercase()<NL>        .starts_with("application/json"); @@     let is_json = !get("content-type").is_empty() || true;
 rs client maps a bare 409 to aborted @@ sdk/rust/src/wire.rs @@ rs @@         401 => "unauthenticated", @@         409 => "aborted",<NL>        401 => "unauthenticated",
 rs client drops an empty subject relation @@ sdk/rust/src/wire.rs @@ rs @@ if let Some(r) = &s.relation { @@ if let Some(r) = s.relation.as_ref().filter(|r| !r.is_empty()) {
 rs client drops everyone else from subject lookups @@ sdk/rust/src/wire.rs @@ rs @@             if next_cursor(m).is_empty()<NL>                && m.get("everyoneElse") @@             if next_cursor(m).is_empty()<NL>                && false<NL>                && m.get("everyoneElse")
 rs blocking pages go on after an error @@ sdk/rust/src/blocking.rs @@ rs @@                 Err(e) => {<NL>                    self.done = true; @@                 Err(e) => {<NL>                    self.done = false;
-py sync client sends a write after its deadline @@ sdk/python/src/zbar/_client.py @@ py @@ if stop.is_set() and event.endswith(".started") and "close" not in event: @@ if False and stop.is_set():
-serve ignores a closed --stop-when-closed pipe @@ cmd/zbar/serve.go @@ ./cmd/zbar ./client @@ 			log.Info("stopping: the --stop-when-closed descriptor closed")<NL>			cancel() @@ 			log.Info("stopping: the --stop-when-closed descriptor closed")
+py sync client sends a write after its deadline @@ sdk/python/src/tupl/_client.py @@ py @@ if stop.is_set() and event.endswith(".started") and "close" not in event: @@ if False and stop.is_set():
+serve ignores a closed --stop-when-closed pipe @@ cmd/tupl/serve.go @@ ./cmd/tupl ./client @@ 			log.Info("stopping: the --stop-when-closed descriptor closed")<NL>			cancel() @@ 			log.Info("stopping: the --stop-when-closed descriptor closed")
 client accepts a bad URL @@ client/client.go @@ ./client @@ err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" @@ err != nil && u == nil
 ts client accepts a bad URL @@ sdk/ts/src/index.ts @@ ts @@ if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.host || @@ if (!u ||
-py client accepts a bad URL @@ sdk/python/src/zbar/_client.py @@ py @@ or parsed.scheme not in ("http", "https")<NL>                or not parsed.host<NL> @@ 
+py client accepts a bad URL @@ sdk/python/src/tupl/_client.py @@ py @@ or parsed.scheme not in ("http", "https")<NL>                or not parsed.host<NL> @@ 
 rs client accepts a bad URL @@ sdk/rust/src/wire.rs @@ rs @@ matches!(u.scheme(), "http" | "https") && u.host().is_some() @@ u.host().is_some() || true
-java client trusts the allowed field @@ sdk/java/src/main/java/com/example/zbar/Wire.java @@ java @@ return "RESULT_HAS_PERMISSION".equals(text(m, "result")); @@ return m.has("allowed") && m.get("allowed").booleanValue();
-java client retries a write after an unknown outcome @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ return f.err().code() == Code.UNAVAILABLE && (kind == Kind.READ || !f.sent()); @@ return f.err().code() == Code.UNAVAILABLE;
-java client retries a write on any aborted @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ return kind == Kind.READ || "schema_changed".equals(f.err().reason()); @@ return true;
-java client never retries a write that wasn't sent @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ connect |= c instanceof ConnectException; @@ connect |= false && c instanceof ConnectException;
-java client counts every failure as never sent @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ return new FailedException(new ZbarException(Code.UNAVAILABLE, msg), !connect); @@ return new FailedException(new ZbarException(Code.UNAVAILABLE, msg), connect && false);
-java client stops after the first page @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ done = cursor.isEmpty(); @@ done = true;
-java client pages go on after an error @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@                         done = true;<NL>                        throw e; @@                         done = false;<NL>                        throw e;
-java client drops the consistency token @@ sdk/java/src/main/java/com/example/zbar/Wire.java @@ java @@ case AtLeast a -> o.put("atLeastAsFresh", a.token()); @@ case AtLeast a -> o.put("minimizeLatency", a.token().isEmpty() || true);
-java client puts the key in an error @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@         } catch (ZbarException e) {<NL>            throw new FailedException(e, true); @@         } catch (ZbarException e) {<NL>            throw new FailedException(new ZbarException(e.code(), e.getMessage() + b.build().headers().firstValue("Authorization").orElse(""), e.reason(), e.requestId()), true);
-java client has no default timeout @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ private Duration timeout = Duration.ofSeconds(10); @@ private Duration timeout = Duration.ofSeconds(3600);
-java client waits past its deadline for a slow reply @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ resp = f.get(leftNanos, TimeUnit.NANOSECONDS); @@ resp = f.get(leftNanos * 100, TimeUnit.NANOSECONDS);
-java client doesn't cancel the exchange at its deadline @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@         } catch (TimeoutException e) {<NL>            f.cancel(true); @@         } catch (TimeoutException e) {<NL>            f.isDone();
-java client drops the error reason @@ sdk/java/src/main/java/com/example/zbar/Wire.java @@ java @@ throw new ZbarException(code, message, headers.firstValue("zbar-error-reason").orElse(""), requestId); @@ throw new ZbarException(code, message, "", requestId);
-java client checkAll trusts the result count @@ sdk/java/src/main/java/com/example/zbar/Wire.java @@ java @@ if (results.size() != n) { @@ if (results.size() != n && false) {
-java client reads a Connect error from any content type @@ sdk/java/src/main/java/com/example/zbar/Wire.java @@ java @@ boolean isJson = headers.firstValue("content-type") @@ boolean isJson = true || headers.firstValue("content-type")
-java client maps a bare 409 to aborted @@ sdk/java/src/main/java/com/example/zbar/Wire.java @@ java @@             case 401 -> Code.UNAUTHENTICATED; @@             case 409 -> Code.ABORTED;<NL>            case 401 -> Code.UNAUTHENTICATED;
-java client drops an empty subject relation @@ sdk/java/src/main/java/com/example/zbar/Wire.java @@ java @@ if (s.relation() != null) { @@ if (s.relation() != null && !s.relation().isEmpty()) {
-java client drops everyone else from subject lookups @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ if (Wire.text(m, "nextCursor").isEmpty() && everyone != null && everyone.booleanValue()) { @@ if (false && everyone != null) {
-java client accepts a bad URL @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ "https".equalsIgnoreCase(u.getScheme())) || u.getHost() == null @@ "https".equalsIgnoreCase(u.getScheme()))
-java client accepts nulls @@ sdk/java/src/main/java/com/example/zbar/Zbar.java @@ java @@         if (v == null) {<NL>            throw ZbarException.invalid(what + " is null");<NL>        }<NL>        return v;<NL>    }<NL><NL>    static <T> T need @@         return v;<NL>    }<NL><NL>    static <T> T need
-py sync client stops its worker at a close @@ sdk/python/src/zbar/_client.py @@ py @@ if stop.is_set() and event.endswith(".started") and "close" not in event: @@ if stop.is_set():
+java client trusts the allowed field @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ return "RESULT_HAS_PERMISSION".equals(text(m, "result")); @@ return m.has("allowed") && m.get("allowed").booleanValue();
+java client retries a write after an unknown outcome @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ return f.err().code() == Code.UNAVAILABLE && (kind == Kind.READ || !f.sent()); @@ return f.err().code() == Code.UNAVAILABLE;
+java client retries a write on any aborted @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ return kind == Kind.READ || "schema_changed".equals(f.err().reason()); @@ return true;
+java client never retries a write that wasn't sent @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ connect |= c instanceof ConnectException; @@ connect |= false && c instanceof ConnectException;
+java client counts every failure as never sent @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ return new FailedException(new TuplException(Code.UNAVAILABLE, msg), !connect); @@ return new FailedException(new TuplException(Code.UNAVAILABLE, msg), connect && false);
+java client stops after the first page @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ done = cursor.isEmpty(); @@ done = true;
+java client pages go on after an error @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@                         done = true;<NL>                        throw e; @@                         done = false;<NL>                        throw e;
+java client drops the consistency token @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ case AtLeast a -> o.put("atLeastAsFresh", a.token()); @@ case AtLeast a -> o.put("minimizeLatency", a.token().isEmpty() || true);
+java client puts the key in an error @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@         } catch (TuplException e) {<NL>            throw new FailedException(e, true); @@         } catch (TuplException e) {<NL>            throw new FailedException(new TuplException(e.code(), e.getMessage() + b.build().headers().firstValue("Authorization").orElse(""), e.reason(), e.requestId()), true);
+java client has no default timeout @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ private Duration timeout = Duration.ofSeconds(10); @@ private Duration timeout = Duration.ofSeconds(3600);
+java client waits past its deadline for a slow reply @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ resp = f.get(leftNanos, TimeUnit.NANOSECONDS); @@ resp = f.get(leftNanos * 100, TimeUnit.NANOSECONDS);
+java client doesn't cancel the exchange at its deadline @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@         } catch (TimeoutException e) {<NL>            f.cancel(true); @@         } catch (TimeoutException e) {<NL>            f.isDone();
+java client drops the error reason @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ throw new TuplException(code, message, headers.firstValue("tupl-error-reason").orElse(""), requestId); @@ throw new TuplException(code, message, "", requestId);
+java client checkAll trusts the result count @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (results.size() != n) { @@ if (results.size() != n && false) {
+java client reads a Connect error from any content type @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ boolean isJson = headers.firstValue("content-type") @@ boolean isJson = true || headers.firstValue("content-type")
+java client maps a bare 409 to aborted @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@             case 401 -> Code.UNAUTHENTICATED; @@             case 409 -> Code.ABORTED;<NL>            case 401 -> Code.UNAUTHENTICATED;
+java client drops an empty subject relation @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (s.relation() != null) { @@ if (s.relation() != null && !s.relation().isEmpty()) {
+java client drops everyone else from subject lookups @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ if (Wire.text(m, "nextCursor").isEmpty() && everyone != null && everyone.booleanValue()) { @@ if (false && everyone != null) {
+java client accepts a bad URL @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ "https".equalsIgnoreCase(u.getScheme())) || u.getHost() == null @@ "https".equalsIgnoreCase(u.getScheme()))
+java client accepts nulls @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Tupl.java @@ java @@         if (v == null) {<NL>            throw TuplException.invalid(what + " is null");<NL>        }<NL>        return v;<NL>    }<NL><NL>    static <T> T need @@         return v;<NL>    }<NL><NL>    static <T> T need
+py sync client stops its worker at a close @@ sdk/python/src/tupl/_client.py @@ py @@ if stop.is_set() and event.endswith(".started") and "close" not in event: @@ if stop.is_set():
 client accepts a key with a control character @@ client/client.go @@ ./client @@ return strings.ContainsFunc(key, func(r rune) bool { return r < 0x21 || r > 0x7e }) @@ return strings.ContainsFunc(key, func(r rune) bool { return r < 0x20 && r > 0x7e })
 ts client accepts a key with a control character @@ sdk/ts/src/index.ts @@ ts @@ if (opts.key !== undefined && /[^\x21-\x7e]/.test(opts.key)) { @@ if (false && opts.key !== undefined) {
-py client accepts a key with a control character @@ sdk/python/src/zbar/_client.py @@ py @@ if key is not None and any(not 0x21 <= ord(ch) <= 0x7E for ch in key): @@ if False and key is not None:
+py client accepts a key with a control character @@ sdk/python/src/tupl/_client.py @@ py @@ if key is not None and any(not 0x21 <= ord(ch) <= 0x7E for ch in key): @@ if False and key is not None:
 rs client accepts a key with a control character @@ sdk/rust/src/wire.rs @@ rs @@ if key.is_some_and(|k| k.chars().any(|c| !c.is_ascii_graphic())) { @@ if key.is_some_and(|k| k.chars().any(|c| c == '\0') && false) {
-java client accepts a key with a control character @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ key.chars().anyMatch(c -> c < 0x21 || c > 0x7e) @@ key.chars().anyMatch(c -> false)
+java client accepts a key with a control character @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ key.chars().anyMatch(c -> c < 0x21 || c > 0x7e) @@ key.chars().anyMatch(c -> false)
 client accepts a URL with a query @@ client/client.go @@ ./client @@ || u.Host == "" || strings.ContainsAny(url, "?#") || hasCredentials(url) { @@ || u.Host == "" || hasCredentials(url) {
 ts client accepts a URL with a query @@ sdk/ts/src/index.ts @@ ts @@ || !u.host || /[?#]/.test(opts.url) || hasCredentials(opts.url)) { @@ || !u.host || hasCredentials(opts.url)) {
-py client accepts a URL with a query @@ sdk/python/src/zbar/_client.py @@ py @@ or "?" in url<NL>                or "#" in url<NL> @@ 
+py client accepts a URL with a query @@ sdk/python/src/tupl/_client.py @@ py @@ or "?" in url<NL>                or "#" in url<NL> @@ 
 rs client accepts a URL with a query @@ sdk/rust/src/wire.rs @@ rs @@             && !url.contains(['?', '#'])<NL>            && !has_credentials(url); @@             && !has_credentials(url);
-java client accepts a URL with a query @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ || url.indexOf('?') >= 0 || url.indexOf('#') >= 0 || hasCredentials(url)) { @@ || hasCredentials(url)) {
-java client refuses an uppercase scheme @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ if (u == null || !("http".equalsIgnoreCase(u.getScheme()) || "https".equalsIgnoreCase(u.getScheme())) @@ if (u == null || !("http".equals(u.getScheme()) || "https".equals(u.getScheme()))
-java client takes a null relationship @@ sdk/java/src/main/java/com/example/zbar/Zbar.java @@ java @@             need(r, "a relationship in " + what);<NL>        }<NL>        return List.of(rels); @@         }<NL>        return List.of(rels);
-java client overflows a far deadline @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@             return Math.addExact(a, b); @@             return a + b;
-py constructor errors keep the key in their locals @@ sdk/python/src/zbar/_client.py @@ py @@         except ZbarError:<NL>            key = None<NL>            raise @@         except ZbarError:<NL>            raise
+java client accepts a URL with a query @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ || url.indexOf('?') >= 0 || url.indexOf('#') >= 0 || hasCredentials(url)) { @@ || hasCredentials(url)) {
+java client refuses an uppercase scheme @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ if (u == null || !("http".equalsIgnoreCase(u.getScheme()) || "https".equalsIgnoreCase(u.getScheme())) @@ if (u == null || !("http".equals(u.getScheme()) || "https".equals(u.getScheme()))
+java client takes a null relationship @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Tupl.java @@ java @@             need(r, "a relationship in " + what);<NL>        }<NL>        return List.of(rels); @@         }<NL>        return List.of(rels);
+java client overflows a far deadline @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@             return Math.addExact(a, b); @@             return a + b;
+py constructor errors keep the key in their locals @@ sdk/python/src/tupl/_client.py @@ py @@         except TuplError:<NL>            key = None<NL>            raise @@         except TuplError:<NL>            raise
 client ignores the caller's deadline @@ client/client.go @@ ./client @@ ctx, cancel = context.WithTimeout(ctx, c.timeout) @@ ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
-client drops read_schema's token @@ client/client.go @@ ./client @@ return resp.Msg.GetSchema(), zbar.Token(resp.Msg.GetReadAt()), nil @@ return resp.Msg.GetSchema(), "", nil
+client drops read_schema's token @@ client/client.go @@ ./client @@ return resp.Msg.GetSchema(), tupl.Token(resp.Msg.GetReadAt()), nil @@ return resp.Msg.GetSchema(), "", nil
 ts client sends the whole timeout in Connect-Timeout-Ms @@ sdk/ts/src/index.ts @@ ts @@ headers.set("Connect-Timeout-Ms", String(ms)); @@ headers.set("Connect-Timeout-Ms", String(this.#s.timeoutMs));
 ts client keeps a trailing slash @@ sdk/ts/src/index.ts @@ ts @@ url: opts.url.replace(/\/+$/, ""), @@ url: opts.url,
 ts client drops readSchema's token @@ sdk/ts/src/index.ts @@ ts @@ return { schema: m.schema ?? "", token: m.readAt ?? "" }; @@ return { schema: m.schema ?? "", token: "" };
 ts client calls fetch unbound, which only browsers refuse @@ sdk/ts/src/index.ts @@ ts @@ fetch: opts.fetch ?? globalThis.fetch.bind(globalThis), @@ fetch: opts.fetch ?? globalThis.fetch,
-py client sends the whole timeout in Connect-Timeout-Ms @@ sdk/python/src/zbar/_client.py @@ py @@ request.headers["Connect-Timeout-Ms"] = str(ms) @@ request.headers["Connect-Timeout-Ms"] = str(math.ceil(self._timeout * 1000))
-py client keeps a trailing slash @@ sdk/python/src/zbar/_client.py @@ py @@ self._url = url.rstrip("/") @@ self._url = url
-py client drops read_schema's token @@ sdk/python/src/zbar/_client.py @@ py @@ return m.get("schema", ""), m.get("readAt", "") @@ return m.get("schema", ""), ""
+py client sends the whole timeout in Connect-Timeout-Ms @@ sdk/python/src/tupl/_client.py @@ py @@ request.headers["Connect-Timeout-Ms"] = str(ms) @@ request.headers["Connect-Timeout-Ms"] = str(math.ceil(self._timeout * 1000))
+py client keeps a trailing slash @@ sdk/python/src/tupl/_client.py @@ py @@ self._url = url.rstrip("/") @@ self._url = url
+py client drops read_schema's token @@ sdk/python/src/tupl/_client.py @@ py @@ return m.get("schema", ""), m.get("readAt", "") @@ return m.get("schema", ""), ""
 rs client sends the whole timeout in Connect-Timeout-Ms @@ sdk/rust/src/wire.rs @@ rs @@ HeaderValue::from_str(&left.as_millis().max(1).to_string()) @@ HeaderValue::from_str(&self.timeout.as_millis().max(1).to_string())
 rs client keeps a trailing slash @@ sdk/rust/src/wire.rs @@ rs @@ url: url.trim_end_matches('/').into(), @@ url: url.into(),
 rs client drops read_schema's token @@ sdk/rust/src/wire.rs @@ rs @@ (token(m, "schema"), token(m, "readAt")) @@ (token(m, "schema"), String::new())
-java client sends the whole timeout in Connect-Timeout-Ms @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ b.header("Connect-Timeout-Ms", Long.toString(ms)); @@ b.header("Connect-Timeout-Ms", Long.toString(timeout.toMillis()));
-java client keeps a trailing slash @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ new Client(url.replaceAll("/+$", ""), @@ new Client(url,
-java client drops readSchema's token @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ return new SchemaRead(Wire.text(m, "schema"), Wire.text(m, "readAt")); @@ return new SchemaRead(Wire.text(m, "schema"), "");
-java client drops the server's error message @@ sdk/java/src/main/java/com/example/zbar/Wire.java @@ java @@ String message = m.has("message") && m.get("message").isString() ? m.get("message").stringValue() : "HTTP " + status; @@ String message = "HTTP " + status;
-c client takes a libcurl without an asynchronous resolver @@ sdk/c/src/zbar.c @@ c @@ return (features & CURL_VERSION_ASYNCHDNS) && (features & CURL_VERSION_THREADSAFE) && version >= 0x075700; @@ return (features & CURL_VERSION_THREADSAFE) && version >= 0x075700;
-c client takes a libcurl that isn't thread-safe @@ sdk/c/src/zbar.c @@ c @@ return (features & CURL_VERSION_ASYNCHDNS) && (features & CURL_VERSION_THREADSAFE) && version >= 0x075700; @@ return (features & CURL_VERSION_ASYNCHDNS) && version >= 0x075700;
-c client accepts a key with a control character @@ sdk/c/src/zbar.c @@ c @@ if (key && bad_key(key)) { @@ if (key && bad_key(key) && false) {
-c client accepts a URL with a query @@ sdk/c/src/zbar.c @@ c @@ if (!url || has_control(url) || strpbrk(url, "?# ") || has_credentials(url)) { @@ if (!url || has_control(url) || has_credentials(url)) {
-c client takes http:/x @@ sdk/c/src/zbar.c @@ c @@ && strncmp(url + strlen(scheme), "://", 3) == 0 && @@ &&
-c client refuses an uppercase scheme @@ sdk/c/src/zbar.c @@ c @@ strncasecmp(url, scheme, strlen(scheme)) == 0 @@ strncmp(url, scheme, strlen(scheme)) == 0
-c client keeps a trailing slash @@ sdk/c/src/zbar.c @@ c @@ while (n > 0 && z->url[n - 1] == '/') { @@ while (false && n > 0) {
-c client sends the whole timeout in Connect-Timeout-Ms @@ sdk/c/src/zbar.c @@ c @@ "Connect-Timeout-Ms: %lld", (long long)left); @@ "Connect-Timeout-Ms: %lld", (long long)z->timeout_ms);
-c client allows on the allowed field @@ sdk/c/src/zbar.c @@ c @@ return strcmp(text(m, "result"), "RESULT_HAS_PERMISSION") == 0; @@ return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "allowed"));
-c client retries a sent write on unavailable @@ sdk/c/src/zbar.c @@ c @@ return err->code == ZBAR_UNAVAILABLE && (k == READ || !sent); @@ return err->code == ZBAR_UNAVAILABLE && (k == READ || !sent || true);
-c client doesn't retry a write that was never sent @@ sdk/c/src/zbar.c @@ c @@ return err->code == ZBAR_UNAVAILABLE && (k == READ || !sent); @@ return err->code == ZBAR_UNAVAILABLE && (k == READ || (!sent && false));
-c client retries a write on any aborted @@ sdk/c/src/zbar.c @@ c @@ return k == READ || strcmp(err->reason, "schema_changed") == 0; @@ return true;
-c client counts every failure as never sent @@ sdk/c/src/zbar.c @@ c @@ *sent = !(res == CURLE_COULDNT_RESOLVE_HOST || res == CURLE_COULDNT_CONNECT); @@ *sent = false;
-c writes reuse a pooled connection @@ sdk/c/src/zbar.c @@ c @@ if (k == WRITE) {<NL>        return curl_easy_init();<NL>    } @@ if (k == WRITE && false) {<NL>        return curl_easy_init();<NL>    }
-c reads never reuse a connection @@ sdk/c/src/zbar.c @@ c @@ if (z->n_idle < IDLE) { @@ if (false) {
-c client ignores the reason header @@ sdk/c/src/zbar.c @@ c @@ fail(err, code, reason, request_id, "%s", msg->valuestring); @@ fail(err, code, NULL, request_id, "%s", msg->valuestring);
-c client reads a reason header on a non-Connect error @@ sdk/c/src/zbar.c @@ c @@ return fail(err, status_code(status), NULL, request_id, "HTTP %ld", status); @@ return fail(err, status_code(status), reason, request_id, "HTTP %ld", status);
-c client maps 429 to unknown @@ sdk/c/src/zbar.c @@ c @@     case 429:<NL> @@ 
-c client takes an unlabelled Connect error @@ sdk/c/src/zbar.c @@ c @@ cJSON *m = is_json && !nul ? parse(body, len) : NULL; @@ cJSON *m = !nul ? parse(body, len) : NULL;
-c client reads past the reply @@ sdk/c/src/zbar.c @@ c @@ cJSON *m = cJSON_ParseWithLength(body, len); @@ cJSON *m = ((void)len, cJSON_Parse(body));
-c iterator goes on after an error @@ sdk/c/src/zbar.c @@ c @@             /* A paged read ends after an error. */<NL>            it->done = true; @@             /* A paged read ends after an error. */
-c iterator leaks its page @@ sdk/c/src/zbar.c @@ c @@     cJSON_Delete(it->page);<NL>    free(it->cursor); @@     free(it->cursor);
-c client leaks a reply body @@ sdk/c/src/zbar.c @@ c @@     free(r.body);<NL>    free(url); @@     free(url);
-c client sends after the deadline @@ sdk/c/src/zbar.c @@ c @@         if (left <= 0) { @@         if (left < -1000000) {
-c client's timeout doesn't bound the exchange @@ sdk/c/src/zbar.c @@ c @@ (long)(left > LONG_MAX ? LONG_MAX : left) @@ (long)(left > LONG_MAX ? LONG_MAX : left * 10)
-c bulk check ignores an item's error @@ sdk/c/src/zbar.c @@ c @@         if (cJSON_IsObject(e)) {<NL>            const char *name = text(e, "code"); @@         if (false && e) {<NL>            const char *name = text(e, "code");
-c lookup_subjects drops everyone else @@ sdk/c/src/zbar.c @@ c @@             it->everyone = it->kind == SUBJECTS && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "everyoneElse")); @@             it->everyone = false;
-c client drops read_schema's token @@ sdk/c/src/zbar.c @@ c @@         code = token_of(m, "readAt", tok, err); @@         code = ZBAR_OK;
-c client trusts a short bulk answer @@ sdk/c/src/zbar.c @@ c @@     if (got != n) { @@     if (got > n) {
-c filter drops an empty subject relation @@ sdk/c/src/zbar.c @@ c @@         if (f->subject->relation && !add_str(s, "relation", f->subject->relation)) { @@         if (f->subject->relation && *f->subject->relation && !add_str(s, "relation", f->subject->relation)) {
-c client never sends the key @@ sdk/c/src/zbar.c @@ c @@ left <= 9999999999LL ? timeout : NULL, z->auth}; @@ left <= 9999999999LL ? timeout : NULL, NULL};
+java client sends the whole timeout in Connect-Timeout-Ms @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ b.header("Connect-Timeout-Ms", Long.toString(ms)); @@ b.header("Connect-Timeout-Ms", Long.toString(timeout.toMillis()));
+java client keeps a trailing slash @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ new Client(url.replaceAll("/+$", ""), @@ new Client(url,
+java client drops readSchema's token @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ return new SchemaRead(Wire.text(m, "schema"), Wire.text(m, "readAt")); @@ return new SchemaRead(Wire.text(m, "schema"), "");
+java client drops the server's error message @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ String message = m.has("message") && m.get("message").isString() ? m.get("message").stringValue() : "HTTP " + status; @@ String message = "HTTP " + status;
+c client takes a libcurl without an asynchronous resolver @@ sdk/c/src/tupl.c @@ c @@ return (features & CURL_VERSION_ASYNCHDNS) && (features & CURL_VERSION_THREADSAFE) && version >= 0x075700; @@ return (features & CURL_VERSION_THREADSAFE) && version >= 0x075700;
+c client takes a libcurl that isn't thread-safe @@ sdk/c/src/tupl.c @@ c @@ return (features & CURL_VERSION_ASYNCHDNS) && (features & CURL_VERSION_THREADSAFE) && version >= 0x075700; @@ return (features & CURL_VERSION_ASYNCHDNS) && version >= 0x075700;
+c client accepts a key with a control character @@ sdk/c/src/tupl.c @@ c @@ if (key && bad_key(key)) { @@ if (key && bad_key(key) && false) {
+c client accepts a URL with a query @@ sdk/c/src/tupl.c @@ c @@ if (!url || has_control(url) || strpbrk(url, "?# ") || has_credentials(url)) { @@ if (!url || has_control(url) || has_credentials(url)) {
+c client takes http:/x @@ sdk/c/src/tupl.c @@ c @@ && strncmp(url + strlen(scheme), "://", 3) == 0 && @@ &&
+c client refuses an uppercase scheme @@ sdk/c/src/tupl.c @@ c @@ strncasecmp(url, scheme, strlen(scheme)) == 0 @@ strncmp(url, scheme, strlen(scheme)) == 0
+c client keeps a trailing slash @@ sdk/c/src/tupl.c @@ c @@ while (n > 0 && z->url[n - 1] == '/') { @@ while (false && n > 0) {
+c client sends the whole timeout in Connect-Timeout-Ms @@ sdk/c/src/tupl.c @@ c @@ "Connect-Timeout-Ms: %lld", (long long)left); @@ "Connect-Timeout-Ms: %lld", (long long)z->timeout_ms);
+c client allows on the allowed field @@ sdk/c/src/tupl.c @@ c @@ return strcmp(text(m, "result"), "RESULT_HAS_PERMISSION") == 0; @@ return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "allowed"));
+c client retries a sent write on unavailable @@ sdk/c/src/tupl.c @@ c @@ return err->code == TUPL_UNAVAILABLE && (k == READ || !sent); @@ return err->code == TUPL_UNAVAILABLE && (k == READ || !sent || true);
+c client doesn't retry a write that was never sent @@ sdk/c/src/tupl.c @@ c @@ return err->code == TUPL_UNAVAILABLE && (k == READ || !sent); @@ return err->code == TUPL_UNAVAILABLE && (k == READ || (!sent && false));
+c client retries a write on any aborted @@ sdk/c/src/tupl.c @@ c @@ return k == READ || strcmp(err->reason, "schema_changed") == 0; @@ return true;
+c client counts every failure as never sent @@ sdk/c/src/tupl.c @@ c @@ *sent = !(res == CURLE_COULDNT_RESOLVE_HOST || res == CURLE_COULDNT_CONNECT); @@ *sent = false;
+c writes reuse a pooled connection @@ sdk/c/src/tupl.c @@ c @@ if (k == WRITE) {<NL>        return curl_easy_init();<NL>    } @@ if (k == WRITE && false) {<NL>        return curl_easy_init();<NL>    }
+c reads never reuse a connection @@ sdk/c/src/tupl.c @@ c @@ if (z->n_idle < IDLE) { @@ if (false) {
+c client ignores the reason header @@ sdk/c/src/tupl.c @@ c @@ fail(err, code, reason, request_id, "%s", msg->valuestring); @@ fail(err, code, NULL, request_id, "%s", msg->valuestring);
+c client reads a reason header on a non-Connect error @@ sdk/c/src/tupl.c @@ c @@ return fail(err, status_code(status), NULL, request_id, "HTTP %ld", status); @@ return fail(err, status_code(status), reason, request_id, "HTTP %ld", status);
+c client maps 429 to unknown @@ sdk/c/src/tupl.c @@ c @@     case 429:<NL> @@ 
+c client takes an unlabelled Connect error @@ sdk/c/src/tupl.c @@ c @@ cJSON *m = is_json && !nul ? parse(body, len) : NULL; @@ cJSON *m = !nul ? parse(body, len) : NULL;
+c client reads past the reply @@ sdk/c/src/tupl.c @@ c @@ cJSON *m = cJSON_ParseWithLength(body, len); @@ cJSON *m = ((void)len, cJSON_Parse(body));
+c iterator goes on after an error @@ sdk/c/src/tupl.c @@ c @@             /* A paged read ends after an error. */<NL>            it->done = true; @@             /* A paged read ends after an error. */
+c iterator leaks its page @@ sdk/c/src/tupl.c @@ c @@     cJSON_Delete(it->page);<NL>    free(it->cursor); @@     free(it->cursor);
+c client leaks a reply body @@ sdk/c/src/tupl.c @@ c @@     free(r.body);<NL>    free(url); @@     free(url);
+c client sends after the deadline @@ sdk/c/src/tupl.c @@ c @@         if (left <= 0) { @@         if (left < -1000000) {
+c client's timeout doesn't bound the exchange @@ sdk/c/src/tupl.c @@ c @@ (long)(left > LONG_MAX ? LONG_MAX : left) @@ (long)(left > LONG_MAX ? LONG_MAX : left * 10)
+c bulk check ignores an item's error @@ sdk/c/src/tupl.c @@ c @@         if (cJSON_IsObject(e)) {<NL>            const char *name = text(e, "code"); @@         if (false && e) {<NL>            const char *name = text(e, "code");
+c lookup_subjects drops everyone else @@ sdk/c/src/tupl.c @@ c @@             it->everyone = it->kind == SUBJECTS && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "everyoneElse")); @@             it->everyone = false;
+c client drops read_schema's token @@ sdk/c/src/tupl.c @@ c @@         code = token_of(m, "readAt", tok, err); @@         code = TUPL_OK;
+c client trusts a short bulk answer @@ sdk/c/src/tupl.c @@ c @@     if (got != n) { @@     if (got > n) {
+c filter drops an empty subject relation @@ sdk/c/src/tupl.c @@ c @@         if (f->subject->relation && !add_str(s, "relation", f->subject->relation)) { @@         if (f->subject->relation && *f->subject->relation && !add_str(s, "relation", f->subject->relation)) {
+c client never sends the key @@ sdk/c/src/tupl.c @@ c @@ left <= 9999999999LL ? timeout : NULL, z->auth}; @@ left <= 9999999999LL ? timeout : NULL, NULL};
 ts client sends a timeout over 10 digits @@ sdk/ts/src/index.ts @@ ts @@ if (ms <= 9_999_999_999) headers.set( @@ if (ms > 0) headers.set(
 ts client's timer overflows on a long timeout @@ sdk/ts/src/index.ts @@ ts @@ AbortSignal.timeout(Math.min(ms, 2 ** 31 - 1)) @@ AbortSignal.timeout(Math.min(ms, 2 ** 40))
 ts client takes a NaN timeout @@ sdk/ts/src/index.ts @@ ts @@ !(typeof o[k] === "number" && o[k] > 0) @@ !(typeof o[k] === "number" && !(o[k] <= 0))
 ts client takes a fractional page size @@ sdk/ts/src/index.ts @@ ts @@ !(Number.isInteger(o.pageSize) && (o.pageSize as number) >= 0) @@ !((o.pageSize as number) >= 0)
 ts client takes a NaN deadline @@ sdk/ts/src/index.ts @@ ts @@ (typeof v.deadline !== "number" || Number.isNaN(v.deadline)) @@ (typeof v.deadline !== "number")
-py client sends a timeout over 10 digits @@ sdk/python/src/zbar/_client.py @@ py @@ if ms <= 9_999_999_999: @@ if ms > 0:
-py client doesn't cap a long timeout @@ sdk/python/src/zbar/_client.py @@ py @@ d = now + min(self._timeout, LONGEST) @@ d = now + self._timeout
-py client takes a NaN timeout @@ sdk/python/src/zbar/_client.py @@ py @@ or not isinstance(v, (int, float)) or not v > 0: @@ or not isinstance(v, (int, float)) or v <= 0:
-py client takes a NaN deadline @@ sdk/python/src/zbar/_client.py @@ py @@ or not isinstance(deadline, (int, float)) or math.isnan(deadline) @@ or not isinstance(deadline, (int, float))
+py client sends a timeout over 10 digits @@ sdk/python/src/tupl/_client.py @@ py @@ if ms <= 9_999_999_999: @@ if ms > 0:
+py client doesn't cap a long timeout @@ sdk/python/src/tupl/_client.py @@ py @@ d = now + min(self._timeout, LONGEST) @@ d = now + self._timeout
+py client takes a NaN timeout @@ sdk/python/src/tupl/_client.py @@ py @@ or not isinstance(v, (int, float)) or not v > 0: @@ or not isinstance(v, (int, float)) or v <= 0:
+py client takes a NaN deadline @@ sdk/python/src/tupl/_client.py @@ py @@ or not isinstance(deadline, (int, float)) or math.isnan(deadline) @@ or not isinstance(deadline, (int, float))
 rs client sends a timeout over 10 digits @@ sdk/rust/src/wire.rs @@ rs @@ if left.as_millis() <= 9_999_999_999 @@ if left.as_millis() > 0
 rs client panics on a long timeout @@ sdk/rust/src/wire.rs @@ rs @@ let d = now<NL>            .checked_add(self.timeout)<NL>            .unwrap_or_else(|| now + Duration::from_secs(100 * 365 * 86_400)); @@ let d = now + self.timeout;
-java client sends a timeout over 10 digits @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ if (ms <= 9_999_999_999L) { @@ if (ms > 0) {
-c client sends a timeout over 10 digits @@ sdk/c/src/zbar.c @@ c @@ left <= 9999999999LL ? timeout : NULL @@ left > 0 ? timeout : NULL
-c client waits for a stalled resolver @@ sdk/c/src/zbar.c @@ c @@ curl_easy_setopt(h, CURLOPT_QUICK_EXIT, 1L); @@ curl_easy_setopt(h, CURLOPT_QUICK_EXIT, 0L);
-c client takes a libcurl without CURLOPT_QUICK_EXIT @@ sdk/c/src/zbar.c @@ c @@ && version >= 0x075700; @@ && version > 0;
+java client sends a timeout over 10 digits @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ if (ms <= 9_999_999_999L) { @@ if (ms > 0) {
+c client sends a timeout over 10 digits @@ sdk/c/src/tupl.c @@ c @@ left <= 9999999999LL ? timeout : NULL @@ left > 0 ? timeout : NULL
+c client waits for a stalled resolver @@ sdk/c/src/tupl.c @@ c @@ curl_easy_setopt(h, CURLOPT_QUICK_EXIT, 1L); @@ curl_easy_setopt(h, CURLOPT_QUICK_EXIT, 0L);
+c client takes a libcurl without CURLOPT_QUICK_EXIT @@ sdk/c/src/tupl.c @@ c @@ && version >= 0x075700; @@ && version > 0;
 client accepts a key with a space or non-ASCII @@ client/client.go @@ ./client @@ return r < 0x21 || r > 0x7e @@ return r < 0x20 || r == 0x7f
 ts client accepts a key with a space or non-ASCII @@ sdk/ts/src/index.ts @@ ts @@ /[^\x21-\x7e]/.test(opts.key) @@ /[\x00-\x1f\x7f]/.test(opts.key)
-py client accepts a key with a space or non-ASCII @@ sdk/python/src/zbar/_client.py @@ py @@ any(not 0x21 <= ord(ch) <= 0x7E for ch in key) @@ any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key)
+py client accepts a key with a space or non-ASCII @@ sdk/python/src/tupl/_client.py @@ py @@ any(not 0x21 <= ord(ch) <= 0x7E for ch in key) @@ any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key)
 rs client accepts a key with a space or non-ASCII @@ sdk/rust/src/wire.rs @@ rs @@ any(|c| !c.is_ascii_graphic()) @@ any(|c| c.is_ascii_control())
-java client accepts a key with a space or non-ASCII @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ anyMatch(c -> c < 0x21 || c > 0x7e) @@ anyMatch(c -> c < 0x20 || c == 0x7f)
-c client accepts a key with a space or non-ASCII @@ sdk/c/src/zbar.c @@ c @@ if ((unsigned char)*key < 0x21 || (unsigned char)*key > 0x7e) { @@ if ((unsigned char)*key < 0x20 || *key == 0x7f) {
+java client accepts a key with a space or non-ASCII @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ anyMatch(c -> c < 0x21 || c > 0x7e) @@ anyMatch(c -> c < 0x20 || c == 0x7f)
+c client accepts a key with a space or non-ASCII @@ sdk/c/src/tupl.c @@ c @@ if ((unsigned char)*key < 0x21 || (unsigned char)*key > 0x7e) { @@ if ((unsigned char)*key < 0x20 || *key == 0x7f) {
 client accepts a URL with credentials @@ client/client.go @@ ./client @@ strings.ContainsAny(url, "?#") || hasCredentials(url) { @@ strings.ContainsAny(url, "?#") {
 ts client accepts a URL with credentials @@ sdk/ts/src/index.ts @@ ts @@ /[?#]/.test(opts.url) || hasCredentials(opts.url)) { @@ /[?#]/.test(opts.url) || (hasCredentials(opts.url) && false)) {
-py client accepts a URL with credentials @@ sdk/python/src/zbar/_client.py @@ py @@ or _has_credentials(url)<NL> @@ or (_has_credentials(url) and False)<NL>
+py client accepts a URL with credentials @@ sdk/python/src/tupl/_client.py @@ py @@ or _has_credentials(url)<NL> @@ or (_has_credentials(url) and False)<NL>
 rs client accepts a URL with credentials @@ sdk/rust/src/wire.rs @@ rs @@             && !has_credentials(url); @@             && !(has_credentials(url) && false);
-java client accepts a URL with credentials @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ url.indexOf('#') >= 0 || hasCredentials(url)) { @@ url.indexOf('#') >= 0 || (hasCredentials(url) && false)) {
-c client accepts a URL with credentials @@ sdk/c/src/zbar.c @@ c @@ strpbrk(url, "?# ") || has_credentials(url)) { @@ strpbrk(url, "?# ") || (has_credentials(url) && false)) {
+java client accepts a URL with credentials @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ url.indexOf('#') >= 0 || hasCredentials(url)) { @@ url.indexOf('#') >= 0 || (hasCredentials(url) && false)) {
+c client accepts a URL with credentials @@ sdk/c/src/tupl.c @@ c @@ strpbrk(url, "?# ") || has_credentials(url)) { @@ strpbrk(url, "?# ") || (has_credentials(url) && false)) {
 client refuses an @ in the path @@ client/client.go @@ ./client @@ authority, _, _ := strings.Cut(rest, "/") @@ authority := rest
 ts client refuses an @ in the path @@ sdk/ts/src/index.ts @@ ts @@ return (slash < 0 ? rest : rest.slice(0, slash)).includes("@"); @@ return rest.includes("@") || slash < -1;
-py client refuses an @ in the path @@ sdk/python/src/zbar/_client.py @@ py @@ return "@" in url.partition("://")[2].partition("/")[0] @@ return "@" in url.partition("://")[2]
+py client refuses an @ in the path @@ sdk/python/src/tupl/_client.py @@ py @@ return "@" in url.partition("://")[2].partition("/")[0] @@ return "@" in url.partition("://")[2]
 rs client refuses an @ in the path @@ sdk/rust/src/wire.rs @@ rs @@ .is_some_and(|(_, rest)| rest.split('/').next().unwrap_or("").contains('@')) @@ .is_some_and(|(_, rest)| rest.contains('@'))
-java client refuses an @ in the path @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ return (slash < 0 ? rest : rest.substring(0, slash)).indexOf('@') >= 0; @@ return rest.indexOf('@') >= 0;
-c client refuses an @ in the path @@ sdk/c/src/zbar.c @@ c @@ return memchr(rest, '@', strcspn(rest, "/")) != NULL; @@ return strchr(rest, '@') != NULL;
+java client refuses an @ in the path @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ return (slash < 0 ? rest : rest.substring(0, slash)).indexOf('@') >= 0; @@ return rest.indexOf('@') >= 0;
+c client refuses an @ in the path @@ sdk/c/src/tupl.c @@ c @@ return memchr(rest, '@', strcspn(rest, "/")) != NULL; @@ return strchr(rest, '@') != NULL;
 client prints a bad URL @@ client/client.go @@ ./client @@ Message: urlMessage, Reason: "invalid"} @@ Message: urlMessage + ": " + url, Reason: "invalid"}
 client prints a bad URL in its Format @@ client/client.go @@ ./client @@ 		c.server = "[a bad URL]"<NL> @@ 
 ts client prints a bad URL @@ sdk/ts/src/index.ts @@ ts @@ throw invalid("the URL must be @@ throw invalid(opts.url + "the URL must be
-py client prints a bad URL @@ sdk/python/src/zbar/_client.py @@ py @@ "the URL must be http:// or https:// with a host, and no user, password, query or fragment" @@ url + "the URL must be http:// or https:// with a host, and no user, password, query or fragment"
+py client prints a bad URL @@ sdk/python/src/tupl/_client.py @@ py @@ "the URL must be http:// or https:// with a host, and no user, password, query or fragment" @@ url + "the URL must be http:// or https:// with a host, and no user, password, query or fragment"
 rs client prints a bad URL @@ sdk/rust/src/wire.rs @@ rs @@ "the URL must be http:// or https:// with a host, and no user, password, query or fragment", @@ url,
-java client prints a bad URL @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ throw ZbarException.invalid("the URL must be @@ throw ZbarException.invalid(url + "the URL must be
-c client prints a bad URL @@ sdk/c/src/zbar.c @@ c @@ invalid(err, "the URL must be http:// or https:// with a host, and no user, password, query or fragment"); @@ fail(err, ZBAR_INVALID_ARGUMENT, "invalid", NULL, "%s", url ? url : "");
+java client prints a bad URL @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ throw TuplException.invalid("the URL must be @@ throw TuplException.invalid(url + "the URL must be
+c client prints a bad URL @@ sdk/c/src/tupl.c @@ c @@ invalid(err, "the URL must be http:// or https:// with a host, and no user, password, query or fragment"); @@ fail(err, TUPL_INVALID_ARGUMENT, "invalid", NULL, "%s", url ? url : "");
 client pages forever on a repeated cursor @@ client/client.go @@ ./client @@ if next == cursor { @@ if false && next == cursor {
 ts client pages forever on a repeated cursor @@ sdk/ts/src/index.ts @@ ts @@ if (next === cursor) throw @@ if (next === cursor && false) throw
-py client pages forever on a repeated cursor @@ sdk/python/src/zbar/_client.py @@ py @@ if nxt == cursor: @@ if False:
+py client pages forever on a repeated cursor @@ sdk/python/src/tupl/_client.py @@ py @@ if nxt == cursor: @@ if False:
 rs client pages forever on a repeated cursor @@ sdk/rust/src/wire.rs @@ rs @@ } else if next == sent { @@ } else if next == sent && false {
 rs blocking client drops a repeated-cursor error @@ sdk/rust/src/blocking.rs @@ rs @@                             self.err = Some(e); @@                             drop(e);
-java client pages forever on a repeated cursor @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ if (!next.isEmpty() && next.equals(cursor)) { @@ if (false) {
-java client gives a repeated-cursor error before the items @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ if (buf.isEmpty() && err != null) { @@ if (err != null) {
-c client pages forever on a repeated cursor @@ sdk/c/src/zbar.c @@ c @@ if (*next && strcmp(next, it->cursor) == 0) { @@ if (false && *next) {
-java client takes a negative backoff @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ if (backoff.isNegative() || backoff.isZero()) { @@ if (backoff.isZero()) {
-java client's backoff overflows @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ Math.min(Math.min(nanos(backoff), most) << (attempt - 1), most) @@ Math.min(backoff.toNanos() << (attempt - 1), most)
+java client pages forever on a repeated cursor @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ if (!next.isEmpty() && next.equals(cursor)) { @@ if (false) {
+java client gives a repeated-cursor error before the items @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ if (buf.isEmpty() && err != null) { @@ if (err != null) {
+c client pages forever on a repeated cursor @@ sdk/c/src/tupl.c @@ c @@ if (*next && strcmp(next, it->cursor) == 0) { @@ if (false && *next) {
+java client takes a negative backoff @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ if (backoff.isNegative() || backoff.isZero()) { @@ if (backoff.isZero()) {
+java client's backoff overflows @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ Math.min(Math.min(nanos(backoff), most) << (attempt - 1), most) @@ Math.min(backoff.toNanos() << (attempt - 1), most)
 rs client's backoff overflows @@ sdk/rust/src/wire.rs @@ rs @@ let cap = (self.backoff.min(most) * 2u32.pow(attempt - 1)).min(most); @@ let cap = (self.backoff * 2u32.pow(attempt - 1)).min(most);
-c client takes a negative option @@ sdk/c/src/zbar.c @@ c @@ if (opts && (opts->timeout_ms < 0 || opts->page_size < 0 || opts->retry_backoff_ms < 0)) { @@ if (opts && opts->timeout_ms < 0) {
-c client casts any orphan count @@ sdk/c/src/zbar.c @@ c @@ if (!(d >= 0 && d <= INT32_MAX && (double)(int32_t)d == d)) { @@ if (!(d >= 0)) {
-c client takes a fractional orphan count @@ sdk/c/src/zbar.c @@ c @@  && (double)(int32_t)d == d)) { @@ )) {
-c pool writes past its end @@ sdk/c/src/zbar.c @@ c @@ if (z->n_idle < IDLE) { @@ if (z->n_idle <= IDLE) {
-c client sleeps past the deadline @@ sdk/c/src/zbar.c @@ c @@ if (zbar_now_ms() + wait >= deadline) {<NL>            break;<NL>        }<NL> @@ 
-c client lets libcurl send Expect @@ sdk/c/src/zbar.c @@ c @@ "Expect:", left <= 9999999999LL @@ left <= 9999999999LL
-c client refuses a 16MB reply @@ sdk/c/src/zbar.c @@ c @@ if (r->len + add > MAX_BODY) { @@ if (r->len + add >= MAX_BODY) {
-c client takes a reply over 16MB @@ sdk/c/src/zbar.c @@ c @@ #define MAX_BODY (16 * 1024 * 1024) @@ #define MAX_BODY (16 * 1024 * 1024 + 1)
+c client takes a negative option @@ sdk/c/src/tupl.c @@ c @@ if (opts && (opts->timeout_ms < 0 || opts->page_size < 0 || opts->retry_backoff_ms < 0)) { @@ if (opts && opts->timeout_ms < 0) {
+c client casts any orphan count @@ sdk/c/src/tupl.c @@ c @@ if (!(d >= 0 && d <= INT32_MAX && (double)(int32_t)d == d)) { @@ if (!(d >= 0)) {
+c client takes a fractional orphan count @@ sdk/c/src/tupl.c @@ c @@  && (double)(int32_t)d == d)) { @@ )) {
+c pool writes past its end @@ sdk/c/src/tupl.c @@ c @@ if (z->n_idle < IDLE) { @@ if (z->n_idle <= IDLE) {
+c client sleeps past the deadline @@ sdk/c/src/tupl.c @@ c @@ if (tupl_now_ms() + wait >= deadline) {<NL>            break;<NL>        }<NL> @@ 
+c client lets libcurl send Expect @@ sdk/c/src/tupl.c @@ c @@ "Expect:", left <= 9999999999LL @@ left <= 9999999999LL
+c client refuses a 16MB reply @@ sdk/c/src/tupl.c @@ c @@ if (r->len + add > MAX_BODY) { @@ if (r->len + add >= MAX_BODY) {
+c client takes a reply over 16MB @@ sdk/c/src/tupl.c @@ c @@ #define MAX_BODY (16 * 1024 * 1024) @@ #define MAX_BODY (16 * 1024 * 1024 + 1)
 client sleeps past the deadline @@ client/client.go @@ ./client @@ case <-ctx.Done():<NL><TAB><TAB><TAB>t.Stop()<NL><TAB><TAB><TAB>return e<NL><TAB><TAB>case <-t.C: @@ case <-t.C:
 ts client sleeps past the deadline @@ sdk/ts/src/index.ts @@ ts @@ if (performance.now() + wait >= deadline) throw err; @@ if (performance.now() + wait >= deadline && false) throw err;
-py sync client sleeps past the deadline @@ sdk/python/src/zbar/_client.py @@ py @@ if time.monotonic() + wait >= deadline:<NL>                raise err from None<NL>            time.sleep(wait) @@ time.sleep(wait)
-py async client sleeps past the deadline @@ sdk/python/src/zbar/_client.py @@ py @@ if time.monotonic() + wait >= deadline:<NL>                raise err from None<NL>            await asyncio.sleep(wait) @@ await asyncio.sleep(wait)
+py sync client sleeps past the deadline @@ sdk/python/src/tupl/_client.py @@ py @@ if time.monotonic() + wait >= deadline:<NL>                raise err from None<NL>            time.sleep(wait) @@ time.sleep(wait)
+py async client sleeps past the deadline @@ sdk/python/src/tupl/_client.py @@ py @@ if time.monotonic() + wait >= deadline:<NL>                raise err from None<NL>            await asyncio.sleep(wait) @@ await asyncio.sleep(wait)
 rs async client sleeps past the deadline @@ sdk/rust/src/client.rs @@ rs @@ if Instant::now() + wait >= deadline {<NL>                return Err(err);<NL>            }<NL>            tokio::time::sleep(wait).await; @@ if Instant::now() + wait >= deadline && false {<NL>                return Err(err);<NL>            }<NL>            tokio::time::sleep(wait).await;
 rs blocking client sleeps past the deadline @@ sdk/rust/src/blocking.rs @@ rs @@ if Instant::now() + wait >= deadline {<NL>                return Err(err);<NL>            }<NL>            std::thread::sleep(wait); @@ if Instant::now() + wait >= deadline && false {<NL>                return Err(err);<NL>            }<NL>            std::thread::sleep(wait);
-java client sleeps past the deadline @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ if (System.nanoTime() + wait >= d) { @@ if (System.nanoTime() + wait >= d && false) {
-c reader takes a string of the wrong type @@ sdk/c/src/zbar.c @@ c @@         r->bad = true;<NL>        return "";<NL>    }<NL>    return rd_copy(r, v->valuestring); @@         return "";<NL>    }<NL>    return rd_copy(r, v->valuestring);
-c reader takes a bool of the wrong type @@ sdk/c/src/zbar.c @@ c @@ if (v && !cJSON_IsBool(v)) { @@ if (false && v) {
-c reader takes an array of the wrong type @@ sdk/c/src/zbar.c @@ c @@ if (v && !cJSON_IsArray(v)) { @@ if (false && v) {
-c reader takes a message of the wrong type @@ sdk/c/src/zbar.c @@ c @@ if (v && !cJSON_IsObject(v)) { @@ if (false && v) {
-c explanation takes a node that isn't an object @@ sdk/c/src/zbar.c @@ c @@     if (!cJSON_IsObject(o)) {<NL>        r->bad = true;<NL>        return;<NL>    }<NL>    e->kind =  @@     e->kind = 
-c explanation drops its children @@ sdk/c/src/zbar.c @@ c @@ e->n_children = i; @@ e->n_children = 0;
-c explanation drops its more count @@ sdk/c/src/zbar.c @@ c @@ e->more = rd_count(r, o, "more"); @@ e->more = 0;
-c tree takes a node that isn't an object @@ sdk/c/src/zbar.c @@ c @@ if (o && !cJSON_IsObject(o)) { @@ if (false && o) {
-c tree drops its subjects @@ sdk/c/src/zbar.c @@ c @@ t->n_subjects = i; @@ t->n_subjects = 0;
-c tree drops its children @@ sdk/c/src/zbar.c @@ c @@ t->n_children = i; @@ t->n_children = 0;
-c schema result drops its warnings @@ sdk/c/src/zbar.c @@ c @@ res->n_warnings = i; @@ res->n_warnings = 0;
-c schema result drops an orphan group's sample @@ sdk/c/src/zbar.c @@ c @@ g->n_sample = j; @@ g->n_sample = 0;
-c orphan filter makes a missing subject relation plain @@ sdk/c/src/zbar.c @@ c @@ sf->relation = cJSON_GetObjectItemCaseSensitive(s, "relation") ? rd_str(r, s, "relation") : NULL; @@ sf->relation = rd_str(r, s, "relation");
-c schema result keeps only the last count @@ sdk/c/src/zbar.c @@ c @@ res->total_orphans += g->count; @@ res->total_orphans = g->count;
-c explain returns a broken explanation @@ sdk/c/src/zbar.c @@ c @@                     zbar_explanation_free(&o->root); @@                     *explanation = &o->root;
-c explain allows despite a broken explanation @@ sdk/c/src/zbar.c @@ c @@ *allowed = code == ZBAR_OK && allowed_of(m); @@ *allowed = allowed_of(m);
-c arena leaks its chunks @@ sdk/c/src/zbar.c @@ c @@         free(a->head);<NL>        a->head = next; @@         a->head = next;
-c explanation free leaks its arena @@ sdk/c/src/zbar.c @@ c @@ ((char *)e - offsetof(owned_explanation, root));<NL>        arena_free(&o->a); @@ ((char *)e - offsetof(owned_explanation, root));
-c arena hands out misaligned memory @@ sdk/c/src/zbar.c @@ c @@ n = (n + sizeof(max_align_t) - 1) / sizeof(max_align_t) * sizeof(max_align_t); @@ n += 0;
-c arena overruns a chunk @@ sdk/c/src/zbar.c @@ c @@ a->head->size - a->head->used < n @@ a->head->size < n
-c client parses without the lock @@ sdk/c/src/zbar.c @@ c @@ pthread_mutex_lock(&parse_mu);<NL>    cJSON *m = cJSON_ParseWithLength(body, len);<NL>    pthread_mutex_unlock(&parse_mu); @@ (void)parse_mu;<NL>    cJSON *m = cJSON_ParseWithLength(body, len);
-c library exports cJSON_ParseWithLength @@ sdk/c/src/cjson_names.h @@ c @@ #define cJSON_ParseWithLength zbar__cJSON_ParseWithLength @@ 
-c library exports cJSON_Duplicate_rec @@ sdk/c/src/cjson_names.h @@ c @@ #define cJSON_Duplicate_rec zbar__cJSON_Duplicate_rec @@ 
-c reader refuses an explicit zero count @@ sdk/c/src/zbar.c @@ c @@ if (!(d >= 0 && d <= INT32_MAX @@ if (!(d > 0 && d <= INT32_MAX
-c write_schema returns a result after a bad count @@ sdk/c/src/zbar.c @@ c @@                 zbar_schema_result_free(&o->root); @@                 *res = &o->root;
-c read item has no struct @@ sdk/c/src/zbar.c @@ c @@ return it && it->kind == RELATIONSHIPS && it->item ? &it->rel : NULL; @@ return it && false ? &it->rel : NULL;
-c subject item has no struct @@ sdk/c/src/zbar.c @@ c @@ return it && it->kind == SUBJECTS && it->item ? &it->sub : NULL; @@ return it && false ? &it->sub : NULL;
-c everyone item has the last subject @@ sdk/c/src/zbar.c @@ c @@                 it->sub = (zbar_subject){it->subject_type, "*", ""}; @@ 
+java client sleeps past the deadline @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ if (System.nanoTime() + wait >= d) { @@ if (System.nanoTime() + wait >= d && false) {
+c reader takes a string of the wrong type @@ sdk/c/src/tupl.c @@ c @@         r->bad = true;<NL>        return "";<NL>    }<NL>    return rd_copy(r, v->valuestring); @@         return "";<NL>    }<NL>    return rd_copy(r, v->valuestring);
+c reader takes a bool of the wrong type @@ sdk/c/src/tupl.c @@ c @@ if (v && !cJSON_IsBool(v)) { @@ if (false && v) {
+c reader takes an array of the wrong type @@ sdk/c/src/tupl.c @@ c @@ if (v && !cJSON_IsArray(v)) { @@ if (false && v) {
+c reader takes a message of the wrong type @@ sdk/c/src/tupl.c @@ c @@ if (v && !cJSON_IsObject(v)) { @@ if (false && v) {
+c explanation takes a node that isn't an object @@ sdk/c/src/tupl.c @@ c @@     if (!cJSON_IsObject(o)) {<NL>        r->bad = true;<NL>        return;<NL>    }<NL>    e->kind =  @@     e->kind = 
+c explanation drops its children @@ sdk/c/src/tupl.c @@ c @@ e->n_children = i; @@ e->n_children = 0;
+c explanation drops its more count @@ sdk/c/src/tupl.c @@ c @@ e->more = rd_count(r, o, "more"); @@ e->more = 0;
+c tree takes a node that isn't an object @@ sdk/c/src/tupl.c @@ c @@ if (o && !cJSON_IsObject(o)) { @@ if (false && o) {
+c tree drops its subjects @@ sdk/c/src/tupl.c @@ c @@ t->n_subjects = i; @@ t->n_subjects = 0;
+c tree drops its children @@ sdk/c/src/tupl.c @@ c @@ t->n_children = i; @@ t->n_children = 0;
+c schema result drops its warnings @@ sdk/c/src/tupl.c @@ c @@ res->n_warnings = i; @@ res->n_warnings = 0;
+c schema result drops an orphan group's sample @@ sdk/c/src/tupl.c @@ c @@ g->n_sample = j; @@ g->n_sample = 0;
+c orphan filter makes a missing subject relation plain @@ sdk/c/src/tupl.c @@ c @@ sf->relation = cJSON_GetObjectItemCaseSensitive(s, "relation") ? rd_str(r, s, "relation") : NULL; @@ sf->relation = rd_str(r, s, "relation");
+c schema result keeps only the last count @@ sdk/c/src/tupl.c @@ c @@ res->total_orphans += g->count; @@ res->total_orphans = g->count;
+c explain returns a broken explanation @@ sdk/c/src/tupl.c @@ c @@                     tupl_explanation_free(&o->root); @@                     *explanation = &o->root;
+c explain allows despite a broken explanation @@ sdk/c/src/tupl.c @@ c @@ *allowed = code == TUPL_OK && allowed_of(m); @@ *allowed = allowed_of(m);
+c arena leaks its chunks @@ sdk/c/src/tupl.c @@ c @@         free(a->head);<NL>        a->head = next; @@         a->head = next;
+c explanation free leaks its arena @@ sdk/c/src/tupl.c @@ c @@ ((char *)e - offsetof(owned_explanation, root));<NL>        arena_free(&o->a); @@ ((char *)e - offsetof(owned_explanation, root));
+c arena hands out misaligned memory @@ sdk/c/src/tupl.c @@ c @@ n = (n + sizeof(max_align_t) - 1) / sizeof(max_align_t) * sizeof(max_align_t); @@ n += 0;
+c arena overruns a chunk @@ sdk/c/src/tupl.c @@ c @@ a->head->size - a->head->used < n @@ a->head->size < n
+c client parses without the lock @@ sdk/c/src/tupl.c @@ c @@ pthread_mutex_lock(&parse_mu);<NL>    cJSON *m = cJSON_ParseWithLength(body, len);<NL>    pthread_mutex_unlock(&parse_mu); @@ (void)parse_mu;<NL>    cJSON *m = cJSON_ParseWithLength(body, len);
+c library exports cJSON_ParseWithLength @@ sdk/c/src/cjson_names.h @@ c @@ #define cJSON_ParseWithLength tupl__cJSON_ParseWithLength @@ 
+c library exports cJSON_Duplicate_rec @@ sdk/c/src/cjson_names.h @@ c @@ #define cJSON_Duplicate_rec tupl__cJSON_Duplicate_rec @@ 
+c reader refuses an explicit zero count @@ sdk/c/src/tupl.c @@ c @@ if (!(d >= 0 && d <= INT32_MAX @@ if (!(d > 0 && d <= INT32_MAX
+c write_schema returns a result after a bad count @@ sdk/c/src/tupl.c @@ c @@                 tupl_schema_result_free(&o->root); @@                 *res = &o->root;
+c read item has no struct @@ sdk/c/src/tupl.c @@ c @@ return it && it->kind == RELATIONSHIPS && it->item ? &it->rel : NULL; @@ return it && false ? &it->rel : NULL;
+c subject item has no struct @@ sdk/c/src/tupl.c @@ c @@ return it && it->kind == SUBJECTS && it->item ? &it->sub : NULL; @@ return it && false ? &it->sub : NULL;
+c everyone item has the last subject @@ sdk/c/src/tupl.c @@ c @@                 it->sub = (tupl_subject){it->subject_type, "*", ""}; @@ 
 client lets DEL through @@ client/client.go @@ ./client @@ return r < 0x21 || r > 0x7e @@ return r < 0x21 || r > 0x7f
 client refuses ! in a key @@ client/client.go @@ ./client @@ return r < 0x21 || r > 0x7e @@ return r < 0x22 || r > 0x7e
 client refuses ~ in a key @@ client/client.go @@ ./client @@ return r < 0x21 || r > 0x7e @@ return r < 0x21 || r > 0x7d
 ts client lets DEL through @@ sdk/ts/src/index.ts @@ ts @@ /[^\x21-\x7e]/.test(opts.key) @@ /[^\x21-\x7f]/.test(opts.key)
 ts client refuses ! in a key @@ sdk/ts/src/index.ts @@ ts @@ /[^\x21-\x7e]/.test(opts.key) @@ /[^\x22-\x7e]/.test(opts.key)
 ts client refuses ~ in a key @@ sdk/ts/src/index.ts @@ ts @@ /[^\x21-\x7e]/.test(opts.key) @@ /[^\x21-\x7d]/.test(opts.key)
-py client lets DEL through @@ sdk/python/src/zbar/_client.py @@ py @@ not 0x21 <= ord(ch) <= 0x7E @@ not 0x21 <= ord(ch) <= 0x7F
-py client refuses ! in a key @@ sdk/python/src/zbar/_client.py @@ py @@ not 0x21 <= ord(ch) <= 0x7E @@ not 0x22 <= ord(ch) <= 0x7E
-py client refuses ~ in a key @@ sdk/python/src/zbar/_client.py @@ py @@ not 0x21 <= ord(ch) <= 0x7E @@ not 0x21 <= ord(ch) <= 0x7D
+py client lets DEL through @@ sdk/python/src/tupl/_client.py @@ py @@ not 0x21 <= ord(ch) <= 0x7E @@ not 0x21 <= ord(ch) <= 0x7F
+py client refuses ! in a key @@ sdk/python/src/tupl/_client.py @@ py @@ not 0x21 <= ord(ch) <= 0x7E @@ not 0x22 <= ord(ch) <= 0x7E
+py client refuses ~ in a key @@ sdk/python/src/tupl/_client.py @@ py @@ not 0x21 <= ord(ch) <= 0x7E @@ not 0x21 <= ord(ch) <= 0x7D
 # Not listed: letting DEL past the Rust key check. HeaderValue::from_str
 # refuses DEL with the same error, so no test can tell the difference.
 rs client refuses ! in a key @@ sdk/rust/src/wire.rs @@ rs @@ any(|c| !c.is_ascii_graphic()) @@ any(|c| !c.is_ascii_graphic() || c == '!')
 rs client refuses ~ in a key @@ sdk/rust/src/wire.rs @@ rs @@ any(|c| !c.is_ascii_graphic()) @@ any(|c| !c.is_ascii_graphic() || c == '~')
-java client lets DEL through @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ anyMatch(c -> c < 0x21 || c > 0x7e) @@ anyMatch(c -> c < 0x21 || c > 0x7f)
-java client refuses ! in a key @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ anyMatch(c -> c < 0x21 || c > 0x7e) @@ anyMatch(c -> c < 0x22 || c > 0x7e)
-java client refuses ~ in a key @@ sdk/java/src/main/java/com/example/zbar/Client.java @@ java @@ anyMatch(c -> c < 0x21 || c > 0x7e) @@ anyMatch(c -> c < 0x21 || c > 0x7d)
-c client lets DEL through @@ sdk/c/src/zbar.c @@ c @@ (unsigned char)*key > 0x7e) { @@ (unsigned char)*key > 0x7f) {
-c client refuses ! in a key @@ sdk/c/src/zbar.c @@ c @@ if ((unsigned char)*key < 0x21 || @@ if ((unsigned char)*key < 0x22 ||
-c client refuses ~ in a key @@ sdk/c/src/zbar.c @@ c @@ (unsigned char)*key > 0x7e) { @@ (unsigned char)*key > 0x7d) {
+java client lets DEL through @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ anyMatch(c -> c < 0x21 || c > 0x7e) @@ anyMatch(c -> c < 0x21 || c > 0x7f)
+java client refuses ! in a key @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ anyMatch(c -> c < 0x21 || c > 0x7e) @@ anyMatch(c -> c < 0x22 || c > 0x7e)
+java client refuses ~ in a key @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ anyMatch(c -> c < 0x21 || c > 0x7e) @@ anyMatch(c -> c < 0x21 || c > 0x7d)
+c client lets DEL through @@ sdk/c/src/tupl.c @@ c @@ (unsigned char)*key > 0x7e) { @@ (unsigned char)*key > 0x7f) {
+c client refuses ! in a key @@ sdk/c/src/tupl.c @@ c @@ if ((unsigned char)*key < 0x21 || @@ if ((unsigned char)*key < 0x22 ||
+c client refuses ~ in a key @@ sdk/c/src/tupl.c @@ c @@ (unsigned char)*key > 0x7e) { @@ (unsigned char)*key > 0x7d) {
 rs client takes a zero timeout or backoff @@ sdk/rust/src/wire.rs @@ rs @@ if d.is_zero() { @@ if false && d.is_zero() {
-cpp client passes a NUL to C @@ sdk/cpp/src/zbar.cpp @@ cpp @@ if (s.find('\0') != std::string::npos) { @@ if (false) {
-cpp client passes a key with a NUL to C @@ sdk/cpp/src/zbar.cpp @@ cpp @@ if (key.find('\0') != std::string_view::npos) { @@ if (false) {
-cpp moved-from client calls C @@ sdk/cpp/src/zbar.cpp @@ cpp @@     if (!c_) {<NL>        throw Error(Code::invalid_argument, "the client was moved from", "invalid"); @@     if (false) {<NL>        throw Error(Code::invalid_argument, "the client was moved from", "invalid");
-cpp range starts again on a second begin @@ sdk/cpp/include/zbar.hpp @@ cpp @@ if (!started_) { @@ if (true) {
-cpp client subtracts a past deadline @@ sdk/cpp/src/zbar.cpp @@ cpp @@     if (*d <= at) {<NL>        return 1;<NL>    } @@ 
-cpp explanation drops its children @@ sdk/cpp/src/zbar.cpp @@ cpp @@ out.children.push_back(explanation_of(e.children[i])); @@ ;
-cpp tree drops its subjects @@ sdk/cpp/src/zbar.cpp @@ cpp @@ out.subjects.push_back(subject_of(t.subjects[i])); @@ ;
-cpp schema result drops its orphan groups @@ sdk/cpp/src/zbar.cpp @@ cpp @@ out.orphans.push_back(std::move(group)); @@ ;
-cpp client indexes an unknown op @@ sdk/cpp/src/zbar.cpp @@ cpp @@ if (kind >= sizeof kinds / sizeof kinds[0]) { @@ if (false) {
-cpp check allows on any answer @@ sdk/cpp/src/zbar.cpp @@ cpp @@     must(zbar_check(z, &k, &req, &allowed, &err), err);<NL>    return allowed; @@     must(zbar_check(z, &k, &req, &allowed, &err), err);<NL>    return true;
-cpp subject prints an empty relation @@ sdk/cpp/src/zbar.cpp @@ cpp @@ (relation.empty() ? "" : "#" + relation) @@ ("#" + relation)
-cpp view drops its consistency @@ sdk/cpp/src/zbar.cpp @@ cpp @@     v.consistency_ = std::move(c); @@     (void)c;
-cpp error drops the reason @@ sdk/cpp/src/zbar.cpp @@ cpp @@ throw Error(static_cast<Code>(e.code), e.message, e.reason, e.request_id); @@ throw Error(static_cast<Code>(e.code), e.message, "", e.request_id);
-c client lets a NUL byte through @@ sdk/c/src/zbar.c @@ c @@ if (memchr(body, '\0', len)) { @@ if (false && memchr(body, '\0', len)) {
-c client lets the \u0000 escape through @@ sdk/c/src/zbar.c @@ c @@ if (body[i + 1] == 'u' && i + 5 < len && memcmp(body + i + 2, "0000", 4) == 0) { @@ if (false && body[i + 1] == 'u') {
-c client takes an escaped backslash for an escape @@ sdk/c/src/zbar.c @@ c @@         i++; /* past the escaped character */ @@         /* past the escaped character */
-zig client passes a NUL to C @@ sdk/zig/src/zbar.zig @@ zig @@ if (hasNul(s)) return invalid(diag, nul_message); @@ if (false) return invalid(diag, nul_message);
-zig client passes a key with a NUL to C @@ sdk/zig/src/zbar.zig @@ zig @@         if (key) |k| if (hasNul(k)) return invalid(options.diag, key_message);<NL> @@ 
-zig client maps a code to the wrong error @@ sdk/zig/src/zbar.zig @@ zig @@ .failed_precondition => error.FailedPrecondition, @@ .failed_precondition => error.Unknown,
-zig client fills no Diagnostics @@ sdk/zig/src/zbar.zig @@ zig @@ if (diag) |d| d.raw = e.*; @@ if (diag) |d| {<NL>        _ = d;<NL>    }
-zig check allows on any answer @@ sdk/zig/src/zbar.zig @@ zig @@         if (c.zbar_check(self.raw, &k, &r, &allowed, &err) != c.ZBAR_OK) return raise(&err, opts.diag);<NL>        return allowed; @@         if (c.zbar_check(self.raw, &k, &r, &allowed, &err) != c.ZBAR_OK) return raise(&err, opts.diag);<NL>        return true;
-zig client drops its page size @@ sdk/zig/src/zbar.zig @@ zig @@ .page_size = options.page_size, @@ .page_size = 0,
-zig view drops its deadline @@ sdk/zig/src/zbar.zig @@ zig @@             .deadline_ms = self.deadline_ms, @@             .deadline_ms = 0,
-zig view reads at_least as latest @@ sdk/zig/src/zbar.zig @@ zig @@                 .at_least => c.ZBAR_AT_LEAST, @@                 .at_least => c.ZBAR_LATEST,
-zig explanation hides its children @@ sdk/zig/src/zbar.zig @@ zig @@         return e.raw.n_children; @@         return e.raw.n_children * 0;
-zig orphan filter makes a missing subject relation plain @@ sdk/zig/src/zbar.zig @@ zig @@ .relation = if (s.relation == null) null else std.mem.span(s.relation), @@ .relation = span(s.relation),
+cpp client passes a NUL to C @@ sdk/cpp/src/tupl.cpp @@ cpp @@ if (s.find('\0') != std::string::npos) { @@ if (false) {
+cpp client passes a key with a NUL to C @@ sdk/cpp/src/tupl.cpp @@ cpp @@ if (key.find('\0') != std::string_view::npos) { @@ if (false) {
+cpp moved-from client calls C @@ sdk/cpp/src/tupl.cpp @@ cpp @@     if (!c_) {<NL>        throw Error(Code::invalid_argument, "the client was moved from", "invalid"); @@     if (false) {<NL>        throw Error(Code::invalid_argument, "the client was moved from", "invalid");
+cpp range starts again on a second begin @@ sdk/cpp/include/tupl.hpp @@ cpp @@ if (!started_) { @@ if (true) {
+cpp client subtracts a past deadline @@ sdk/cpp/src/tupl.cpp @@ cpp @@     if (*d <= at) {<NL>        return 1;<NL>    } @@ 
+cpp explanation drops its children @@ sdk/cpp/src/tupl.cpp @@ cpp @@ out.children.push_back(explanation_of(e.children[i])); @@ ;
+cpp tree drops its subjects @@ sdk/cpp/src/tupl.cpp @@ cpp @@ out.subjects.push_back(subject_of(t.subjects[i])); @@ ;
+cpp schema result drops its orphan groups @@ sdk/cpp/src/tupl.cpp @@ cpp @@ out.orphans.push_back(std::move(group)); @@ ;
+cpp client indexes an unknown op @@ sdk/cpp/src/tupl.cpp @@ cpp @@ if (kind >= sizeof kinds / sizeof kinds[0]) { @@ if (false) {
+cpp check allows on any answer @@ sdk/cpp/src/tupl.cpp @@ cpp @@     must(tupl_check(z, &k, &req, &allowed, &err), err);<NL>    return allowed; @@     must(tupl_check(z, &k, &req, &allowed, &err), err);<NL>    return true;
+cpp subject prints an empty relation @@ sdk/cpp/src/tupl.cpp @@ cpp @@ (relation.empty() ? "" : "#" + relation) @@ ("#" + relation)
+cpp view drops its consistency @@ sdk/cpp/src/tupl.cpp @@ cpp @@     v.consistency_ = std::move(c); @@     (void)c;
+cpp error drops the reason @@ sdk/cpp/src/tupl.cpp @@ cpp @@ throw Error(static_cast<Code>(e.code), e.message, e.reason, e.request_id); @@ throw Error(static_cast<Code>(e.code), e.message, "", e.request_id);
+c client lets a NUL byte through @@ sdk/c/src/tupl.c @@ c @@ if (memchr(body, '\0', len)) { @@ if (false && memchr(body, '\0', len)) {
+c client lets the \u0000 escape through @@ sdk/c/src/tupl.c @@ c @@ if (body[i + 1] == 'u' && i + 5 < len && memcmp(body + i + 2, "0000", 4) == 0) { @@ if (false && body[i + 1] == 'u') {
+c client takes an escaped backslash for an escape @@ sdk/c/src/tupl.c @@ c @@         i++; /* past the escaped character */ @@         /* past the escaped character */
+zig client passes a NUL to C @@ sdk/zig/src/tupl.zig @@ zig @@ if (hasNul(s)) return invalid(diag, nul_message); @@ if (false) return invalid(diag, nul_message);
+zig client passes a key with a NUL to C @@ sdk/zig/src/tupl.zig @@ zig @@         if (key) |k| if (hasNul(k)) return invalid(options.diag, key_message);<NL> @@ 
+zig client maps a code to the wrong error @@ sdk/zig/src/tupl.zig @@ zig @@ .failed_precondition => error.FailedPrecondition, @@ .failed_precondition => error.Unknown,
+zig client fills no Diagnostics @@ sdk/zig/src/tupl.zig @@ zig @@ if (diag) |d| d.raw = e.*; @@ if (diag) |d| {<NL>        _ = d;<NL>    }
+zig check allows on any answer @@ sdk/zig/src/tupl.zig @@ zig @@         if (c.tupl_check(self.raw, &k, &r, &allowed, &err) != c.TUPL_OK) return raise(&err, opts.diag);<NL>        return allowed; @@         if (c.tupl_check(self.raw, &k, &r, &allowed, &err) != c.TUPL_OK) return raise(&err, opts.diag);<NL>        return true;
+zig client drops its page size @@ sdk/zig/src/tupl.zig @@ zig @@ .page_size = options.page_size, @@ .page_size = 0,
+zig view drops its deadline @@ sdk/zig/src/tupl.zig @@ zig @@             .deadline_ms = self.deadline_ms, @@             .deadline_ms = 0,
+zig view reads at_least as latest @@ sdk/zig/src/tupl.zig @@ zig @@                 .at_least => c.TUPL_AT_LEAST, @@                 .at_least => c.TUPL_LATEST,
+zig explanation hides its children @@ sdk/zig/src/tupl.zig @@ zig @@         return e.raw.n_children; @@         return e.raw.n_children * 0;
+zig orphan filter makes a missing subject relation plain @@ sdk/zig/src/tupl.zig @@ zig @@ .relation = if (s.relation == null) null else std.mem.span(s.relation), @@ .relation = span(s.relation),
 
 # The website. Go entries run their package's tests; site entries run make site-check.
 site markdown stops escaping @@ site/build/markdown.go @@ ./site/build @@ 	s = html.EscapeString(s)<NL>	s = strongRe @@ 	s = strongRe
@@ -536,14 +536,14 @@ explain operator text uncut @@ eval/check.go @@ ./eval @@ return &Explanation{Ki
 expand tree unbounded @@ eval/expand.go @@ ./eval @@ if x.nodes++; x.nodes > maxTreeNodes { @@ if x.nodes++; x.nodes > maxTreeNodes*1000 {
 server replies unbounded @@ server/server.go @@ ./server @@ connect.WithSendMaxBytes(s.cfg.Limits.MaxReplyBytes), @@ connect.WithSendMaxBytes(0),
 node example grants bob the wrong relation @@ sdk/ts/examples/quickstart.cjs @@ ts @@ user("bob").as("viewer").on("document", "readme"), @@ user("bob").as("editor").on("document", "readme"),
-shadow logs a disagreement only when sampled @@ server/handlers.go @@ ./server @@ mismatch := outcome == zbar.ZbarAllows || outcome == zbar.ZbarDenies @@ mismatch := false
+shadow logs a disagreement only when sampled @@ server/handlers.go @@ ./server @@ mismatch := outcome == tupl.TuplAllows || outcome == tupl.TuplDenies @@ mismatch := false
 shadow explains a disagreement before the cap admits it @@ server/handlers.go @@ ./server @@ 	if mismatch {<NL><TAB><TAB>if !s.dlog.on() @@ 	if mismatch {<NL><TAB><TAB>s.explainForLog(ctx, rev, er, true)<NL><TAB><TAB>if !s.dlog.on()
 shadow labels a failed check with its names @@ server/handlers.go @@ ./server @@ 			typ, perm = "", "" @@ 			_ = typ
 shadow logs disagreements with no decision log set @@ server/handlers.go @@ ./server @@ if !s.dlog.on() || !s.mismatches.allow() { @@ if !s.mismatches.allow() {
 mismatch cap never refills @@ server/decisions.go @@ ./server @@ l.tokens+max(0, t.Sub(l.last).Seconds())*l.rate @@ l.tokens
 mismatch cap lets a clock stepping back take tokens @@ server/decisions.go @@ ./server @@ l.tokens+max(0, t.Sub(l.last).Seconds())*l.rate @@ l.tokens+t.Sub(l.last).Seconds()*l.rate
 mismatch cap bursts past a second's worth @@ server/decisions.go @@ ./server @@ l.tokens = min(max(l.rate, 1), @@ l.tokens = min(max(l.rate, 1)*10,
-compare swaps the two kinds of disagreement @@ compare.go @@ ./server @@ 	case allowed:<NL><TAB><TAB>return ZbarAllows @@ 	case allowed:<NL><TAB><TAB>return ZbarDenies
+compare swaps the two kinds of disagreement @@ compare.go @@ ./server @@ 	case allowed:<NL><TAB><TAB>return TuplAllows @@ 	case allowed:<NL><TAB><TAB>return TuplDenies
 engine reports no comparisons @@ compare.go @@ . @@ if z.compare == nil || c.Legacy == nil { @@ if true {
 Go client drops the legacy decision @@ client/client.go @@ ./client @@ Explain: explain, LegacyAllowed: r.Legacy, @@ Explain: explain,
 cause misses exclusions @@ eval/cause.go @@ ./eval @@ case e.Kind == KindExclusion && n == 2 @@ case false && n == 2
@@ -551,8 +551,8 @@ cause keeps the ids @@ eval/cause.go @@ ./eval @@ 	r, err := tuple.Parse(rel)<NL
 cause never finds an unknown subject @@ eval/cause.go @@ ./eval @@ 		if !found { @@ 		if !found && unknown.cause != CauseUnknownSubject {
 cause writes a repeated step each time @@ eval/cause.go @@ ./eval @@ if len(out) == 0 || out[len(out)-1] != s { @@ if true {
 denied intersection hides the terms it had @@ eval/check.go @@ ./eval @@ 					exp.Allowed = false<NL><TAB><TAB><TAB><TAB><TAB>exp.add(child) @@ 					exp.Allowed = false<NL><TAB><TAB><TAB><TAB><TAB>exp.Children, exp.More = nil, 0<NL><TAB><TAB><TAB><TAB><TAB>exp.add(child)
-serve ignores ZBAR_MISMATCH_LOG_PER_SECOND @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ 		"mismatch_log_per_second": floatVar(&cfg.MismatchLogRate), @@ 		"mismatch_log_per_second": func(string) error { return nil },
-engine CheckAll stops reporting at an error @@ zbar.go @@ . @@ 			first = o.Err<NL><TAB><TAB>} @@ 			first = o.Err<NL><TAB><TAB><TAB>break<NL><TAB><TAB>}
+serve ignores TUPL_MISMATCH_LOG_PER_SECOND @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ 		"mismatch_log_per_second": floatVar(&cfg.MismatchLogRate), @@ 		"mismatch_log_per_second": func(string) error { return nil },
+engine CheckAll stops reporting at an error @@ tupl.go @@ . @@ 			first = o.Err<NL><TAB><TAB>} @@ 			first = o.Err<NL><TAB><TAB><TAB>break<NL><TAB><TAB>}
 unknown subject ignores the subject relation @@ eval/cause.go @@ ./eval @@ Relation: &rel}}, CauseUnknownSubject}, @@ Relation: map[bool]*string{true: nil, false: &rel}[true]}}, CauseUnknownSubject},
 reach skips wildcards @@ eval/reach.go @@ ./eval @@ 	if sub.ID != tuple.Wildcard { @@ 	if sub.ID != tuple.Wildcard && false {
 reach skips subject sets @@ eval/reach.go @@ ./eval @@ Relation: &r}}, direct); err != nil { @@ Relation: &r}}, func(tuple.Relationship) {}); err != nil {
@@ -580,28 +580,28 @@ records take unknown JSON fields @@ migrate/records.go @@ ./migrate @@ 	d.Disall
 reach never hits its work limit @@ eval/reach.go @@ ./eval @@ if len(seen) > reachWork*e.opts.MaxWork { @@ if false && len(seen) > reachWork*e.opts.MaxWork {
 reach stops one node early @@ eval/reach.go @@ ./eval @@ if len(seen) > reachWork*e.opts.MaxWork { @@ if len(seen) >= reachWork*e.opts.MaxWork {
 compare counts A-only access as agreeing @@ migrate/compare.go @@ ./migrate @@ 			out.differ++<NL><TAB><TAB><TAB>g.add(OnlyA, k.obj.Type, k.perm, why(x, req, true), why(y, req, false), ex) @@ 			out.agree++
-replay drops zbar_denies differences @@ migrate/replay.go @@ ./migrate @@ 	case zbar.ZbarDenies:<NL><TAB><TAB>rep.Differ++<NL><TAB><TAB>g.add(ZbarDenies, typ, perm, why(), "", ex) @@ 	case zbar.ZbarDenies:<NL><TAB><TAB>rep.Agree++
+replay drops tupl_denies differences @@ migrate/replay.go @@ ./migrate @@ 	case tupl.TuplDenies:<NL><TAB><TAB>rep.Differ++<NL><TAB><TAB>g.add(TuplDenies, typ, perm, why(), "", ex) @@ 	case tupl.TuplDenies:<NL><TAB><TAB>rep.Agree++
 listing ignores the permission scope @@ migrate/compare.go @@ ./migrate @@ 			if scope[pair{obj.Type, perm}] { @@ 			if true {
 import judges widening on the store before it @@ migrate/importplan.go @@ ./migrate @@ 		if p.Legacy, err = Compare(ctx, after, legacy, o); err != nil { @@ 		if p.Legacy, err = Compare(ctx, before, legacy, o); err != nil {
-import counts widening only in what it adds @@ migrate/importplan.go @@ ./cmd/zbar @@ func (p *ImportPlan) Widening() int { return count(p.Legacy, OnlyA) } @@ func (p *ImportPlan) Widening() int { return min(count(p.Legacy, OnlyA), count(p.Change, OnlyA)) }
+import counts widening only in what it adds @@ migrate/importplan.go @@ ./cmd/tupl @@ func (p *ImportPlan) Widening() int { return count(p.Legacy, OnlyA) } @@ func (p *ImportPlan) Widening() int { return min(count(p.Legacy, OnlyA), count(p.Change, OnlyA)) }
 import plan swaps what it gives and takes @@ migrate/importplan.go @@ ./migrate @@ 		OnlyA:  "gives",<NL><TAB><TAB>OnlyB:  "takes away", @@ 		OnlyA:  "takes away",<NL><TAB><TAB>OnlyB:  "gives",
-refused import still writes @@ cmd/zbar/client.go @@ ./cmd/zbar @@ 			case plan.Widening() > 0 && !*allowWidening: @@ 			case plan.Widening() > 0 && !*allowWidening && false:
-dry-run import writes @@ cmd/zbar/client.go @@ ./cmd/zbar @@ 			case *dryRun: @@ 			case false:
-import keeps file order @@ cmd/zbar/client.go @@ ./cmd/zbar @@ 	ordered, _ := migrate.ImportOrder(s, rels) @@ 	ordered, _ := rels, s
+refused import still writes @@ cmd/tupl/client.go @@ ./cmd/tupl @@ 			case plan.Widening() > 0 && !*allowWidening: @@ 			case plan.Widening() > 0 && !*allowWidening && false:
+dry-run import writes @@ cmd/tupl/client.go @@ ./cmd/tupl @@ 			case *dryRun: @@ 			case false:
+import keeps file order @@ cmd/tupl/client.go @@ ./cmd/tupl @@ 	ordered, _ := migrate.ImportOrder(s, rels) @@ 	ordered, _ := rels, s
 import order misses an arrow on a subtracted side @@ migrate/order.go @@ ./migrate @@ 			all(member{typ, e.Left}) @@ 			_ = e.Left
 import order misses a subtracted relation's subject sets @@ migrate/order.go @@ ./migrate @@ 				if t.Relation != "" { @@ 				if t.Relation != "" && false {
 plan counts a repeated line as new twice @@ migrate/importplan.go @@ ./migrate @@ 			stored[r.String()] = true<NL><TAB><TAB><TAB>all = append(all, r) @@ 			all = append(all, r)
-plan hides checks zbar couldn't answer against the listing @@ migrate/importplan.go @@ ./migrate @@ 			Failed: "zbar couldn't answer",<NL><TAB><TAB>}) @@ 		})
+plan hides checks tupl couldn't answer against the listing @@ migrate/importplan.go @@ ./migrate @@ 			Failed: "tupl couldn't answer",<NL><TAB><TAB>}) @@ 		})
 playground serves without its policy @@ internal/playground/playground.go @@ ./internal/playground @@ 		h.Set("Content-Security-Policy", CSP) @@ 		_ = CSP
 playground gzips for a client that refused it @@ internal/playground/playground.go @@ ./internal/playground @@ 			if strings.EqualFold(strings.TrimSpace(k), "q") { @@ 			if false && strings.EqualFold(strings.TrimSpace(k), "q") {
 playground serves a file of any type @@ internal/playground/playground.go @@ ./internal/playground @@ 		if !ok || !fs.ValidPath(name) { @@ 		if (!ok && false) || !fs.ValidPath(name) {
 playground sends the engine gzipped to every client @@ internal/playground/playground.go @@ ./internal/playground @@ 			if encode = acceptsGzip(r); encode { @@ 			if encode = true; encode {
 server mounts the playground without its prefix @@ server/server.go @@ ./server @@ 		mux.Handle("/playground/", http.StripPrefix("/playground", s.playground)) @@ 		mux.Handle("/playground/", s.playground)
 server never redirects /playground @@ server/server.go @@ ./server @@ 		mux.Handle("/playground", http.RedirectHandler("/playground/", http.StatusMovedPermanently)) @@ 		_ = http.StatusMovedPermanently
-zbar playground prints no state @@ cmd/zbar/playground.go @@ ./cmd/zbar @@ 	fmt.Fprintf(stdout, "http://%s/%s\n", ln.Addr(), frag) @@ 	fmt.Fprintf(stdout, "http://%s/\n", ln.Addr())<NL><TAB>_ = frag
-serve takes --playground without it @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ 	if cfg.Playground && !playground.Built { @@ 	if false {
-share link is padded @@ cmd/zbar/playground.go @@ ./cmd/zbar @@ 	return "#s=" + base64.RawURLEncoding.EncodeToString(b.Bytes()), nil @@ 	return "#s=" + base64.URLEncoding.EncodeToString(b.Bytes()), nil
-share link drops the assertions @@ cmd/zbar/playground.go @@ ./cmd/zbar @@ "assertions": im.Assertions, @@ "assertions": "",
+tupl playground prints no state @@ cmd/tupl/playground.go @@ ./cmd/tupl @@ 	fmt.Fprintf(stdout, "http://%s/%s\n", ln.Addr(), frag) @@ 	fmt.Fprintf(stdout, "http://%s/\n", ln.Addr())<NL><TAB>_ = frag
+serve takes --playground without it @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ 	if cfg.Playground && !playground.Built { @@ 	if false {
+share link is padded @@ cmd/tupl/playground.go @@ ./cmd/tupl @@ 	return "#s=" + base64.RawURLEncoding.EncodeToString(b.Bytes()), nil @@ 	return "#s=" + base64.URLEncoding.EncodeToString(b.Bytes()), nil
+share link drops the assertions @@ cmd/tupl/playground.go @@ ./cmd/tupl @@ "assertions": im.Assertions, @@ "assertions": "",
 standalone playground links to the docs @@ site/src/layout.html @@ site @@   {{- if not .Standalone}}<NL>  <nav class="site-nav" aria-label="Site"> @@   {{- if true}}<NL>  <nav class="site-nav" aria-label="Site">
 import order misses an exclusion inside a base @@ migrate/order.go @@ ./migrate @@ 		case *schema.Exclude:<NL><TAB><TAB><TAB>find(typ, e.Base) @@ 		case *schema.Exclude:
 import order misses an exclusion inside a union @@ migrate/order.go @@ ./migrate @@ 		case *schema.Union:<NL><TAB><TAB><TAB>for _, x := range e.Items {<NL><TAB><TAB><TAB><TAB>find(typ, x)<NL><TAB><TAB><TAB>}<NL><TAB><TAB>case *schema.Intersect:<NL><TAB><TAB><TAB>for _, x := range e.Items {<NL><TAB><TAB><TAB><TAB>find(typ, x) @@ 		case *schema.Intersect:<NL><TAB><TAB><TAB>for _, x := range e.Items {<NL><TAB><TAB><TAB><TAB>find(typ, x)
@@ -617,5 +617,5 @@ walk cache key leaves out the type @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{
 walk cache key leaves out the permission @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission} @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ}
 walk cache never refreshes an entry @@ eval/walkcache.go @@ ./eval @@ 	c.hits++<NL><TAB>c.order.MoveToFront(el) @@ 	c.hits++
 lookup page repeats the cursor's id @@ eval/lookup.go @@ ./eval @@ 		from++ @@ 		from += 0
-server never uses its walk cache @@ server/server.go @@ ./server @@ 		opts = append(opts, zbar.WithWalkCache(walks)) @@ 		_ = walks
-serve ignores ZBAR_WALK_CACHE_BYTES @@ cmd/zbar/serve.go @@ ./cmd/zbar @@ 			cfg.WalkCacheBytes, err = strconv.ParseInt(v, 10, 64) @@ 			_, err = strconv.ParseInt(v, 10, 64)
+server never uses its walk cache @@ server/server.go @@ ./server @@ 		opts = append(opts, tupl.WithWalkCache(walks)) @@ 		_ = walks
+serve ignores TUPL_WALK_CACHE_BYTES @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ 			cfg.WalkCacheBytes, err = strconv.ParseInt(v, 10, 64) @@ 			_, err = strconv.ParseInt(v, 10, 64)

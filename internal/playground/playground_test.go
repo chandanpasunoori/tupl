@@ -32,7 +32,7 @@ func TestServe(t *testing.T) {
 		"index.html":           {Data: []byte("<!doctype html><title>Playground</title>")},
 		"assets/site.css":      {Data: []byte("body{}")},
 		"assets/js/a.js":       {Data: []byte("export {}")},
-		"zbar.wasm.gz":         {Data: packed},
+		"tupl.wasm.gz":         {Data: packed},
 		"notes.txt":            {Data: []byte("not served")},
 		"wasm_exec.js.LICENSE": {Data: []byte("Copyright 2009 The Go Authors.")},
 	})
@@ -54,17 +54,17 @@ func TestServe(t *testing.T) {
 		{"GET", "/", "", 200, "text/html; charset=utf-8", "", []byte("<!doctype html><title>Playground</title>")},
 		{"GET", "/assets/site.css", "", 200, "text/css; charset=utf-8", "", []byte("body{}")},
 		{"GET", "/assets/js/a.js", "", 200, "text/javascript; charset=utf-8", "", []byte("export {}")},
-		{"GET", "/zbar.wasm", "gzip, deflate, br", 200, "application/wasm", "gzip", packed},
-		{"GET", "/zbar.wasm", "", 200, "application/wasm", "", engine},
-		{"GET", "/zbar.wasm", "br, gzip;q=0", 200, "application/wasm", "", engine},
-		{"GET", "/zbar.wasm", "gzip;q=0.0", 200, "application/wasm", "", engine},
-		{"GET", "/zbar.wasm", "gzip;q=0.000", 200, "application/wasm", "", engine},
-		{"GET", "/zbar.wasm", "gzip; q=0", 200, "application/wasm", "", engine},
-		{"GET", "/zbar.wasm", "gzip;q=bogus", 200, "application/wasm", "", engine},
-		{"GET", "/zbar.wasm", "GZIP;Q=0.5", 200, "application/wasm", "gzip", packed},
-		{"HEAD", "/zbar.wasm", "gzip", 200, "application/wasm", "gzip", nil},
+		{"GET", "/tupl.wasm", "gzip, deflate, br", 200, "application/wasm", "gzip", packed},
+		{"GET", "/tupl.wasm", "", 200, "application/wasm", "", engine},
+		{"GET", "/tupl.wasm", "br, gzip;q=0", 200, "application/wasm", "", engine},
+		{"GET", "/tupl.wasm", "gzip;q=0.0", 200, "application/wasm", "", engine},
+		{"GET", "/tupl.wasm", "gzip;q=0.000", 200, "application/wasm", "", engine},
+		{"GET", "/tupl.wasm", "gzip; q=0", 200, "application/wasm", "", engine},
+		{"GET", "/tupl.wasm", "gzip;q=bogus", 200, "application/wasm", "", engine},
+		{"GET", "/tupl.wasm", "GZIP;Q=0.5", 200, "application/wasm", "gzip", packed},
+		{"HEAD", "/tupl.wasm", "gzip", 200, "application/wasm", "gzip", nil},
 		{"GET", "/wasm_exec.js.LICENSE", "", 200, "text/plain; charset=utf-8", "", []byte("Copyright 2009 The Go Authors.")},
-		{"GET", "/zbar.wasm.gz", "", 404, "", "", nil},
+		{"GET", "/tupl.wasm.gz", "", 404, "", "", nil},
 		{"GET", "/notes.txt", "", 404, "", "", nil},
 		{"GET", "/missing.js", "", 404, "", "", nil},
 		{"GET", "/../../etc/passwd.js", "", 404, "", "", nil},
@@ -91,7 +91,7 @@ func TestServe(t *testing.T) {
 		if got := w.Header().Get("Content-Encoding"); got != c.encoding {
 			t.Errorf("%s: encoding %q, want %q", name, got, c.encoding)
 		}
-		if strings.HasPrefix(c.path, "/zbar.wasm") && w.Header().Get("Vary") != "Accept-Encoding" {
+		if strings.HasPrefix(c.path, "/tupl.wasm") && w.Header().Get("Vary") != "Accept-Encoding" {
 			t.Errorf("%s: no Vary: Accept-Encoding", name)
 		}
 		if !bytes.Equal(w.Body.Bytes(), c.body) {
@@ -99,7 +99,7 @@ func TestServe(t *testing.T) {
 		}
 	}
 	// The engine gzipped, inflated by the client, is the engine.
-	z, err := gzip.NewReader(bytes.NewReader(get("GET", "/zbar.wasm", "gzip").Body.Bytes()))
+	z, err := gzip.NewReader(bytes.NewReader(get("GET", "/tupl.wasm", "gzip").Body.Bytes()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,9 +107,9 @@ func TestServe(t *testing.T) {
 		t.Fatalf("inflated: %d bytes, %v", len(b), err)
 	}
 	// A damaged engine is an error, not garbage.
-	bad := Serve(fstest.MapFS{"zbar.wasm.gz": {Data: []byte("not gzip")}})
+	bad := Serve(fstest.MapFS{"tupl.wasm.gz": {Data: []byte("not gzip")}})
 	w := httptest.NewRecorder()
-	bad.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/zbar.wasm", nil))
+	bad.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tupl.wasm", nil))
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("a damaged engine: %d", w.Code)
 	}
@@ -121,7 +121,7 @@ func TestServeETag(t *testing.T) {
 	engine := bytes.Repeat([]byte("\x00asm engine "), 100)
 	h := Serve(fstest.MapFS{
 		"index.html":   {Data: []byte("<title>Playground</title>")},
-		"zbar.wasm.gz": {Data: gz(t, engine)},
+		"tupl.wasm.gz": {Data: gz(t, engine)},
 	})
 	get := func(path, accept, ifNoneMatch string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -158,20 +158,20 @@ func TestServeETag(t *testing.T) {
 			t.Errorf("If-None-Match %s: a 304 with %d bytes", c.inm, w.Body.Len())
 		}
 	}
-	zipped, plain := get("/zbar.wasm", "gzip", ""), get("/zbar.wasm", "", "")
+	zipped, plain := get("/tupl.wasm", "gzip", ""), get("/tupl.wasm", "", "")
 	zt, pt := zipped.Header().Get("ETag"), plain.Header().Get("ETag")
 	if zt == "" || pt == "" || zt == pt || zt == tag {
 		t.Fatalf("the engine's tags: gzip %q, identity %q, the page's %q", zt, pt, tag)
 	}
-	if w := get("/zbar.wasm", "gzip", zt); w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+	if w := get("/tupl.wasm", "gzip", zt); w.Code != http.StatusNotModified || w.Body.Len() != 0 {
 		t.Fatalf("the gzipped engine revalidated: %d, %d bytes", w.Code, w.Body.Len())
 	}
 	// The gzipped one's tag doesn't stand for the inflated one.
-	if w := get("/zbar.wasm", "", zt); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), engine) {
+	if w := get("/tupl.wasm", "", zt); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), engine) {
 		t.Fatalf("the inflated engine with the gzip tag: %d", w.Code)
 	}
 	// The tags are the same from one request to the next.
-	if again := get("/zbar.wasm", "gzip", ""); again.Header().Get("ETag") != zt {
+	if again := get("/tupl.wasm", "gzip", ""); again.Header().Get("ETag") != zt {
 		t.Fatalf("the tag changed: %q, then %q", zt, again.Header().Get("ETag"))
 	}
 }
@@ -195,7 +195,7 @@ func TestHandler(t *testing.T) {
 		t.Fatalf("the page: %d\n%s", w.Code, page)
 	}
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/zbar.wasm", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tupl.wasm", nil))
 	if w.Code != 200 || !bytes.HasPrefix(w.Body.Bytes(), []byte("\x00asm")) {
 		t.Fatalf("the engine: %d, %d bytes", w.Code, w.Body.Len())
 	}

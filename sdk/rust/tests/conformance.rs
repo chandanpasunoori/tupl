@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use zbar::*;
+use tupl::*;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

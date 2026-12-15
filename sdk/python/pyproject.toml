@@ -1,7 +1,7 @@
 [project]
-name = "zbar"
+name = "tupl"
 version = "0.0.0"
-description = "Python client for zbar, a relationship-based access control server"
+description = "Python client for tupl, a relationship-based access control server"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"

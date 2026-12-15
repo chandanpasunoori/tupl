@@ -1,20 +1,20 @@
 # SDKs
 
-Every SDK has the same concepts and names, idiomatic to its language, and runs the same conformance cases (`sdk/conformance`) against a real server. Go, TypeScript and JavaScript for Node.js, Bun, Deno and browsers ([sdk/ts](../sdk/ts/README.md), as ES modules or CommonJS; a browser page reaches zbar on its own origin), Python ([sdk/python](../sdk/python/README.md)), Rust ([sdk/rust](../sdk/rust/README.md)), Java ([sdk/java](../sdk/java/README.md)), C ([sdk/c](../sdk/c/README.md)), and C++ ([sdk/cpp](../sdk/cpp/README.md)) and Zig ([sdk/zig](../sdk/zig/README.md)), both wrappers over C, are done.
+Every SDK has the same concepts and names, idiomatic to its language, and runs the same conformance cases (`sdk/conformance`) against a real server. Go, TypeScript and JavaScript for Node.js, Bun, Deno and browsers ([sdk/ts](../sdk/ts/README.md), as ES modules or CommonJS; a browser page reaches tupl on its own origin), Python ([sdk/python](../sdk/python/README.md)), Rust ([sdk/rust](../sdk/rust/README.md)), Java ([sdk/java](../sdk/java/README.md)), C ([sdk/c](../sdk/c/README.md)), and C++ ([sdk/cpp](../sdk/cpp/README.md)) and Zig ([sdk/zig](../sdk/zig/README.md)), both wrappers over C, are done.
 
 ## Go: one interface, embedded or remote
 
-`zbar.API` has two implementations. `*zbar.Engine` runs in your process over a datastore, and `*client.Client` talks to a server. Code written against `zbar.API` can switch between them:
+`tupl.API` has two implementations. `*tupl.Engine` runs in your process over a datastore, and `*client.Client` talks to a server. Code written against `tupl.API` can switch between them:
 
 ```go
-var z zbar.API = client.New("http://localhost:8080", os.Getenv("ZBAR_KEY"))
-// or: z = zbar.New(sqliteStore)
+var z tupl.API = client.New("http://localhost:8080", os.Getenv("TUPL_KEY"))
+// or: z = tupl.New(sqliteStore)
 
-tok, err := z.Grant(ctx, zbar.User("alice").As("editor").On("document", "readme"))
-ok, err := z.Using(zbar.AtLeast(tok)).Check(ctx, zbar.User("alice").Can("edit").On("document", "readme"))
+tok, err := z.Grant(ctx, tupl.User("alice").As("editor").On("document", "readme"))
+ok, err := z.Using(tupl.AtLeast(tok)).Check(ctx, tupl.User("alice").Can("edit").On("document", "readme"))
 
-for id, err := range z.Lookup(ctx, zbar.User("alice").Can("view").All("document")) { ... }
-for sub, err := range z.LookupSubjects(ctx, zbar.Subjects("user").Can("view").On("document", "readme")) { ... }
+for id, err := range z.Lookup(ctx, tupl.User("alice").Can("view").All("document")) { ... }
+for sub, err := range z.LookupSubjects(ctx, tupl.Subjects("user").Can("view").On("document", "readme")) { ... }
 ```
 
 The conformance cases run against both, so they behave the same. Key scopes and request limits are the server's, and those cases are skipped for the engine.
@@ -33,8 +33,8 @@ The conformance cases run against both, so they behave the same. Key scopes and 
 | expand | `Expand(ctx, "document", "readme", "view") (*Tree, error)` |
 | schema | `ReadSchema(ctx) (string, Token, error)`, `WriteSchema(ctx, text, DryRun(), Force())` |
 | consistency | `z.Using(AtLeast(tok))`; also `Latest()` (the default), `Exact(tok)`, `Full()` |
-| errors | `zbar.CodeOf(err)`, `zbar.ReasonOf(err)`; a server's errors are `*zbar.Error{Code, Message, Reason, RequestID}` |
-| pagination | iterators fetch pages as they go; `client.WithPageSize(n)`, `zbar.WithPageSize(n)` |
+| errors | `tupl.CodeOf(err)`, `tupl.ReasonOf(err)`; a server's errors are `*tupl.Error{Code, Message, Reason, RequestID}` |
+| pagination | iterators fetch pages as they go; `client.WithPageSize(n)`, `tupl.WithPageSize(n)` |
 
 `errors.Is` works the same on both: a server's `failed_precondition` with reason `precondition` matches `datastore.ErrPrecondition`, as the engine's error does.
 
@@ -49,11 +49,11 @@ The conformance cases run against both, so they behave the same. Key scopes and 
 
 Up to 3 attempts, with full-jitter backoff from 100ms doubling to a cap of 2s, and never waiting past the caller's deadline. The base is capped at 2s before it's doubled, so a huge backoff can't overflow. A timeout or backoff of zero or less is refused (`invalid_argument`), except in C, C++ and Zig, whose options are plain numbers: there 0 means the default, and only a negative value is refused.
 
-**Replies that aren't successes** are read as Connect reads them. A Connect error is a JSON object in a reply labelled JSON, and an unknown code in it is `unknown`. Anything else, such as a proxy's page, gets Connect's code for the status: 400 internal, 401 unauthenticated, 403 permission_denied, 404 unimplemented, 429, 502, 503 and 504 unavailable, anything else unknown. Its `Zbar-Error-Reason` header counts for nothing. A reply cut off partway is unavailable. Every SDK's tests run the same table of such replies, `sdk/conformance/http-errors.json`, with the code, reason and number of sends each must give.
+**Replies that aren't successes** are read as Connect reads them. A Connect error is a JSON object in a reply labelled JSON, and an unknown code in it is `unknown`. Anything else, such as a proxy's page, gets Connect's code for the status: 400 internal, 401 unauthenticated, 403 permission_denied, 404 unimplemented, 429, 502, 503 and 504 unavailable, anything else unknown. Its `Tupl-Error-Reason` header counts for nothing. A reply cut off partway is unavailable. Every SDK's tests run the same table of such replies, `sdk/conformance/http-errors.json`, with the code, reason and number of sends each must give.
 
 **A bad URL or key** is `invalid_argument` with reason `invalid` when the client is built, or in Go, whose `New` returns no error, on every call; it is never a retried `unavailable`.
 - A URL must be `http` or `https` (in any case) with a host, and no user, password, query or fragment. A query or fragment would end up before the path, and a user or password would stand in for the key (httpx sends them as Basic auth; fetch refuses the request). The test is an `@` between `://` and the path, so `http://@host` is refused and `http://host/a@b` isn't. The message is fixed and never shows the URL, which may hold a password. A path prefix is fine, and a trailing slash is trimmed.
-- A key must be visible ASCII, 0x21 to 0x7E: all the server puts in one (`zbar_` and base32). A key read from a file usually ends in a newline; the SDK doesn't trim it, it refuses it. So it refuses a space, a control character and anything outside ASCII, which a header can't carry (in TS, fetch threw a raw TypeError) and which, for CR and LF, would inject headers in C. The message is fixed and shows no part of the key, and nothing is sent.
+- A key must be visible ASCII, 0x21 to 0x7E: all the server puts in one (`tupl_` and base32). A key read from a file usually ends in a newline; the SDK doesn't trim it, it refuses it. So it refuses a space, a control character and anything outside ASCII, which a header can't carry (in TS, fetch threw a raw TypeError) and which, for CR and LF, would inject headers in C. The message is fixed and shows no part of the key, and nothing is sent.
 
 **Paged reads end after an error,** so a loop that logs errors and goes on doesn't send the same page forever. A page whose `nextCursor` is the cursor its request sent ends the read with `internal`, after that page's items: such a server would make it page forever. A correct server never does it, because a cursor encodes the last key, so it always moves. An empty page with a new cursor is fine, and there is no cap on the number of pages.
 
@@ -63,4 +63,4 @@ Up to 3 attempts, with full-jitter backoff from 100ms doubling to a cap of 2s, a
 
 **Keys.** An API key never appears in logs, errors or any printed form of a client. Each SDK tests every way its language prints a value, and every error the client raises. In Go the key lives only in a closure: fmt prints any struct field, even an unexported one holding a pointer, but it can't see into a function.
 
-**User-Agent.** `zbar-<language>/<version>`, and nothing about the machine or the user.
+**User-Agent.** `tupl-<language>/<version>`, and nothing about the machine or the user.

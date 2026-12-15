@@ -10,8 +10,8 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/internal/playground"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/internal/playground"
 )
 
 // With Playground set, the public listener serves the playground at
@@ -22,7 +22,7 @@ func TestPlaygroundOption(t *testing.T) {
 	playgroundHandler = func() (http.Handler, error) {
 		return playground.Serve(fstest.MapFS{
 			"index.html":   {Data: []byte("<title>Playground</title>")},
-			"zbar.wasm.gz": {Data: []byte("not read")},
+			"tupl.wasm.gz": {Data: []byte("not read")},
 		}), nil
 	}
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -70,7 +70,7 @@ func TestPlaygroundOption(t *testing.T) {
 		return
 	}
 	real := start(t, memory.New(), func(c *Config) { c.Playground = true })
-	for path, typ := range map[string]string{"/playground/": "text/html; charset=utf-8", "/playground/zbar.wasm": "application/wasm"} {
+	for path, typ := range map[string]string{"/playground/": "text/html; charset=utf-8", "/playground/tupl.wasm": "application/wasm"} {
 		resp, err := http.Get(real.url + path)
 		if err != nil {
 			t.Fatal(err)

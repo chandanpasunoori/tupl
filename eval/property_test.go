@@ -13,15 +13,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/datastore/mongo"
-	"github.com/chandanpasunoori/zbar/datastore/postgres"
-	"github.com/chandanpasunoori/zbar/datastore/redis"
-	"github.com/chandanpasunoori/zbar/datastore/sqlite"
-	"github.com/chandanpasunoori/zbar/internal/randgen"
-	"github.com/chandanpasunoori/zbar/internal/refeval"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/datastore/mongo"
+	"github.com/chandanpasunoori/tupl/datastore/postgres"
+	"github.com/chandanpasunoori/tupl/datastore/redis"
+	"github.com/chandanpasunoori/tupl/datastore/sqlite"
+	"github.com/chandanpasunoori/tupl/internal/randgen"
+	"github.com/chandanpasunoori/tupl/internal/refeval"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 var (
@@ -50,11 +50,11 @@ func TestMatchesReferenceSQLite(t *testing.T) {
 }
 
 // TestMatchesReferencePostgres runs a sample on PostgreSQL when
-// ZBAR_TEST_POSTGRES names a test server.
+// TUPL_TEST_POSTGRES names a test server.
 func TestMatchesReferencePostgres(t *testing.T) {
-	dsn := os.Getenv("ZBAR_TEST_POSTGRES")
+	dsn := os.Getenv("TUPL_TEST_POSTGRES")
 	if dsn == "" {
-		t.Skip("ZBAR_TEST_POSTGRES is not set")
+		t.Skip("TUPL_TEST_POSTGRES is not set")
 	}
 	admin, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -62,10 +62,10 @@ func TestMatchesReferencePostgres(t *testing.T) {
 	}
 	defer func() { _ = admin.Close() }()
 	if err := admin.Ping(); err != nil {
-		t.Fatalf("ZBAR_TEST_POSTGRES is set but the server doesn't answer: %v", err)
+		t.Fatalf("TUPL_TEST_POSTGRES is set but the server doesn't answer: %v", err)
 	}
 	matchReference(t, max(*propCases/10, 1), func(t *testing.T) datastore.Datastore {
-		name := fmt.Sprintf("zbar_p_%d", rand.Uint64())
+		name := fmt.Sprintf("tupl_p_%d", rand.Uint64())
 		if _, err := admin.Exec("CREATE SCHEMA " + name); err != nil {
 			t.Fatal(err)
 		}
@@ -81,18 +81,18 @@ func TestMatchesReferencePostgres(t *testing.T) {
 	})
 }
 
-// TestMatchesReferenceMongo runs a sample on MongoDB when ZBAR_TEST_MONGO
+// TestMatchesReferenceMongo runs a sample on MongoDB when TUPL_TEST_MONGO
 // names a test server.
 func TestMatchesReferenceMongo(t *testing.T) {
-	uri := os.Getenv("ZBAR_TEST_MONGO")
+	uri := os.Getenv("TUPL_TEST_MONGO")
 	if uri == "" {
-		t.Skip("ZBAR_TEST_MONGO is not set")
+		t.Skip("TUPL_TEST_MONGO is not set")
 	}
 	matchReference(t, max(*propCases/20, 1), func(t *testing.T) datastore.Datastore {
-		name := fmt.Sprintf("zbar_p_%d", rand.Uint64())
+		name := fmt.Sprintf("tupl_p_%d", rand.Uint64())
 		s, err := mongo.Open(context.Background(), uri, mongo.WithDatabase(name))
 		if err != nil {
-			t.Fatalf("ZBAR_TEST_MONGO is set but Open failed: %v", err)
+			t.Fatalf("TUPL_TEST_MONGO is set but Open failed: %v", err)
 		}
 		t.Cleanup(func() {
 			_ = s.Drop(context.Background())
@@ -102,17 +102,17 @@ func TestMatchesReferenceMongo(t *testing.T) {
 	})
 }
 
-// TestMatchesReferenceRedis runs a sample on Redis when ZBAR_TEST_REDIS
+// TestMatchesReferenceRedis runs a sample on Redis when TUPL_TEST_REDIS
 // names a test server.
 func TestMatchesReferenceRedis(t *testing.T) {
-	url := os.Getenv("ZBAR_TEST_REDIS")
+	url := os.Getenv("TUPL_TEST_REDIS")
 	if url == "" {
-		t.Skip("ZBAR_TEST_REDIS is not set")
+		t.Skip("TUPL_TEST_REDIS is not set")
 	}
 	matchReference(t, max(*propCases/10, 1), func(t *testing.T) datastore.Datastore {
 		s, err := redis.Open(context.Background(), url, redis.WithPrefix(fmt.Sprintf("p_%d", rand.Uint64())))
 		if err != nil {
-			t.Fatalf("ZBAR_TEST_REDIS is set but Open failed: %v", err)
+			t.Fatalf("TUPL_TEST_REDIS is set but Open failed: %v", err)
 		}
 		t.Cleanup(func() {
 			_ = s.Drop(context.Background())

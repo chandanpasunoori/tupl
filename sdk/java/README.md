@@ -1,14 +1,14 @@
-# zbar for Java
+# tupl for Java
 
-A client for a zbar server, over its HTTP/JSON API, on `java.net.http`. Java 21 and later; the one dependency is Jackson (databind 3). The client is synchronous: on Java 21, a blocking call per virtual thread is cheap.
+A client for a tupl server, over its HTTP/JSON API, on `java.net.http`. Java 21 and later; the one dependency is Jackson (databind 3). The client is synchronous: on Java 21, a blocking call per virtual thread is cheap.
 
-Nothing is published; `com.example.zbar:zbar` is a placeholder, and the build has no `distributionManagement`.
+Nothing is published yet. The coordinates will be `io.github.chandanpasunoori.tupl:tupl`; the build has no `distributionManagement` until then.
 
 ```java
-import static com.example.zbar.Zbar.*;
-import com.example.zbar.Client;
+import static io.github.chandanpasunoori.tupl.Tupl.*;
+import io.github.chandanpasunoori.tupl.Client;
 
-try (Client z = Client.create("http://localhost:8080", System.getenv("ZBAR_KEY"))) {
+try (Client z = Client.create("http://localhost:8080", System.getenv("TUPL_KEY"))) {
     String tok = z.grant(user("alice").as("editor").on("document", "readme"));
     // Read at least as fresh as the grant, so the check sees it.
     boolean ok = z.using(atLeast(tok)).check(user("alice").can("edit").on("document", "readme"));
@@ -21,7 +21,7 @@ try (Client z = Client.create("http://localhost:8080", System.getenv("ZBAR_KEY")
 }
 ```
 
-`src/test/java/com/example/zbar/examples/Quickstart.java` runs against the server in `ZBAR_URL` with the key in `ZBAR_KEY`; the tests run it.
+`src/test/java/io/github/chandanpasunoori/tupl/examples/Quickstart.java` runs against the server in `TUPL_URL` with the key in `TUPL_KEY`; the tests run it.
 
 ## The API
 
@@ -39,7 +39,7 @@ try (Client z = Client.create("http://localhost:8080", System.getenv("ZBAR_KEY")
 | schema | `readSchema()`, a `SchemaRead(schema, token)`; `writeSchema(text, new SchemaOptions(force, dryRun))` |
 | consistency | `z.using(atLeast(tok))`; also `latest()` (the default), `exact(tok)`, `full()` (a sealed `Consistency`) |
 | deadlines | `z.withDeadline(instant)`: the calls end by then, or sooner at the timeout |
-| errors | `ZbarException` with `code()` (a `Code` enum, shown as `failed_precondition`), `reason()`, `requestId()` |
+| errors | `TuplException` with `code()` (a `Code` enum, shown as `failed_precondition`), `reason()`, `requestId()` |
 | options | `Client.builder(url).key(k).timeout(d).pageSize(n).retryBackoff(d).httpClient(c).build()` |
 
 Values are records. Nulls, which a type can't rule out, are `invalid_argument` before anything is sent.
@@ -52,14 +52,14 @@ The key never appears in `toString()` of a client, a builder or an exception, no
 
 ## Behaviour
 
-These rules are the same in every zbar SDK.
+These rules are the same in every tupl SDK.
 
 - **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a value the client doesn't know and a missing result.
 - **Timeouts.** Every request has a timeout, 10 seconds by default and applied to each page of a stream. `java.net.http`'s own request timeout ends when the response headers arrive, so the client waits on `sendAsync` only until the deadline and then cancels the exchange: a slow body, a slow lookup and a slow connect all end there, nothing is sent after it, and the connection is closed. The server is told the time left (`Connect-Timeout-Ms`). A passed deadline is `deadline_exceeded`, and isn't retried.
 - **Retries.** Reads are retried on `unavailable` and `aborted`. Writes are retried only when nothing was written: the server answered `aborted` because the schema changed, or no connection was made (a `ConnectException`, as from a refused connection or a failed lookup). An `unavailable` after a write was sent is thrown to you, because a retry could undo a revoke someone made in between. At most 3 attempts, with jittered backoff (100ms doubling, up to 2s), never past the deadline. The JDK itself retries a connect that failed before anything was sent, inside one attempt; it never sends a POST twice (a test with a server that hangs up checks that).
 - **HTTP/1.1** is pinned, so there's no h2c upgrade on plain `http://`.
 - **Replies that aren't successes** are read as Connect reads them: a proxy's bare 409 is `unknown`, not `aborted`. See docs/sdks.md.
-- **User-Agent** is `zbar-java/<version>`.
+- **User-Agent** is `tupl-java/<version>`.
 
 ## Development
 
@@ -67,4 +67,4 @@ These rules are the same in every zbar SDK.
 make sdk-java      # mvn verify with JDK 21: javac -Xlint:all -Werror, and the tests; Maven Central only, strict checksums
 ```
 
-`make ZBAR_JAVA_HOME=/path/to/jdk sdk-java` builds with another JDK. The tests include the SDK conformance cases (`sdk/conformance/cases`) and the table of error replies (`sdk/conformance/http-errors.json`), against a real `zbar serve` that `$ZBAR_TESTSERVER` starts; without it, the tests build the helper with `go`. A test name resolver (the JDK's `InetAddressResolverProvider`) makes lookups slow or refused on purpose, with DNS caching off in the tests.
+`make TUPL_JAVA_HOME=/path/to/jdk sdk-java` builds with another JDK. The tests include the SDK conformance cases (`sdk/conformance/cases`) and the table of error replies (`sdk/conformance/http-errors.json`), against a real `tupl serve` that `$TUPL_TESTSERVER` starts; without it, the tests build the helper with `go`. A test name resolver (the JDK's `InetAddressResolverProvider`) makes lookups slow or refused on purpose, with DNS caching off in the tests.

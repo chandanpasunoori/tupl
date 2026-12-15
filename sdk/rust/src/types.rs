@@ -480,7 +480,7 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "zbar: {}: {}", self.code, self.message)?;
+        write!(f, "tupl: {}: {}", self.code, self.message)?;
         if !self.request_id.is_empty() {
             write!(f, " (request {})", self.request_id)?;
         }

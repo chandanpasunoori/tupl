@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // Live marks a relationship that hasn't been deleted.

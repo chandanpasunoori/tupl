@@ -19,9 +19,9 @@ static int by_name(const void *a, const void *b) {
 
 bool test_server_start(test_server *s, const cJSON *c, char *why, size_t n) {
     memset(s, 0, sizeof *s);
-    const char *helper = getenv("ZBAR_TESTSERVER");
+    const char *helper = getenv("TUPL_TESTSERVER");
     if (!helper || !*helper) {
-        snprintf(why, n, "ZBAR_TESTSERVER isn't set");
+        snprintf(why, n, "TUPL_TESTSERVER isn't set");
         return false;
     }
     char *argv[64] = {(char *)helper, "--"};
@@ -163,8 +163,8 @@ bool test_example(const char *bin, const char *want, char *why, size_t n) {
     if (!test_server_start(&srv, NULL, why, n)) {
         return false;
     }
-    setenv("ZBAR_URL", srv.url, 1);
-    setenv("ZBAR_KEY", test_server_key(&srv, "admin"), 1);
+    setenv("TUPL_URL", srv.url, 1);
+    setenv("TUPL_KEY", test_server_key(&srv, "admin"), 1);
     char cmd[1024];
     snprintf(cmd, sizeof cmd, "'%s'", bin);
     FILE *p = popen(cmd, "r");

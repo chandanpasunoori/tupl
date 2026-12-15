@@ -6,11 +6,11 @@
 
   <!-- Placeholder coordinates: nothing is published, and there is no
        distributionManagement. -->
-  <groupId>com.example.zbar</groupId>
-  <artifactId>zbar</artifactId>
+  <groupId>io.github.chandanpasunoori.tupl</groupId>
+  <artifactId>tupl</artifactId>
   <version>0.0.0</version>
-  <name>zbar</name>
-  <description>Java client for zbar, a relationship-based access control server</description>
+  <name>tupl</name>
+  <description>Java client for tupl, a relationship-based access control server</description>
 
   <licenses>
     <license>
@@ -67,12 +67,12 @@
         <version>3.7.0</version>
         <configuration>
           <!-- No DNS caching, so the test resolver sees every lookup. -->
-          <argLine>-Djava.security.properties=${project.basedir}/src/test/resources/zbar-test.security</argLine>
+          <argLine>-Djava.security.properties=${project.basedir}/src/test/resources/tupl-test.security</argLine>
           <!-- The real classpath in java.class.path, so a test can start a
                child JVM with the same classes. -->
           <useManifestOnlyJar>false</useManifestOnlyJar>
           <environmentVariables>
-            <ZBAR_JAVA_HOME>${java.home}</ZBAR_JAVA_HOME>
+            <TUPL_JAVA_HOME>${java.home}</TUPL_JAVA_HOME>
           </environmentVariables>
         </configuration>
       </plugin>

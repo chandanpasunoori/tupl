@@ -1,4 +1,4 @@
-// Package server serves the zbar API over gRPC, gRPC-Web and plain
+// Package server serves the tupl API over gRPC, gRPC-Web and plain
 // HTTP/JSON from one set of handlers, with health, readiness and metrics on a
 // separate admin listener.
 package server
@@ -16,11 +16,11 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
-	"github.com/chandanpasunoori/zbar/internal/playground"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/gen/tupl/v1/tuplv1connect"
+	"github.com/chandanpasunoori/tupl/internal/playground"
 )
 
 // Limits bound what one request may ask for. Zero fields take the defaults.
@@ -87,7 +87,7 @@ type Config struct {
 	// MismatchLogPerSecond caps how many disagreements with another
 	// system's decision are written to Decisions each second; they aren't
 	// sampled. Default 100; negative writes none. Those left out are
-	// counted in zbar_mismatches_unlogged_total, and their explanations are
+	// counted in tupl_mismatches_unlogged_total, and their explanations are
 	// never computed.
 	MismatchLogPerSecond float64
 	// WalkCacheBytes bounds the cache that keeps a lookup's walk between
@@ -96,7 +96,7 @@ type Config struct {
 	WalkCacheBytes int64
 	// Playground serves the browser playground at /playground/ on the
 	// public listener: static files only, which call nothing. New fails
-	// with playground.ErrNotBuilt if this zbar was built without it.
+	// with playground.ErrNotBuilt if this tupl was built without it.
 	Playground bool
 }
 
@@ -104,10 +104,10 @@ type Config struct {
 // mounting is tested in a build without the playground too.
 var playgroundHandler = playground.Handler
 
-// Server is the zbar API.
+// Server is the tupl API.
 type Server struct {
 	cfg     Config
-	engine  *zbar.Engine
+	engine  *tupl.Engine
 	tokens  tokens
 	feed    *feed
 	cache   *cache
@@ -157,15 +157,15 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("server: datastore id: %w", err)
 	}
-	opts := []zbar.Option{zbar.WithLimits(cfg.MaxDepth, cfg.MaxWork)}
+	opts := []tupl.Option{tupl.WithLimits(cfg.MaxDepth, cfg.MaxWork)}
 	var walks *eval.WalkCache
 	if cfg.WalkCacheBytes > 0 {
 		walks = eval.NewWalkCache(cfg.WalkCacheBytes)
-		opts = append(opts, zbar.WithWalkCache(walks))
+		opts = append(opts, tupl.WithWalkCache(walks))
 	}
 	s := &Server{
 		cfg:     cfg,
-		engine:  zbar.New(cfg.Datastore, opts...),
+		engine:  tupl.New(cfg.Datastore, opts...),
 		tokens:  newTokens(id),
 		log:     cfg.Logger,
 		metrics: newMetrics(walks),
@@ -194,10 +194,10 @@ func (s *Server) Handler() http.Handler {
 		connect.WithSendMaxBytes(s.cfg.Limits.MaxReplyBytes),
 	}
 	mux := http.NewServeMux()
-	mux.Handle(zbarv1connect.NewPermissionsServiceHandler(&permissions{s}, opts...))
-	mux.Handle(zbarv1connect.NewRelationshipsServiceHandler(&relationships{s}, opts...))
-	mux.Handle(zbarv1connect.NewSchemaServiceHandler(&schemas{s}, opts...))
-	mux.Handle(zbarv1connect.NewWatchServiceHandler(&watcher{s}, opts...))
+	mux.Handle(tuplv1connect.NewPermissionsServiceHandler(&permissions{s}, opts...))
+	mux.Handle(tuplv1connect.NewRelationshipsServiceHandler(&relationships{s}, opts...))
+	mux.Handle(tuplv1connect.NewSchemaServiceHandler(&schemas{s}, opts...))
+	mux.Handle(tuplv1connect.NewWatchServiceHandler(&watcher{s}, opts...))
 	if s.playground != nil {
 		mux.Handle("/playground/", http.StripPrefix("/playground", s.playground))
 		mux.Handle("/playground", http.RedirectHandler("/playground/", http.StatusMovedPermanently))
@@ -215,7 +215,7 @@ func (s *Server) AdminHandler() http.Handler {
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if _, err := s.engine.Head(ctx); err != nil && !errors.Is(err, zbar.ErrNoSchema) {
+		if _, err := s.engine.Head(ctx); err != nil && !errors.Is(err, tupl.ErrNoSchema) {
 			s.log.Warn("not ready", "error", err)
 			http.Error(w, "datastore unavailable", http.StatusServiceUnavailable)
 			return

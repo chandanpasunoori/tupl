@@ -1,13 +1,13 @@
-// Command testserver runs a real zbar server for an SDK's conformance tests:
-// `zbar serve --datastore memory` on a random loopback port, with one fresh
+// Command testserver runs a real tupl server for an SDK's conformance tests:
+// `tupl serve --datastore memory` on a random loopback port, with one fresh
 // key per scope. It prints one JSON line,
 //
 //	{"url":"http://127.0.0.1:N","keys":{"check":"...","read":"...","write":"...","admin":"...","unknown":"..."}}
 //
 // and stops the server when its stdin closes, so a runner that dies leaves
-// nothing behind. Arguments after -- go to zbar serve, such as
-// --max-page-size=2. The zbar binary is the one next to this program, or
-// --zbar.
+// nothing behind. Arguments after -- go to tupl serve, such as
+// --max-page-size=2. The tupl binary is the one next to this program, or
+// --tupl.
 package main
 
 import (
@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chandanpasunoori/zbar/server"
+	"github.com/chandanpasunoori/tupl/server"
 )
 
 func main() {
@@ -34,16 +34,16 @@ func main() {
 }
 
 func run() error {
-	bin := flag.String("zbar", "", "the zbar binary (default: zbar next to this program)")
+	bin := flag.String("tupl", "", "the tupl binary (default: tupl next to this program)")
 	flag.Parse()
 	if *bin == "" {
 		self, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		*bin = filepath.Join(filepath.Dir(self), "zbar")
+		*bin = filepath.Join(filepath.Dir(self), "tupl")
 	}
-	dir, err := os.MkdirTemp("", "zbar-testserver-")
+	dir, err := os.MkdirTemp("", "tupl-testserver-")
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func run() error {
 				Msg string `json:"msg"`
 				API string `json:"api"`
 			}
-			if json.Unmarshal(sc.Bytes(), &entry) == nil && entry.Msg == "zbar serving" {
+			if json.Unmarshal(sc.Bytes(), &entry) == nil && entry.Msg == "tupl serving" {
 				url <- entry.API
 				_, _ = io.Copy(io.Discard, logs)
 				return
@@ -114,10 +114,10 @@ func run() error {
 		out, _ := json.Marshal(map[string]any{"url": u, "keys": keys})
 		fmt.Println(string(out))
 	case log := <-early:
-		return fmt.Errorf("zbar serve exited (%w): %s", <-exited, log)
+		return fmt.Errorf("tupl serve exited (%w): %s", <-exited, log)
 	case <-time.After(20 * time.Second):
 		_ = cmd.Process.Kill()
-		return errors.New("zbar serve didn't start in 20s")
+		return errors.New("tupl serve didn't start in 20s")
 	}
 
 	stdinClosed := make(chan struct{})
@@ -128,7 +128,7 @@ func run() error {
 	select {
 	case <-stdinClosed:
 	case err := <-exited:
-		return fmt.Errorf("zbar serve exited early: %w", err)
+		return fmt.Errorf("tupl serve exited early: %w", err)
 	}
 	_ = cmd.Process.Signal(os.Interrupt)
 	select {
@@ -136,6 +136,6 @@ func run() error {
 		return err
 	case <-time.After(5 * time.Second):
 		_ = cmd.Process.Kill()
-		return fmt.Errorf("zbar serve didn't stop in 5s: %w", <-exited)
+		return fmt.Errorf("tupl serve didn't stop in 5s: %w", <-exited)
 	}
 }

@@ -23,7 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
 
-	"github.com/chandanpasunoori/zbar/datastore/internal/sqlstore"
+	"github.com/chandanpasunoori/tupl/datastore/internal/sqlstore"
 )
 
 // Option configures a Store.
@@ -131,7 +131,7 @@ func Open(ctx context.Context, dsn string, opts ...Option) (*Store, error) {
 	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'id'`).Scan(&id); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	channel := "zbar_" + strings.ToLower(id)
+	channel := "tupl_" + strings.ToLower(id)
 
 	s := &Store{db: db}
 	listenCtx, stop := context.WithCancel(context.Background())

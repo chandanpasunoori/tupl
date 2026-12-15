@@ -1,4 +1,4 @@
-// Command bench measures zbar at the spec's target size (internal/workload)
+// Command bench measures tupl at the spec's target size (internal/workload)
 // and writes a markdown report. For each datastore it loads the dataset,
 // starts a server in this process, and measures through the Go client over
 // loopback HTTP, as an application would: a fixed sample of checks asked
@@ -6,7 +6,7 @@
 // of users can view, in pages of 1000. Then it times Compare in memory.
 //
 // make bench runs it with throwaway PostgreSQL, MongoDB and Redis, named by
-// ZBAR_TEST_POSTGRES, ZBAR_TEST_MONGO and ZBAR_TEST_REDIS as for the tests.
+// TUPL_TEST_POSTGRES, TUPL_TEST_MONGO and TUPL_TEST_REDIS as for the tests.
 package main
 
 import (
@@ -31,20 +31,20 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/client"
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/datastore/mongo"
-	"github.com/chandanpasunoori/zbar/datastore/postgres"
-	"github.com/chandanpasunoori/zbar/datastore/redis"
-	"github.com/chandanpasunoori/zbar/datastore/sqlite"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/internal/workload"
-	"github.com/chandanpasunoori/zbar/migrate"
-	"github.com/chandanpasunoori/zbar/schema"
-	"github.com/chandanpasunoori/zbar/server"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/client"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/datastore/mongo"
+	"github.com/chandanpasunoori/tupl/datastore/postgres"
+	"github.com/chandanpasunoori/tupl/datastore/redis"
+	"github.com/chandanpasunoori/tupl/datastore/sqlite"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/internal/workload"
+	"github.com/chandanpasunoori/tupl/migrate"
+	"github.com/chandanpasunoori/tupl/schema"
+	"github.com/chandanpasunoori/tupl/server"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 var (
@@ -107,13 +107,13 @@ func run(ctx context.Context) error {
 
 // open returns an empty store of the named kind, and what to do after.
 func open(ctx context.Context, name string) (datastore.Datastore, func(), error) {
-	id := fmt.Sprintf("zbar_bench_%d", rand.Uint64())
+	id := fmt.Sprintf("tupl_bench_%d", rand.Uint64())
 	switch name {
 	case "memory":
 		s := memory.New()
 		return s, func() { _ = s.Close() }, nil
 	case "sqlite":
-		dir, err := os.MkdirTemp("", "zbar-bench-")
+		dir, err := os.MkdirTemp("", "tupl-bench-")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -123,9 +123,9 @@ func open(ctx context.Context, name string) (datastore.Datastore, func(), error)
 		}
 		return s, func() { _ = s.Close(); _ = os.RemoveAll(dir) }, nil
 	case "postgres":
-		dsn := os.Getenv("ZBAR_TEST_POSTGRES")
+		dsn := os.Getenv("TUPL_TEST_POSTGRES")
 		if dsn == "" {
-			return nil, nil, fmt.Errorf("ZBAR_TEST_POSTGRES is not set; run make bench")
+			return nil, nil, fmt.Errorf("TUPL_TEST_POSTGRES is not set; run make bench")
 		}
 		admin, err := sql.Open("pgx", dsn)
 		if err != nil {
@@ -144,9 +144,9 @@ func open(ctx context.Context, name string) (datastore.Datastore, func(), error)
 			_ = admin.Close()
 		}, nil
 	case "mongo":
-		uri := os.Getenv("ZBAR_TEST_MONGO")
+		uri := os.Getenv("TUPL_TEST_MONGO")
 		if uri == "" {
-			return nil, nil, fmt.Errorf("ZBAR_TEST_MONGO is not set; run make bench")
+			return nil, nil, fmt.Errorf("TUPL_TEST_MONGO is not set; run make bench")
 		}
 		s, err := mongo.Open(ctx, uri, mongo.WithDatabase(id))
 		if err != nil {
@@ -154,9 +154,9 @@ func open(ctx context.Context, name string) (datastore.Datastore, func(), error)
 		}
 		return s, func() { _ = s.Close() }, nil
 	case "redis":
-		url := os.Getenv("ZBAR_TEST_REDIS")
+		url := os.Getenv("TUPL_TEST_REDIS")
 		if url == "" {
-			return nil, nil, fmt.Errorf("ZBAR_TEST_REDIS is not set; run make bench")
+			return nil, nil, fmt.Errorf("TUPL_TEST_REDIS is not set; run make bench")
 		}
 		s, err := redis.Open(ctx, url, redis.WithPrefix(id))
 		if err != nil {
@@ -175,7 +175,7 @@ func measure(ctx context.Context, name string, rels []tuple.Relationship) (*row,
 	defer closeStore()
 	r := &row{name: name}
 	start := time.Now()
-	if _, err := zbar.New(ds).WriteSchema(ctx, workload.Schema); err != nil {
+	if _, err := tupl.New(ds).WriteSchema(ctx, workload.Schema); err != nil {
 		return nil, err
 	}
 	for i := 0; i < len(rels); i += 1000 {
@@ -206,10 +206,10 @@ func measure(ctx context.Context, name string, rels []tuple.Relationship) (*row,
 
 	// The same checks twice: the first time each is cold, the second time
 	// it's in the server's cache.
-	reqs := make([]zbar.CheckRequest, *checks)
+	reqs := make([]tupl.CheckRequest, *checks)
 	for i := range reqs {
 		u, d := (i*7919)%workload.Target.Users, (i*104729)%workload.Target.Documents
-		reqs[i] = zbar.User(fmt.Sprintf("u%d", u)).Can("view").On("document", fmt.Sprintf("d%d", d))
+		reqs[i] = tupl.User(fmt.Sprintf("u%d", u)).Can("view").On("document", fmt.Sprintf("d%d", d))
 	}
 	if r.hitsBefore, err = cacheHits(admin.URL); err != nil {
 		return nil, err
@@ -256,7 +256,7 @@ func measure(ctx context.Context, name string, rels []tuple.Relationship) (*row,
 		return nil, err
 	}
 	for i := range *lookups {
-		sub := zbar.User(fmt.Sprintf("u%d", (i*97)%workload.Target.Users))
+		sub := tupl.User(fmt.Sprintf("u%d", (i*97)%workload.Target.Users))
 		lr := sub.Can("view").All("document")
 		t, n := time.Now(), 0
 		var first time.Duration
@@ -286,14 +286,14 @@ func measure(ctx context.Context, name string, rels []tuple.Relationship) (*row,
 	return r, nil
 }
 
-// cacheHits reads zbar_check_cache_requests_total{outcome="hit"}.
+// cacheHits reads tupl_check_cache_requests_total{outcome="hit"}.
 func cacheHits(admin string) (int, error) {
 	resp, err := httpGet(admin + "/metrics")
 	if err != nil {
 		return 0, err
 	}
 	for line := range strings.Lines(resp) {
-		if v, ok := strings.CutPrefix(line, `zbar_check_cache_requests_total{outcome="hit"} `); ok {
+		if v, ok := strings.CutPrefix(line, `tupl_check_cache_requests_total{outcome="hit"} `); ok {
 			var n float64
 			if _, err := fmt.Sscan(v, &n); err != nil {
 				return 0, err

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/conformance"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/conformance"
 )
 
 type clock struct {

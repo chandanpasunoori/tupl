@@ -1,17 +1,22 @@
 [package]
-name = "zbar"
+name = "tupl-client"
 version = "0.0.0"
 edition = "2024"
-description = "Rust client for zbar, a relationship-based access control server"
+description = "Rust client for tupl, a relationship-based access control server"
 license = "Apache-2.0"
-# zbar is a placeholder name; nothing is published.
+# Nothing is published yet.
 publish = false
+
+
+# Published as tupl-client, since tupl is taken on crates.io; imported as tupl.
+[lib]
+name = "tupl"
 
 [features]
 default = ["rustls"]
 # TLS for https servers, with rustls.
 rustls = ["reqwest/rustls"]
-# The blocking client, zbar::blocking.
+# The blocking client, tupl::blocking.
 blocking = ["reqwest/blocking"]
 
 [dependencies]

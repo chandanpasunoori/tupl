@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // ImportPlan is what importing relationships would change, judged on a
@@ -26,7 +26,7 @@ type ImportPlan struct {
 	// the access the old system allows (B), for the types and permissions
 	// it covers. OnlyA widens access beyond the old system, whether this
 	// import or anything before it gave it; OnlyB is access the old system
-	// allows that zbar still doesn't give. Nil without a listing.
+	// allows that tupl still doesn't give. Nil without a listing.
 	Legacy *Report `json:"legacy,omitempty"`
 }
 
@@ -84,20 +84,20 @@ func (p *ImportPlan) WriteText(w io.Writer) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "import of %s into %s: %d relationships, %d new, %d already stored\n",
 		p.File, p.Before, p.Relationships, p.New, p.Relationships-p.New)
-	fmt.Fprintf(&b, "access the import gives: %d; takes away: %d; checks zbar couldn't answer: %d\n",
+	fmt.Fprintf(&b, "access the import gives: %d; takes away: %d; checks tupl couldn't answer: %d\n",
 		count(p.Change, OnlyA), count(p.Change, OnlyB), count(p.Change, Failed))
 	writeGroups(&b, p.Change.Groups, map[string]string{
 		OnlyA:  "gives",
 		OnlyB:  "takes away",
-		Failed: "zbar couldn't answer",
+		Failed: "tupl couldn't answer",
 	})
 	if l := p.Legacy; l != nil {
-		fmt.Fprintf(&b, "after the import, against %s: %d accesses it doesn't allow (widening); %d it allows that zbar doesn't give; %d checks zbar couldn't answer\n",
+		fmt.Fprintf(&b, "after the import, against %s: %d accesses it doesn't allow (widening); %d it allows that tupl doesn't give; %d checks tupl couldn't answer\n",
 			l.B, count(l, OnlyA), count(l, OnlyB), count(l, Failed))
 		writeGroups(&b, l.Groups, map[string]string{
 			OnlyA:  "widens beyond " + l.B,
 			OnlyB:  "allowed by " + l.B + ", not given",
-			Failed: "zbar couldn't answer",
+			Failed: "tupl couldn't answer",
 		})
 	}
 	_, err := io.WriteString(w, b.String())

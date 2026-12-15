@@ -1,9 +1,9 @@
-// Package client talks to a zbar server. A *Client implements zbar.API, the
-// same interface as the embedded *zbar.Engine:
+// Package client talks to a tupl server. A *Client implements tupl.API, the
+// same interface as the embedded *tupl.Engine:
 //
-//	c := client.New("http://localhost:8080", os.Getenv("ZBAR_KEY"))
-//	tok, err := c.Grant(ctx, zbar.User("alice").As("editor").On("document", "readme"))
-//	ok, err := c.Using(zbar.AtLeast(tok)).Check(ctx, zbar.User("alice").Can("edit").On("document", "readme"))
+//	c := client.New("http://localhost:8080", os.Getenv("TUPL_KEY"))
+//	tok, err := c.Grant(ctx, tupl.User("alice").As("editor").On("document", "readme"))
+//	ok, err := c.Using(tupl.AtLeast(tok)).Check(ctx, tupl.User("alice").Can("edit").On("document", "readme"))
 //
 // A check is allowed only when the server answers RESULT_HAS_PERMISSION;
 // any other answer, an unknown one included, is a denial.
@@ -35,35 +35,35 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore"
-	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
-	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore"
+	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
+	"github.com/chandanpasunoori/tupl/gen/tupl/v1/tuplv1connect"
 )
 
 // Version is the client's version, sent in its User-Agent.
 const Version = "0.0.0"
 
-const userAgent = "zbar-go/" + Version
+const userAgent = "tupl-go/" + Version
 
-// Client is a connection to a zbar server. It is safe for concurrent use.
+// Client is a connection to a tupl server. It is safe for concurrent use.
 type Client struct {
 	server   string
 	auth     func(http.Header) // holds the key: fmt can't see into a closure
 	timeout  time.Duration
 	pageSize int
-	cons     zbar.Consistency
+	cons     tupl.Consistency
 	http     connect.HTTPClient
 	backoff  time.Duration // the first retry's maximum wait
 	// bad is why url is unusable, returned by every call: New has no error.
 	bad error
 
-	perms   zbarv1connect.PermissionsServiceClient
-	rels    zbarv1connect.RelationshipsServiceClient
-	schemas zbarv1connect.SchemaServiceClient
+	perms   tuplv1connect.PermissionsServiceClient
+	rels    tuplv1connect.RelationshipsServiceClient
+	schemas tuplv1connect.SchemaServiceClient
 }
 
-var _ zbar.API = (*Client)(nil)
+var _ tupl.API = (*Client)(nil)
 
 // Option configures a Client.
 type Option func(*Client)
@@ -94,10 +94,10 @@ func New(url, key string, opts ...Option) *Client {
 	// prefix is fine; a query or a fragment would end up before the path,
 	// and a user or password would stand in for the key.
 	if u, err := neturl.Parse(url); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.ContainsAny(url, "?#") || hasCredentials(url) {
-		c.bad = &zbar.Error{Code: zbar.CodeInvalidArgument, Message: urlMessage, Reason: "invalid"}
+		c.bad = &tupl.Error{Code: tupl.CodeInvalidArgument, Message: urlMessage, Reason: "invalid"}
 		c.server = "[a bad URL]"
 	} else if badKey(key) {
-		c.bad = &zbar.Error{Code: zbar.CodeInvalidArgument, Message: keyMessage, Reason: "invalid"}
+		c.bad = &tupl.Error{Code: tupl.CodeInvalidArgument, Message: keyMessage, Reason: "invalid"}
 	}
 	headers := connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -106,9 +106,9 @@ func New(url, key string, opts ...Option) *Client {
 			return next(ctx, req)
 		}
 	}))
-	c.perms = zbarv1connect.NewPermissionsServiceClient(c.http, url, headers)
-	c.rels = zbarv1connect.NewRelationshipsServiceClient(c.http, url, headers)
-	c.schemas = zbarv1connect.NewSchemaServiceClient(c.http, url, headers)
+	c.perms = tuplv1connect.NewPermissionsServiceClient(c.http, url, headers)
+	c.rels = tuplv1connect.NewRelationshipsServiceClient(c.http, url, headers)
+	c.schemas = tuplv1connect.NewSchemaServiceClient(c.http, url, headers)
 	return c
 }
 
@@ -139,7 +139,7 @@ func badKey(key string) bool {
 }
 
 // Using returns a view of the client whose reads have consistency c.
-func (c *Client) Using(cons zbar.Consistency) zbar.API {
+func (c *Client) Using(cons tupl.Consistency) tupl.API {
 	v := *c
 	v.cons = cons
 	return &v
@@ -156,14 +156,14 @@ const (
 )
 
 // retryable reports whether a failed request may be sent again.
-func retryable(k call, err error, e *zbar.Error) bool {
+func retryable(k call, err error, e *tupl.Error) bool {
 	switch {
-	case e.Code == zbar.CodeAborted:
+	case e.Code == tupl.CodeAborted:
 		// A read can always be sent again. A write only when the server
 		// says why it aborted: the schema changed, so it committed nothing.
 		// An aborted from anywhere else says nothing about what was written.
 		return k == read || e.Reason == "schema_changed"
-	case e.Code != zbar.CodeUnavailable:
+	case e.Code != tupl.CodeUnavailable:
 		return false
 	case k == read:
 		return true
@@ -206,30 +206,30 @@ func (c *Client) do(ctx context.Context, kind call, send func(context.Context) e
 	}
 }
 
-// toError turns what connect returns into a *zbar.Error.
-func toError(err error) *zbar.Error {
+// toError turns what connect returns into a *tupl.Error.
+func toError(err error) *tupl.Error {
 	ce, ok := errors.AsType[*connect.Error](err)
 	if !ok {
-		return &zbar.Error{Code: zbar.CodeUnknown, Message: err.Error()}
+		return &tupl.Error{Code: tupl.CodeUnknown, Message: err.Error()}
 	}
-	code := zbar.Code(ce.Code().String())
+	code := tupl.Code(ce.Code().String())
 	// A reply cut off partway is the network failing, as a reset connection
 	// is: unavailable, so a read is retried and a write isn't.
-	if code == zbar.CodeUnknown && errors.Is(err, io.ErrUnexpectedEOF) {
-		code = zbar.CodeUnavailable
+	if code == tupl.CodeUnknown && errors.Is(err, io.ErrUnexpectedEOF) {
+		code = tupl.CodeUnavailable
 	}
-	return &zbar.Error{
+	return &tupl.Error{
 		Code: code, Message: ce.Message(),
-		Reason: ce.Meta().Get(zbar.ReasonHeader), RequestID: ce.Meta().Get(zbar.RequestIDHeader),
+		Reason: ce.Meta().Get(tupl.ReasonHeader), RequestID: ce.Meta().Get(tupl.RequestIDHeader),
 	}
 }
 
 // allowed is the deny-unless-explicit rule: only RESULT_HAS_PERMISSION
 // allows. The message's allowed field is never read.
-func allowed(r zbarv1.Result) bool { return r == zbarv1.Result_RESULT_HAS_PERMISSION }
+func allowed(r tuplv1.Result) bool { return r == tuplv1.Result_RESULT_HAS_PERMISSION }
 
-func (c *Client) checkPB(r zbar.CheckRequest, explain bool) *zbarv1.CheckRequest {
-	return &zbarv1.CheckRequest{
+func (c *Client) checkPB(r tupl.CheckRequest, explain bool) *tuplv1.CheckRequest {
+	return &tuplv1.CheckRequest{
 		Consistency: consistencyPB(c.cons), Resource: objectPB(r.Resource), Permission: r.Permission,
 		Subject: subjectPB(r.Subject), Explain: explain, LegacyAllowed: r.Legacy,
 	}
@@ -237,8 +237,8 @@ func (c *Client) checkPB(r zbar.CheckRequest, explain bool) *zbarv1.CheckRequest
 
 // Check reports whether the request is allowed. On any error it returns
 // false.
-func (c *Client) Check(ctx context.Context, r zbar.CheckRequest) (bool, error) {
-	var resp *connect.Response[zbarv1.CheckResponse]
+func (c *Client) Check(ctx context.Context, r tupl.CheckRequest) (bool, error) {
+	var resp *connect.Response[tuplv1.CheckResponse]
 	err := c.do(ctx, read, func(ctx context.Context) (err error) {
 		resp, err = c.perms.Check(ctx, connect.NewRequest(c.checkPB(r, false)))
 		return err
@@ -250,8 +250,8 @@ func (c *Client) Check(ctx context.Context, r zbar.CheckRequest) (bool, error) {
 }
 
 // Explain answers a request and says why.
-func (c *Client) Explain(ctx context.Context, r zbar.CheckRequest) (bool, *zbar.Explanation, error) {
-	var resp *connect.Response[zbarv1.CheckResponse]
+func (c *Client) Explain(ctx context.Context, r tupl.CheckRequest) (bool, *tupl.Explanation, error) {
+	var resp *connect.Response[tuplv1.CheckResponse]
 	err := c.do(ctx, read, func(ctx context.Context) (err error) {
 		resp, err = c.perms.Check(ctx, connect.NewRequest(c.checkPB(r, true)))
 		return err
@@ -264,12 +264,12 @@ func (c *Client) Explain(ctx context.Context, r zbar.CheckRequest) (bool, *zbar.
 
 // CheckAll answers several requests at one revision. It fails if any
 // request fails.
-func (c *Client) CheckAll(ctx context.Context, cs ...zbar.CheckRequest) ([]bool, error) {
-	m := &zbarv1.BulkCheckRequest{Consistency: consistencyPB(c.cons)}
+func (c *Client) CheckAll(ctx context.Context, cs ...tupl.CheckRequest) ([]bool, error) {
+	m := &tuplv1.BulkCheckRequest{Consistency: consistencyPB(c.cons)}
 	for _, r := range cs {
-		m.Items = append(m.Items, &zbarv1.BulkCheckItem{Resource: objectPB(r.Resource), Permission: r.Permission, Subject: subjectPB(r.Subject), LegacyAllowed: r.Legacy})
+		m.Items = append(m.Items, &tuplv1.BulkCheckItem{Resource: objectPB(r.Resource), Permission: r.Permission, Subject: subjectPB(r.Subject), LegacyAllowed: r.Legacy})
 	}
-	var resp *connect.Response[zbarv1.BulkCheckResponse]
+	var resp *connect.Response[tuplv1.BulkCheckResponse]
 	err := c.do(ctx, read, func(ctx context.Context) (err error) {
 		resp, err = c.perms.BulkCheck(ctx, connect.NewRequest(m))
 		return err
@@ -279,12 +279,12 @@ func (c *Client) CheckAll(ctx context.Context, cs ...zbar.CheckRequest) ([]bool,
 	}
 	results := resp.Msg.GetResults()
 	if len(results) != len(cs) {
-		return nil, &zbar.Error{Code: zbar.CodeInternal, Message: fmt.Sprintf("the server answered %d of %d checks", len(results), len(cs))}
+		return nil, &tupl.Error{Code: tupl.CodeInternal, Message: fmt.Sprintf("the server answered %d of %d checks", len(results), len(cs))}
 	}
 	out := make([]bool, len(cs))
 	for i, r := range results {
 		if e := r.GetError(); e != nil {
-			return nil, &zbar.Error{Code: zbar.Code(e.GetCode()), Message: fmt.Sprintf("check %d: %s", i, e.GetMessage()), Reason: e.GetReason()}
+			return nil, &tupl.Error{Code: tupl.Code(e.GetCode()), Message: fmt.Sprintf("check %d: %s", i, e.GetMessage()), Reason: e.GetReason()}
 		}
 		out[i] = allowed(r.GetResult())
 	}
@@ -292,31 +292,31 @@ func (c *Client) CheckAll(ctx context.Context, cs ...zbar.CheckRequest) ([]bool,
 }
 
 // Grant writes relationships, leaving existing ones in place.
-func (c *Client) Grant(ctx context.Context, rels ...zbar.Relationship) (zbar.Token, error) {
-	return c.Write(ctx, zbar.Touch(rels...))
+func (c *Client) Grant(ctx context.Context, rels ...tupl.Relationship) (tupl.Token, error) {
+	return c.Write(ctx, tupl.Touch(rels...))
 }
 
 // Revoke deletes relationships; missing ones are ignored.
-func (c *Client) Revoke(ctx context.Context, rels ...zbar.Relationship) (zbar.Token, error) {
-	return c.Write(ctx, zbar.Delete(rels...))
+func (c *Client) Revoke(ctx context.Context, rels ...tupl.Relationship) (tupl.Token, error) {
+	return c.Write(ctx, tupl.Delete(rels...))
 }
 
 // Write applies updates and conditions atomically and returns the write's
 // token.
-func (c *Client) Write(ctx context.Context, ops ...zbar.WriteOp) (zbar.Token, error) {
-	req := zbar.WriteRequestOf(ops...)
-	m := &zbarv1.WriteRelationshipsRequest{Preconditions: conditionsPB(req.Preconditions), Postconditions: conditionsPB(req.Postconditions)}
+func (c *Client) Write(ctx context.Context, ops ...tupl.WriteOp) (tupl.Token, error) {
+	req := tupl.WriteRequestOf(ops...)
+	m := &tuplv1.WriteRelationshipsRequest{Preconditions: conditionsPB(req.Preconditions), Postconditions: conditionsPB(req.Postconditions)}
 	for _, u := range req.Updates {
-		op := zbarv1.Update_OP_TOUCH
+		op := tuplv1.Update_OP_TOUCH
 		switch u.Op {
 		case datastore.Create:
-			op = zbarv1.Update_OP_CREATE
+			op = tuplv1.Update_OP_CREATE
 		case datastore.Delete:
-			op = zbarv1.Update_OP_DELETE
+			op = tuplv1.Update_OP_DELETE
 		}
-		m.Updates = append(m.Updates, &zbarv1.Update{Op: op, Relationship: relationshipPB(u.Rel)})
+		m.Updates = append(m.Updates, &tuplv1.Update{Op: op, Relationship: relationshipPB(u.Rel)})
 	}
-	var resp *connect.Response[zbarv1.WriteRelationshipsResponse]
+	var resp *connect.Response[tuplv1.WriteRelationshipsResponse]
 	err := c.do(ctx, write, func(ctx context.Context) (err error) {
 		resp, err = c.rels.WriteRelationships(ctx, connect.NewRequest(m))
 		return err
@@ -324,7 +324,7 @@ func (c *Client) Write(ctx context.Context, ops ...zbar.WriteOp) (zbar.Token, er
 	if err != nil {
 		return "", err
 	}
-	return zbar.Token(resp.Msg.GetWrittenAt()), nil
+	return tupl.Token(resp.Msg.GetWrittenAt()), nil
 }
 
 // pages yields the items of a paged call: get fetches the page after a
@@ -355,7 +355,7 @@ func pages[T any](ctx context.Context, c *Client, get func(ctx context.Context, 
 			// A server that answers with the cursor it was sent would make
 			// this page forever. Ours always moves it: it encodes the last key.
 			if next == cursor {
-				yield(zero, &zbar.Error{Code: zbar.CodeInternal, Message: repeatedCursor})
+				yield(zero, &tupl.Error{Code: tupl.CodeInternal, Message: repeatedCursor})
 				return
 			}
 			cursor = next
@@ -366,15 +366,15 @@ func pages[T any](ctx context.Context, c *Client, get func(ctx context.Context, 
 const repeatedCursor = "the server answered with the cursor it was sent, so the read would never end"
 
 // Read yields the relationships that match f, in key order.
-func (c *Client) Read(ctx context.Context, f zbar.Filter) iter.Seq2[zbar.Relationship, error] {
-	return pages(ctx, c, func(ctx context.Context, cursor string) ([]zbar.Relationship, string, error) {
-		resp, err := c.rels.ReadRelationships(ctx, connect.NewRequest(&zbarv1.ReadRelationshipsRequest{
+func (c *Client) Read(ctx context.Context, f tupl.Filter) iter.Seq2[tupl.Relationship, error] {
+	return pages(ctx, c, func(ctx context.Context, cursor string) ([]tupl.Relationship, string, error) {
+		resp, err := c.rels.ReadRelationships(ctx, connect.NewRequest(&tuplv1.ReadRelationshipsRequest{
 			Consistency: consistencyPB(c.cons), Filter: filterPB(f), Limit: int32(c.pageSize), Cursor: cursor,
 		}))
 		if err != nil {
 			return nil, "", err
 		}
-		out := make([]zbar.Relationship, len(resp.Msg.GetRelationships()))
+		out := make([]tupl.Relationship, len(resp.Msg.GetRelationships()))
 		for i, r := range resp.Msg.GetRelationships() {
 			out[i] = relationshipIn(r)
 		}
@@ -384,9 +384,9 @@ func (c *Client) Read(ctx context.Context, f zbar.Filter) iter.Seq2[zbar.Relatio
 
 // Lookup yields the ids of the resources the request's subject has the
 // permission on, in id order.
-func (c *Client) Lookup(ctx context.Context, l zbar.LookupRequest) iter.Seq2[string, error] {
+func (c *Client) Lookup(ctx context.Context, l tupl.LookupRequest) iter.Seq2[string, error] {
 	return pages(ctx, c, func(ctx context.Context, cursor string) ([]string, string, error) {
-		resp, err := c.perms.LookupResources(ctx, connect.NewRequest(&zbarv1.LookupResourcesRequest{
+		resp, err := c.perms.LookupResources(ctx, connect.NewRequest(&tuplv1.LookupResourcesRequest{
 			Consistency: consistencyPB(c.cons), ResourceType: l.ResourceType, Permission: l.Permission,
 			Subject: subjectPB(l.Subject), Limit: int32(c.pageSize), Cursor: cursor,
 		}))
@@ -400,33 +400,33 @@ func (c *Client) Lookup(ctx context.Context, l zbar.LookupRequest) iter.Seq2[str
 // LookupSubjects yields the subjects of the request's type that have the
 // permission on its resource, in id order. A last subject with id * means
 // every other subject of the type has it too.
-func (c *Client) LookupSubjects(ctx context.Context, l zbar.SubjectsRequest) iter.Seq2[zbar.Subject, error] {
-	return pages(ctx, c, func(ctx context.Context, cursor string) ([]zbar.Subject, string, error) {
-		resp, err := c.perms.LookupSubjects(ctx, connect.NewRequest(&zbarv1.LookupSubjectsRequest{
+func (c *Client) LookupSubjects(ctx context.Context, l tupl.SubjectsRequest) iter.Seq2[tupl.Subject, error] {
+	return pages(ctx, c, func(ctx context.Context, cursor string) ([]tupl.Subject, string, error) {
+		resp, err := c.perms.LookupSubjects(ctx, connect.NewRequest(&tuplv1.LookupSubjectsRequest{
 			Consistency: consistencyPB(c.cons), Resource: objectPB(l.Resource), Permission: l.Permission,
 			SubjectType: l.SubjectType, Limit: int32(c.pageSize), Cursor: cursor,
 		}))
 		if err != nil {
 			return nil, "", err
 		}
-		var out []zbar.Subject
+		var out []tupl.Subject
 		for _, id := range resp.Msg.GetSubjectIds() {
-			out = append(out, zbar.Object(l.SubjectType, id))
+			out = append(out, tupl.Object(l.SubjectType, id))
 		}
 		next := resp.Msg.GetNextCursor()
 		if next == "" && resp.Msg.GetEveryoneElse() {
-			out = append(out, zbar.Everyone(l.SubjectType))
+			out = append(out, tupl.Everyone(l.SubjectType))
 		}
 		return out, next, nil
 	})
 }
 
 // Expand returns the tree of a relation or permission on an object.
-func (c *Client) Expand(ctx context.Context, typ, id, rel string) (*zbar.Tree, error) {
-	var resp *connect.Response[zbarv1.ExpandResponse]
+func (c *Client) Expand(ctx context.Context, typ, id, rel string) (*tupl.Tree, error) {
+	var resp *connect.Response[tuplv1.ExpandResponse]
 	err := c.do(ctx, read, func(ctx context.Context) (err error) {
-		resp, err = c.perms.Expand(ctx, connect.NewRequest(&zbarv1.ExpandRequest{
-			Consistency: consistencyPB(c.cons), Resource: &zbarv1.ObjectRef{Type: typ, Id: id}, Relation: rel,
+		resp, err = c.perms.Expand(ctx, connect.NewRequest(&tuplv1.ExpandRequest{
+			Consistency: consistencyPB(c.cons), Resource: &tuplv1.ObjectRef{Type: typ, Id: id}, Relation: rel,
 		}))
 		return err
 	})
@@ -440,19 +440,19 @@ func (c *Client) Expand(ctx context.Context, typ, id, rel string) (*zbar.Tree, e
 // returns that revision's token, or "" when there are no relationships. It
 // needs a read key. It isn't retried, and only ctx bounds it, as an export
 // of a large store takes a while.
-func (c *Client) Export(ctx context.Context, fn func(zbar.Relationship) error) (zbar.Token, error) {
+func (c *Client) Export(ctx context.Context, fn func(tupl.Relationship) error) (tupl.Token, error) {
 	if c.bad != nil {
 		return "", c.bad
 	}
-	stream, err := c.rels.ExportRelationships(ctx, connect.NewRequest(&zbarv1.ExportRelationshipsRequest{Consistency: consistencyPB(c.cons)}))
+	stream, err := c.rels.ExportRelationships(ctx, connect.NewRequest(&tuplv1.ExportRelationshipsRequest{Consistency: consistencyPB(c.cons)}))
 	if err != nil {
 		return "", toError(err)
 	}
 	defer func() { _ = stream.Close() }()
-	var tok zbar.Token
+	var tok tupl.Token
 	for stream.Receive() {
 		m := stream.Msg()
-		tok = zbar.Token(m.GetReadAt())
+		tok = tupl.Token(m.GetReadAt())
 		for _, r := range m.GetRelationships() {
 			if err := fn(relationshipIn(r)); err != nil {
 				return "", err
@@ -466,33 +466,33 @@ func (c *Client) Export(ctx context.Context, fn func(zbar.Relationship) error) (
 }
 
 // ReadSchema returns the schema's text and the token it was read at.
-func (c *Client) ReadSchema(ctx context.Context) (string, zbar.Token, error) {
-	var resp *connect.Response[zbarv1.ReadSchemaResponse]
+func (c *Client) ReadSchema(ctx context.Context) (string, tupl.Token, error) {
+	var resp *connect.Response[tuplv1.ReadSchemaResponse]
 	err := c.do(ctx, read, func(ctx context.Context) (err error) {
-		resp, err = c.schemas.ReadSchema(ctx, connect.NewRequest(&zbarv1.ReadSchemaRequest{Consistency: consistencyPB(c.cons)}))
+		resp, err = c.schemas.ReadSchema(ctx, connect.NewRequest(&tuplv1.ReadSchemaRequest{Consistency: consistencyPB(c.cons)}))
 		return err
 	})
 	if err != nil {
 		return "", "", err
 	}
-	return resp.Msg.GetSchema(), zbar.Token(resp.Msg.GetReadAt()), nil
+	return resp.Msg.GetSchema(), tupl.Token(resp.Msg.GetReadAt()), nil
 }
 
-// WriteSchema stores a new schema; see zbar.Engine.WriteSchema. The
+// WriteSchema stores a new schema; see tupl.Engine.WriteSchema. The
 // result's Revision is 0: a server reports only the Token.
-func (c *Client) WriteSchema(ctx context.Context, text string, opts ...zbar.SchemaOption) (*zbar.SchemaResult, error) {
-	o := zbar.SchemaOptionsOf(opts...)
-	var resp *connect.Response[zbarv1.WriteSchemaResponse]
+func (c *Client) WriteSchema(ctx context.Context, text string, opts ...tupl.SchemaOption) (*tupl.SchemaResult, error) {
+	o := tupl.SchemaOptionsOf(opts...)
+	var resp *connect.Response[tuplv1.WriteSchemaResponse]
 	err := c.do(ctx, write, func(ctx context.Context) (err error) {
-		resp, err = c.schemas.WriteSchema(ctx, connect.NewRequest(&zbarv1.WriteSchemaRequest{Schema: text, Force: o.Force, DryRun: o.DryRun}))
+		resp, err = c.schemas.WriteSchema(ctx, connect.NewRequest(&tuplv1.WriteSchemaRequest{Schema: text, Force: o.Force, DryRun: o.DryRun}))
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	res := &zbar.SchemaResult{Token: zbar.Token(resp.Msg.GetWrittenAt()), Warnings: resp.Msg.GetWarnings()}
+	res := &tupl.SchemaResult{Token: tupl.Token(resp.Msg.GetWrittenAt()), Warnings: resp.Msg.GetWarnings()}
 	for _, g := range resp.Msg.GetOrphans() {
-		o := zbar.Orphans{Reason: g.GetReason(), Filter: filterIn(g.GetFilter()), Count: int(g.GetCount())}
+		o := tupl.Orphans{Reason: g.GetReason(), Filter: filterIn(g.GetFilter()), Count: int(g.GetCount())}
 		for _, r := range g.GetSample() {
 			o.Sample = append(o.Sample, relationshipIn(r))
 		}

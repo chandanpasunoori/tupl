@@ -1,12 +1,12 @@
 // Write a schema, grant, check and look up, from Node.js in CommonJS
 // JavaScript. Run it against a server:
-//   ZBAR_URL=http://localhost:8080 ZBAR_KEY=zbar_... node examples/quickstart.cjs
+//   TUPL_URL=http://localhost:8080 TUPL_KEY=tupl_... node examples/quickstart.cjs
 "use strict";
 
-const { Client, atLeast, user } = require("zbar");
+const { Client, atLeast, user } = require("tupl-client");
 
 async function main() {
-  const z = new Client({ url: process.env.ZBAR_URL ?? "http://localhost:8080", key: process.env.ZBAR_KEY });
+  const z = new Client({ url: process.env.TUPL_URL ?? "http://localhost:8080", key: process.env.TUPL_KEY });
 
   await z.writeSchema(`
 definition user {}

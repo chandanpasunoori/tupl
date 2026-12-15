@@ -25,7 +25,7 @@ static const char *const types[] = {"application/json", "application/json", NULL
 /* Answers every request with the input, and fails after a few. (A backstop:
  * a reply that sends back its cursor already ends a read on its second
  * page.) */
-static bool transport(void *arg, const char *path, const char *request, zbar__reply *r) {
+static bool transport(void *arg, const char *path, const char *request, tupl__reply *r) {
     (void)path;
     (void)request;
     input *in = arg;
@@ -40,12 +40,12 @@ static bool transport(void *arg, const char *path, const char *request, zbar__re
     return true;
 }
 
-static void drain(zbar_iter *it) {
+static void drain(tupl_iter *it) {
     const char *item;
-    zbar_error err;
-    for (int i = 0; i < 1000 && zbar_next(it, &item, &err) == ZBAR_OK && item; i++) {
+    tupl_error err;
+    for (int i = 0; i < 1000 && tupl_next(it, &item, &err) == TUPL_OK && item; i++) {
     }
-    zbar_iter_free(it);
+    tupl_iter_free(it);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
@@ -59,68 +59,68 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     input in = {statuses[data[0] % 16], types[data[1] % 8], data[3] & 1 ? "schema_changed" : NULL, body, len, 0};
 
     cJSON *m = NULL;
-    zbar_error err;
-    zbar__decode(in.status, in.content_type, in.reason, NULL, body, len, &m, &err);
+    tupl_error err;
+    tupl__decode(in.status, in.content_type, in.reason, NULL, body, len, &m, &err);
     cJSON_Delete(m);
 
-    zbar_options o = {0, 0, 1};
-    zbar_client *z = zbar_client_new("http://fuzz.test", "k", &o, &err);
+    tupl_options o = {0, 0, 1};
+    tupl_client *z = tupl_client_new("http://fuzz.test", "k", &o, &err);
     if (!z) {
         abort();
     }
-    zbar__set_transport(z, transport, &in);
-    zbar_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}};
-    zbar_check_request reqs[3] = {req, req, req};
-    zbar_relationship rel = {{"document", "readme"}, "editor", {"user", "bob", NULL}};
+    tupl__set_transport(z, transport, &in);
+    tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}};
+    tupl_check_request reqs[3] = {req, req, req};
+    tupl_relationship rel = {{"document", "readme"}, "editor", {"user", "bob", NULL}};
     bool allowed[3];
-    zbar_token tok;
+    tupl_token tok;
     char *text = NULL;
-    zbar_explanation *e = NULL;
-    zbar_tree *tree = NULL;
-    zbar_schema_result *res = NULL;
+    tupl_explanation *e = NULL;
+    tupl_tree *tree = NULL;
+    tupl_schema_result *res = NULL;
     switch (data[2] % 10) {
     case 0:
-        zbar_check(z, NULL, &req, allowed, &err);
+        tupl_check(z, NULL, &req, allowed, &err);
         break;
     case 1:
-        zbar_check_all(z, NULL, reqs, (size_t)(data[3] >> 1) % 4, allowed, &err);
+        tupl_check_all(z, NULL, reqs, (size_t)(data[3] >> 1) % 4, allowed, &err);
         break;
     case 2:
-        zbar_explain(z, NULL, &req, allowed, &e, &err);
+        tupl_explain(z, NULL, &req, allowed, &e, &err);
         break;
     case 3:
-        zbar_grant(z, NULL, &rel, 1, &tok, &err);
+        tupl_grant(z, NULL, &rel, 1, &tok, &err);
         break;
     case 4:
-        zbar_write_schema(z, NULL, "definition user {}", false, false, &res, &err);
+        tupl_write_schema(z, NULL, "definition user {}", false, false, &res, &err);
         break;
     case 5:
-        zbar_read_schema(z, NULL, &text, &tok, &err);
+        tupl_read_schema(z, NULL, &text, &tok, &err);
         break;
     case 6:
-        zbar_expand(z, NULL, "document", "readme", "view", &tree, &err);
+        tupl_expand(z, NULL, "document", "readme", "view", &tree, &err);
         break;
     case 7: {
-        zbar_filter f = {"document", NULL, NULL, NULL};
-        drain(zbar_read(z, NULL, &f));
+        tupl_filter f = {"document", NULL, NULL, NULL};
+        drain(tupl_read(z, NULL, &f));
         break;
     }
     case 8: {
-        zbar_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
-        drain(zbar_lookup(z, NULL, &lr));
+        tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
+        drain(tupl_lookup(z, NULL, &lr));
         break;
     }
     case 9: {
-        zbar_subjects_request sr = {{"document", "readme"}, "view", "user"};
-        drain(zbar_lookup_subjects(z, NULL, &sr));
+        tupl_subjects_request sr = {{"document", "readme"}, "view", "user"};
+        drain(tupl_lookup_subjects(z, NULL, &sr));
         break;
     }
     }
-    zbar_free(text);
-    zbar_explanation_free(e);
-    zbar_tree_free(tree);
-    zbar_schema_result_free(res);
-    zbar_client_free(z);
+    tupl_free(text);
+    tupl_explanation_free(e);
+    tupl_tree_free(tree);
+    tupl_schema_result_free(res);
+    tupl_client_free(z);
     free(body);
     return 0;
 }

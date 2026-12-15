@@ -11,7 +11,7 @@ use crate::types::*;
 
 pub(crate) const ATTEMPTS: u32 = 3;
 
-pub(crate) const USER_AGENT: &str = concat!("zbar-rust/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("tupl-rust/", env!("CARGO_PKG_VERSION"));
 
 /// Reads are retried on unavailable and aborted; writes only when nothing was written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +118,7 @@ impl Settings {
     }
 
     pub fn url(&self, path: &str) -> String {
-        format!("{}/zbar.v1.{path}", self.url)
+        format!("{}/tupl.v1.{path}", self.url)
     }
 
     /// The request's headers, the key included, and the time left.
@@ -195,7 +195,7 @@ fn status_code(status: u16) -> &'static str {
 /// The message of a reply, or the error it is, read as Connect reads it.
 pub(crate) fn reply(status: u16, headers: &HeaderMap, body: &[u8]) -> Result<Map<String, Value>> {
     let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let request_id = get("zbar-request-id");
+    let request_id = get("tupl-request-id");
     let is_json = get("content-type")
         .to_ascii_lowercase()
         .starts_with("application/json");
@@ -231,7 +231,7 @@ pub(crate) fn reply(status: u16, headers: &HeaderMap, body: &[u8]) -> Result<Map
         return Err(Error::full(
             code,
             message,
-            get("zbar-error-reason"),
+            get("tupl-error-reason"),
             request_id,
         ));
     }
@@ -646,7 +646,7 @@ mod tests {
     /// the HTTP stack, and anyone logging headers, never sees its value.
     #[test]
     fn the_key_header_is_sensitive() {
-        let s = Settings::new("http://x", Some("zbar_THISKEYMUSTNEVERBEPRINTED"))
+        let s = Settings::new("http://x", Some("tupl_THISKEYMUSTNEVERBEPRINTED"))
             .unwrap_or_else(|e| panic!("{e}"));
         let h = s.headers(Duration::from_secs(1));
         assert!(

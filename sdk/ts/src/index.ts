@@ -1,7 +1,7 @@
-// zbar client for TypeScript and JavaScript: Node, Bun, Deno and browsers,
+// tupl client for TypeScript and JavaScript: Node, Bun, Deno and browsers,
 // over the server's HTTP/JSON API, with no dependencies.
 //
-//   const z = new Client({ url: "http://localhost:8080", key: process.env.ZBAR_KEY })
+//   const z = new Client({ url: "http://localhost:8080", key: process.env.TUPL_KEY })
 //   const tok = await z.grant(user("alice").as("editor").on("document", "readme"))
 //   const ok = await z.using(atLeast(tok)).check(user("alice").can("edit").on("document", "readme"))
 //
@@ -255,7 +255,7 @@ export interface SchemaResult {
 }
 
 /** An error from the server, or from the call. */
-export class ZbarError extends Error {
+export class TuplError extends Error {
   /** The server's code: invalid_argument, failed_precondition, unavailable, ... */
   readonly code: string;
   /** Which error it is when a code covers several: precondition, no_schema, orphans, ... */
@@ -263,8 +263,8 @@ export class ZbarError extends Error {
   readonly requestId: string;
 
   constructor(code: string, message: string, reason = "", requestId = "") {
-    super(`zbar: ${code}: ${message}${requestId ? ` (request ${requestId})` : ""}`);
-    this.name = "ZbarError";
+    super(`tupl: ${code}: ${message}${requestId ? ` (request ${requestId})` : ""}`);
+    this.name = "TuplError";
     this.code = code;
     this.reason = reason;
     this.requestId = requestId;
@@ -300,7 +300,7 @@ const attempts = 3;
 const neverSentCodes = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 
 // The errors of requests that never left, so nothing was written.
-const unsent = new WeakSet<ZbarError>();
+const unsent = new WeakSet<TuplError>();
 
 function neverSent(err: unknown): boolean {
   for (let e: unknown = err, depth = 0; e && depth < 5; depth++) {
@@ -321,7 +321,7 @@ interface Settings {
   backoffMs: number;
 }
 
-/** A connection to a zbar server. */
+/** A connection to a tupl server. */
 export class Client {
   #s: Settings;
   readonly #c: Consistency;
@@ -379,7 +379,7 @@ export class Client {
   }
 
   toString(): string {
-    return `zbar.Client(${this.#s.url})`;
+    return `tupl.Client(${this.#s.url})`;
   }
 
   toJSON(): object {
@@ -415,10 +415,10 @@ export class Client {
     const m = await this.#call("read", "PermissionsService/BulkCheck", { consistency: this.#consistency(), items }, opts);
     const results: Wire[] = m.results ?? [];
     if (results.length !== reqs.length) {
-      throw new ZbarError("internal", `the server answered ${results.length} of ${reqs.length} checks`);
+      throw new TuplError("internal", `the server answered ${results.length} of ${reqs.length} checks`);
     }
     return results.map((r, i) => {
-      if (r.error) throw new ZbarError(r.error.code ?? "unknown", `check ${i}: ${r.error.message ?? ""}`, r.error.reason ?? "");
+      if (r.error) throw new TuplError(r.error.code ?? "unknown", `check ${i}: ${r.error.message ?? ""}`, r.error.reason ?? "");
       return allowed(r.result);
     });
   }
@@ -551,7 +551,7 @@ export class Client {
       if (!next) return;
       // A server that answers with the cursor it was sent would make this
       // page forever. Ours always moves it: it encodes the last key.
-      if (next === cursor) throw new ZbarError("internal", "the server answered with the cursor it was sent, so the read would never end");
+      if (next === cursor) throw new TuplError("internal", "the server answered with the cursor it was sent, so the read would never end");
       cursor = next;
     }
   }
@@ -567,12 +567,12 @@ export class Client {
     const now = performance.now();
     const deadline = Math.min(now + this.#s.timeoutMs, opts.deadline === undefined ? Infinity : now + (opts.deadline - Date.now()));
     for (let attempt = 1; ; attempt++) {
-      let err: ZbarError;
+      let err: TuplError;
       try {
         return await this.#send(path, body, deadline, opts.signal);
       } catch (e) {
-        // Anything but a ZbarError is a bug, and surfaces as itself.
-        if (!(e instanceof ZbarError)) throw e;
+        // Anything but a TuplError is a bug, and surfaces as itself.
+        if (!(e instanceof TuplError)) throw e;
         err = e;
       }
       const sent = !unsent.has(err);
@@ -594,43 +594,43 @@ export class Client {
 
   async #send(path: string, body: unknown, deadline: number, signal?: AbortSignal): Promise<Wire> {
     const left = deadline - performance.now();
-    if (left <= 0) throw new ZbarError("deadline_exceeded", "the call's deadline passed");
-    if (signal?.aborted) throw new ZbarError("canceled", "the call was canceled");
+    if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");
+    if (signal?.aborted) throw new TuplError("canceled", "the call was canceled");
     const ms = Math.ceil(left);
     // A timer holds at most 2^31-1 ms (about 24.8 days); a longer one fires at once.
     const timeout = AbortSignal.timeout(Math.min(ms, 2 ** 31 - 1));
     const headers = new Headers({
       "Content-Type": "application/json",
       "Connect-Protocol-Version": "1",
-      "User-Agent": `zbar-js/${version}`,
+      "User-Agent": `tupl-js/${version}`,
     });
     // Connect allows 10 digits; past that, as connect-go does, the header is left off.
     if (ms <= 9_999_999_999) headers.set("Connect-Timeout-Ms", String(ms));
     this.#s.auth(headers);
     let resp: Response;
     try {
-      resp = await this.#s.fetch(`${this.#s.url}/zbar.v1.${path}`, {
+      resp = await this.#s.fetch(`${this.#s.url}/tupl.v1.${path}`, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (e) {
-      if (timeout.aborted) throw new ZbarError("deadline_exceeded", "the call's deadline passed");
-      if (signal?.aborted) throw new ZbarError("canceled", "the call was canceled");
+      if (timeout.aborted) throw new TuplError("deadline_exceeded", "the call's deadline passed");
+      if (signal?.aborted) throw new TuplError("canceled", "the call was canceled");
       // fetch failed: the network. Remember whether a connection was ever
       // made, for the retry rule.
-      const err = new ZbarError("unavailable", e instanceof Error ? e.message : String(e));
+      const err = new TuplError("unavailable", e instanceof Error ? e.message : String(e));
       if (neverSent(e)) unsent.add(err);
       throw err;
     }
-    const requestId = resp.headers.get("Zbar-Request-Id") ?? "";
+    const requestId = resp.headers.get("Tupl-Request-Id") ?? "";
     let text: string;
     try {
       text = await resp.text();
     } catch {
-      if (timeout.aborted) throw new ZbarError("deadline_exceeded", "the call's deadline passed");
-      throw new ZbarError("unavailable", "the reply was cut off", "", requestId);
+      if (timeout.aborted) throw new TuplError("deadline_exceeded", "the call's deadline passed");
+      throw new TuplError("unavailable", "the reply was cut off", "", requestId);
     }
     const json = (resp.headers.get("Content-Type") ?? "").toLowerCase().startsWith("application/json");
     let m: Wire;
@@ -644,13 +644,13 @@ export class Client {
       // else, such as a proxy's page, gets Connect's code for the status,
       // and its headers count for nothing.
       if (m === null || typeof m !== "object") {
-        throw new ZbarError(codeOfStatus(resp.status), `HTTP ${resp.status}`, "", requestId);
+        throw new TuplError(codeOfStatus(resp.status), `HTTP ${resp.status}`, "", requestId);
       }
       const code = typeof m.code === "string" && codes.has(m.code) ? m.code : "unknown";
-      throw new ZbarError(code, typeof m.message === "string" ? m.message : `HTTP ${resp.status}`, resp.headers.get("Zbar-Error-Reason") ?? "", requestId);
+      throw new TuplError(code, typeof m.message === "string" ? m.message : `HTTP ${resp.status}`, resp.headers.get("Tupl-Error-Reason") ?? "", requestId);
     }
-    if (!json) throw new ZbarError("unknown", `the server sent HTTP ${resp.status} with Content-Type ${resp.headers.get("Content-Type") ?? "none"}`, "", requestId);
-    if (m === null || typeof m !== "object") throw new ZbarError("internal", "the server's reply isn't a JSON object", "", requestId);
+    if (!json) throw new TuplError("unknown", `the server sent HTTP ${resp.status} with Content-Type ${resp.headers.get("Content-Type") ?? "none"}`, "", requestId);
+    if (m === null || typeof m !== "object") throw new TuplError("internal", "the server's reply isn't a JSON object", "", requestId);
     return m;
   }
 }
@@ -670,8 +670,8 @@ function hasCredentials(url: string): boolean {
   return (slash < 0 ? rest : rest.slice(0, slash)).includes("@");
 }
 
-function invalid(msg: string): ZbarError {
-  return new ZbarError("invalid_argument", msg, "invalid");
+function invalid(msg: string): TuplError {
+  return new TuplError("invalid_argument", msg, "invalid");
 }
 
 function fields(v: unknown, what: string, allowed: readonly string[], strings: readonly string[] = []): Wire {

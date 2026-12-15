@@ -1,93 +1,93 @@
-/* Renames every function of the vendored cJSON to zbar__cJSON_*, so
- * libzbar.a exports only zbar_ names. An app with its own cJSON would
- * otherwise replace ours unseen, and zbar would read server replies with
- * it. Force-included (-include) where zbar.c, cJSON.c and the tests are
+/* Renames every function of the vendored cJSON to tupl__cJSON_*, so
+ * libtupl.a exports only tupl_ names. An app with its own cJSON would
+ * otherwise replace ours unseen, and tupl would read server replies with
+ * it. Force-included (-include) where tupl.c, cJSON.c and the tests are
  * compiled, so the vendored files stay as upstream has them. Made from
  * the CJSON_PUBLIC declarations in third_party/cjson/cJSON.h, and one
  * cJSON.c exports without declaring; the gate checks with nm that nothing
  * else is exported. */
-#ifndef ZBAR_CJSON_NAMES_H
-#define ZBAR_CJSON_NAMES_H
+#ifndef TUPL_CJSON_NAMES_H
+#define TUPL_CJSON_NAMES_H
 
-#define cJSON_AddArrayToObject zbar__cJSON_AddArrayToObject
-#define cJSON_AddBoolToObject zbar__cJSON_AddBoolToObject
-#define cJSON_AddFalseToObject zbar__cJSON_AddFalseToObject
-#define cJSON_AddItemReferenceToArray zbar__cJSON_AddItemReferenceToArray
-#define cJSON_AddItemReferenceToObject zbar__cJSON_AddItemReferenceToObject
-#define cJSON_AddItemToArray zbar__cJSON_AddItemToArray
-#define cJSON_AddItemToObject zbar__cJSON_AddItemToObject
-#define cJSON_AddItemToObjectCS zbar__cJSON_AddItemToObjectCS
-#define cJSON_AddNullToObject zbar__cJSON_AddNullToObject
-#define cJSON_AddNumberToObject zbar__cJSON_AddNumberToObject
-#define cJSON_AddObjectToObject zbar__cJSON_AddObjectToObject
-#define cJSON_AddRawToObject zbar__cJSON_AddRawToObject
-#define cJSON_AddStringToObject zbar__cJSON_AddStringToObject
-#define cJSON_AddTrueToObject zbar__cJSON_AddTrueToObject
-#define cJSON_Compare zbar__cJSON_Compare
-#define cJSON_CreateArray zbar__cJSON_CreateArray
-#define cJSON_CreateArrayReference zbar__cJSON_CreateArrayReference
-#define cJSON_CreateBool zbar__cJSON_CreateBool
-#define cJSON_CreateDoubleArray zbar__cJSON_CreateDoubleArray
-#define cJSON_CreateFalse zbar__cJSON_CreateFalse
-#define cJSON_CreateFloatArray zbar__cJSON_CreateFloatArray
-#define cJSON_CreateIntArray zbar__cJSON_CreateIntArray
-#define cJSON_CreateNull zbar__cJSON_CreateNull
-#define cJSON_CreateNumber zbar__cJSON_CreateNumber
-#define cJSON_CreateObject zbar__cJSON_CreateObject
-#define cJSON_CreateObjectReference zbar__cJSON_CreateObjectReference
-#define cJSON_CreateRaw zbar__cJSON_CreateRaw
-#define cJSON_CreateString zbar__cJSON_CreateString
-#define cJSON_CreateStringArray zbar__cJSON_CreateStringArray
-#define cJSON_CreateStringReference zbar__cJSON_CreateStringReference
-#define cJSON_CreateTrue zbar__cJSON_CreateTrue
-#define cJSON_Delete zbar__cJSON_Delete
-#define cJSON_DeleteItemFromArray zbar__cJSON_DeleteItemFromArray
-#define cJSON_DeleteItemFromObject zbar__cJSON_DeleteItemFromObject
-#define cJSON_DeleteItemFromObjectCaseSensitive zbar__cJSON_DeleteItemFromObjectCaseSensitive
-#define cJSON_DetachItemFromArray zbar__cJSON_DetachItemFromArray
-#define cJSON_DetachItemFromObject zbar__cJSON_DetachItemFromObject
-#define cJSON_DetachItemFromObjectCaseSensitive zbar__cJSON_DetachItemFromObjectCaseSensitive
-#define cJSON_DetachItemViaPointer zbar__cJSON_DetachItemViaPointer
-#define cJSON_Duplicate zbar__cJSON_Duplicate
+#define cJSON_AddArrayToObject tupl__cJSON_AddArrayToObject
+#define cJSON_AddBoolToObject tupl__cJSON_AddBoolToObject
+#define cJSON_AddFalseToObject tupl__cJSON_AddFalseToObject
+#define cJSON_AddItemReferenceToArray tupl__cJSON_AddItemReferenceToArray
+#define cJSON_AddItemReferenceToObject tupl__cJSON_AddItemReferenceToObject
+#define cJSON_AddItemToArray tupl__cJSON_AddItemToArray
+#define cJSON_AddItemToObject tupl__cJSON_AddItemToObject
+#define cJSON_AddItemToObjectCS tupl__cJSON_AddItemToObjectCS
+#define cJSON_AddNullToObject tupl__cJSON_AddNullToObject
+#define cJSON_AddNumberToObject tupl__cJSON_AddNumberToObject
+#define cJSON_AddObjectToObject tupl__cJSON_AddObjectToObject
+#define cJSON_AddRawToObject tupl__cJSON_AddRawToObject
+#define cJSON_AddStringToObject tupl__cJSON_AddStringToObject
+#define cJSON_AddTrueToObject tupl__cJSON_AddTrueToObject
+#define cJSON_Compare tupl__cJSON_Compare
+#define cJSON_CreateArray tupl__cJSON_CreateArray
+#define cJSON_CreateArrayReference tupl__cJSON_CreateArrayReference
+#define cJSON_CreateBool tupl__cJSON_CreateBool
+#define cJSON_CreateDoubleArray tupl__cJSON_CreateDoubleArray
+#define cJSON_CreateFalse tupl__cJSON_CreateFalse
+#define cJSON_CreateFloatArray tupl__cJSON_CreateFloatArray
+#define cJSON_CreateIntArray tupl__cJSON_CreateIntArray
+#define cJSON_CreateNull tupl__cJSON_CreateNull
+#define cJSON_CreateNumber tupl__cJSON_CreateNumber
+#define cJSON_CreateObject tupl__cJSON_CreateObject
+#define cJSON_CreateObjectReference tupl__cJSON_CreateObjectReference
+#define cJSON_CreateRaw tupl__cJSON_CreateRaw
+#define cJSON_CreateString tupl__cJSON_CreateString
+#define cJSON_CreateStringArray tupl__cJSON_CreateStringArray
+#define cJSON_CreateStringReference tupl__cJSON_CreateStringReference
+#define cJSON_CreateTrue tupl__cJSON_CreateTrue
+#define cJSON_Delete tupl__cJSON_Delete
+#define cJSON_DeleteItemFromArray tupl__cJSON_DeleteItemFromArray
+#define cJSON_DeleteItemFromObject tupl__cJSON_DeleteItemFromObject
+#define cJSON_DeleteItemFromObjectCaseSensitive tupl__cJSON_DeleteItemFromObjectCaseSensitive
+#define cJSON_DetachItemFromArray tupl__cJSON_DetachItemFromArray
+#define cJSON_DetachItemFromObject tupl__cJSON_DetachItemFromObject
+#define cJSON_DetachItemFromObjectCaseSensitive tupl__cJSON_DetachItemFromObjectCaseSensitive
+#define cJSON_DetachItemViaPointer tupl__cJSON_DetachItemViaPointer
+#define cJSON_Duplicate tupl__cJSON_Duplicate
 /* Not in cJSON.h: cJSON.c defines it without static. */
-#define cJSON_Duplicate_rec zbar__cJSON_Duplicate_rec
-#define cJSON_GetArrayItem zbar__cJSON_GetArrayItem
-#define cJSON_GetArraySize zbar__cJSON_GetArraySize
-#define cJSON_GetErrorPtr zbar__cJSON_GetErrorPtr
-#define cJSON_GetNumberValue zbar__cJSON_GetNumberValue
-#define cJSON_GetObjectItem zbar__cJSON_GetObjectItem
-#define cJSON_GetObjectItemCaseSensitive zbar__cJSON_GetObjectItemCaseSensitive
-#define cJSON_GetStringValue zbar__cJSON_GetStringValue
-#define cJSON_HasObjectItem zbar__cJSON_HasObjectItem
-#define cJSON_InitHooks zbar__cJSON_InitHooks
-#define cJSON_InsertItemInArray zbar__cJSON_InsertItemInArray
-#define cJSON_IsArray zbar__cJSON_IsArray
-#define cJSON_IsBool zbar__cJSON_IsBool
-#define cJSON_IsFalse zbar__cJSON_IsFalse
-#define cJSON_IsInvalid zbar__cJSON_IsInvalid
-#define cJSON_IsNull zbar__cJSON_IsNull
-#define cJSON_IsNumber zbar__cJSON_IsNumber
-#define cJSON_IsObject zbar__cJSON_IsObject
-#define cJSON_IsRaw zbar__cJSON_IsRaw
-#define cJSON_IsString zbar__cJSON_IsString
-#define cJSON_IsTrue zbar__cJSON_IsTrue
-#define cJSON_Minify zbar__cJSON_Minify
-#define cJSON_Parse zbar__cJSON_Parse
-#define cJSON_ParseWithLength zbar__cJSON_ParseWithLength
-#define cJSON_ParseWithLengthOpts zbar__cJSON_ParseWithLengthOpts
-#define cJSON_ParseWithOpts zbar__cJSON_ParseWithOpts
-#define cJSON_Print zbar__cJSON_Print
-#define cJSON_PrintBuffered zbar__cJSON_PrintBuffered
-#define cJSON_PrintPreallocated zbar__cJSON_PrintPreallocated
-#define cJSON_PrintUnformatted zbar__cJSON_PrintUnformatted
-#define cJSON_ReplaceItemInArray zbar__cJSON_ReplaceItemInArray
-#define cJSON_ReplaceItemInObject zbar__cJSON_ReplaceItemInObject
-#define cJSON_ReplaceItemInObjectCaseSensitive zbar__cJSON_ReplaceItemInObjectCaseSensitive
-#define cJSON_ReplaceItemViaPointer zbar__cJSON_ReplaceItemViaPointer
-#define cJSON_SetNumberHelper zbar__cJSON_SetNumberHelper
-#define cJSON_SetValuestring zbar__cJSON_SetValuestring
-#define cJSON_Version zbar__cJSON_Version
-#define cJSON_free zbar__cJSON_free
-#define cJSON_malloc zbar__cJSON_malloc
+#define cJSON_Duplicate_rec tupl__cJSON_Duplicate_rec
+#define cJSON_GetArrayItem tupl__cJSON_GetArrayItem
+#define cJSON_GetArraySize tupl__cJSON_GetArraySize
+#define cJSON_GetErrorPtr tupl__cJSON_GetErrorPtr
+#define cJSON_GetNumberValue tupl__cJSON_GetNumberValue
+#define cJSON_GetObjectItem tupl__cJSON_GetObjectItem
+#define cJSON_GetObjectItemCaseSensitive tupl__cJSON_GetObjectItemCaseSensitive
+#define cJSON_GetStringValue tupl__cJSON_GetStringValue
+#define cJSON_HasObjectItem tupl__cJSON_HasObjectItem
+#define cJSON_InitHooks tupl__cJSON_InitHooks
+#define cJSON_InsertItemInArray tupl__cJSON_InsertItemInArray
+#define cJSON_IsArray tupl__cJSON_IsArray
+#define cJSON_IsBool tupl__cJSON_IsBool
+#define cJSON_IsFalse tupl__cJSON_IsFalse
+#define cJSON_IsInvalid tupl__cJSON_IsInvalid
+#define cJSON_IsNull tupl__cJSON_IsNull
+#define cJSON_IsNumber tupl__cJSON_IsNumber
+#define cJSON_IsObject tupl__cJSON_IsObject
+#define cJSON_IsRaw tupl__cJSON_IsRaw
+#define cJSON_IsString tupl__cJSON_IsString
+#define cJSON_IsTrue tupl__cJSON_IsTrue
+#define cJSON_Minify tupl__cJSON_Minify
+#define cJSON_Parse tupl__cJSON_Parse
+#define cJSON_ParseWithLength tupl__cJSON_ParseWithLength
+#define cJSON_ParseWithLengthOpts tupl__cJSON_ParseWithLengthOpts
+#define cJSON_ParseWithOpts tupl__cJSON_ParseWithOpts
+#define cJSON_Print tupl__cJSON_Print
+#define cJSON_PrintBuffered tupl__cJSON_PrintBuffered
+#define cJSON_PrintPreallocated tupl__cJSON_PrintPreallocated
+#define cJSON_PrintUnformatted tupl__cJSON_PrintUnformatted
+#define cJSON_ReplaceItemInArray tupl__cJSON_ReplaceItemInArray
+#define cJSON_ReplaceItemInObject tupl__cJSON_ReplaceItemInObject
+#define cJSON_ReplaceItemInObjectCaseSensitive tupl__cJSON_ReplaceItemInObjectCaseSensitive
+#define cJSON_ReplaceItemViaPointer tupl__cJSON_ReplaceItemViaPointer
+#define cJSON_SetNumberHelper tupl__cJSON_SetNumberHelper
+#define cJSON_SetValuestring tupl__cJSON_SetValuestring
+#define cJSON_Version tupl__cJSON_Version
+#define cJSON_free tupl__cJSON_free
+#define cJSON_malloc tupl__cJSON_malloc
 
 #endif

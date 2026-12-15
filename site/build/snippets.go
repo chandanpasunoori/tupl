@@ -26,7 +26,7 @@ var snippets = []snippet{
 	{"node", "js", "Node.js", "sdk/ts/examples/quickstart.cjs", "", "", "CommonJS, against a server: node examples/quickstart.cjs"},
 	{"python", "python", "Python", "sdk/python/examples/quickstart.py", "", "", "against a server: uv run python examples/quickstart.py"},
 	{"rust", "rust", "Rust", "sdk/rust/examples/quickstart.rs", "", "", "against a server: cargo run --example quickstart"},
-	{"java", "java", "Java", "sdk/java/src/test/java/com/example/zbar/examples/Quickstart.java", "", "", "against a server: the tests run it"},
+	{"java", "java", "Java", "sdk/java/src/test/java/io/github/chandanpasunoori/tupl/examples/Quickstart.java", "", "", "against a server: the tests run it"},
 	{"c", "c", "C", "sdk/c/examples/quickstart.c", "", "", "against a server: make examples"},
 	{"cpp", "cpp", "C++", "sdk/cpp/examples/quickstart.cpp", "", "", "against a server: make examples"},
 	{"zig", "zig", "Zig", "sdk/zig/examples/quickstart.zig", "", "", "against a server: make examples"},

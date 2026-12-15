@@ -1,4 +1,4 @@
-// Package datastore defines how zbar stores relationships and schemas. Every
+// Package datastore defines how tupl stores relationships and schemas. Every
 // backend passes datastore/conformance unchanged; docs/datastore.md has the
 // contract.
 package datastore
@@ -10,7 +10,7 @@ import (
 	"iter"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // Revision identifies a committed state of the store. Revision 0 is the empty

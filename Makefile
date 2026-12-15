@@ -10,7 +10,7 @@ fuzz:  ; go test ./schema -run='^$$' -fuzz=FuzzParseFormat -fuzztime=30s && go t
 mutants: ; ./scripts/mutants.sh
 
 # Protos: buf is the installed binary; the Go plugins are tool directives in go.mod.
-GEN_CHECK := $(or $(TMPDIR),/tmp)/zbar-gen-check
+GEN_CHECK := $(or $(TMPDIR),/tmp)/tupl-gen-check
 generate:  ; buf generate
 # Regenerates into a scratch directory (buf's clean option empties it first)
 # and fails if the committed code differs.
@@ -20,10 +20,10 @@ gen-check: ; buf generate -o $(GEN_CHECK) && diff -r gen $(GEN_CHECK)/gen
 # non-default port, no TCP listener, never a system service. Its ICU en-US
 # collation sorts differently from byte order, so code that forgets
 # COLLATE "C" on keys fails the tests.
-PG_DIR  := $(or $(TMPDIR),/tmp)/zbar-pg-icu
+PG_DIR  := $(or $(TMPDIR),/tmp)/tupl-pg-icu
 PG_PORT := 54329
-PG_DSN  := host=$(PG_DIR) port=$(PG_PORT) user=zbar dbname=postgres sslmode=disable
-pg-start: ; @test -f $(PG_DIR)/PG_VERSION || initdb -D $(PG_DIR) -A trust -U zbar --locale-provider=icu --icu-locale=en-US --locale=C.UTF-8 >/dev/null && \
+PG_DSN  := host=$(PG_DIR) port=$(PG_PORT) user=tupl dbname=postgres sslmode=disable
+pg-start: ; @test -f $(PG_DIR)/PG_VERSION || initdb -D $(PG_DIR) -A trust -U tupl --locale-provider=icu --icu-locale=en-US --locale=C.UTF-8 >/dev/null && \
 	(pg_ctl -D $(PG_DIR) status >/dev/null 2>&1 || pg_ctl -D $(PG_DIR) -l $(PG_DIR)/server.log -w \
 	-o "-p $(PG_PORT) -k $(PG_DIR) -c listen_addresses=''" start >/dev/null)
 pg-stop: ; @! pg_ctl -D $(PG_DIR) status >/dev/null 2>&1 || pg_ctl -D $(PG_DIR) -m fast -w stop >/dev/null
@@ -39,22 +39,22 @@ dbs-start: pg-start mongo-start redis-start
 dbs-stop:  ; @$(MAKE) -s pg-stop; ./scripts/testdb.sh mongo-stop; ./scripts/testdb.sh redis-stop
 
 # The SDK conformance cases (sdk/conformance/cases) run against a real
-# `zbar serve`, which the helper starts for each case. Runners find the
-# helper in ZBAR_TESTSERVER; it finds zbar next to itself.
-SDK_BIN := $(or $(TMPDIR),/tmp)/zbar-sdk-bin
-sdk-bin: ; go build -o $(SDK_BIN)/zbar ./cmd/zbar && go build -o $(SDK_BIN)/zbar-testserver ./sdk/conformance/testserver
+# `tupl serve`, which the helper starts for each case. Runners find the
+# helper in TUPL_TESTSERVER; it finds tupl next to itself.
+SDK_BIN := $(or $(TMPDIR),/tmp)/tupl-sdk-bin
+sdk-bin: ; go build -o $(SDK_BIN)/tupl ./cmd/tupl && go build -o $(SDK_BIN)/tupl-testserver ./sdk/conformance/testserver
 # Every SDK's gate and conformance runner: the Go client against the server
 # and the embedded engine, then TypeScript, Python, Rust, Java, C, C++ and Zig.
-sdk-check: sdk-bin ; ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver go test -count=1 -run Conformance ./client . && \
-	ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver $(MAKE) -s sdk-ts && \
-	ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver $(MAKE) -s sdk-python && \
-	ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver $(MAKE) -s sdk-rust && \
-	ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver $(MAKE) -s sdk-java && \
-	ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver $(MAKE) -s sdk-c && \
-	ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver $(MAKE) -s sdk-cpp && \
-	ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver $(MAKE) -s sdk-zig
+sdk-check: sdk-bin ; TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver go test -count=1 -run Conformance ./client . && \
+	TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver $(MAKE) -s sdk-ts && \
+	TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver $(MAKE) -s sdk-python && \
+	TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver $(MAKE) -s sdk-rust && \
+	TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver $(MAKE) -s sdk-java && \
+	TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver $(MAKE) -s sdk-c && \
+	TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver $(MAKE) -s sdk-cpp && \
+	TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver $(MAKE) -s sdk-zig
 # C: the system libcurl and the vendored cJSON (checked against upstream's
-# hashes, its functions renamed zbar__cJSON_*); the tests under ASan and
+# hashes, its functions renamed tupl__cJSON_*); the tests under ASan and
 # UBSan, under TSan, under leaks, the exported names, the shared cases, the
 # quickstart, and 30s of libFuzzer from Homebrew LLVM. See sdk/c/README.md.
 sdk-c: ; $(MAKE) -s -C sdk/c check
@@ -66,11 +66,11 @@ sdk-cpp: ; $(MAKE) -s -C sdk/cpp check
 # (run as a plain process), under leaks, the shared cases and the
 # quickstart. See sdk/zig/README.md.
 sdk-zig: ; $(MAKE) -s -C sdk/zig check
-# Java: release 21, built with the JDK below (make ZBAR_JAVA_HOME=... to use
+# Java: release 21, built with the JDK below (make TUPL_JAVA_HOME=... to use
 # another); dependencies from Maven Central only (settings.xml), checked
 # strictly against their checksums (-C); javac's lint as errors.
-ZBAR_JAVA_HOME ?= /opt/homebrew/opt/openjdk@21
-sdk-java: ; cd sdk/java && JAVA_HOME=$(ZBAR_JAVA_HOME) mvn -B -q -C -s settings.xml verify
+TUPL_JAVA_HOME ?= /opt/homebrew/opt/openjdk@21
+sdk-java: ; cd sdk/java && JAVA_HOME=$(TUPL_JAVA_HOME) mvn -B -q -C -s settings.xml verify
 # Rust: the locked dependencies; formatting, clippy with warnings as errors,
 # the library without its default features, then every test with every
 # feature (the tests use both clients).
@@ -94,9 +94,9 @@ sdk-python-test: ; cd sdk/python && $(PY_ENV) UV_PROJECT_ENVIRONMENT=.venv-3.12 
 sdk-ts: ; cd sdk/ts && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && $(MAKE) -s -C ../.. sdk-ts-test
 sdk-ts-test: ; cd sdk/ts && npm run -s build && npm run -s check && npm test
 
-# Database tests skip only when their ZBAR_TEST_* variable is unset; check
+# Database tests skip only when their TUPL_TEST_* variable is unset; check
 # starts every server and sets them all.
-TEST_ENV = ZBAR_TEST_POSTGRES="$(PG_DSN)" ZBAR_TEST_MONGO="$$(./scripts/testdb.sh mongo-uri)" ZBAR_TEST_REDIS="$$(./scripts/testdb.sh redis-url)" ZBAR_TESTSERVER=$(SDK_BIN)/zbar-testserver
+TEST_ENV = TUPL_TEST_POSTGRES="$(PG_DSN)" TUPL_TEST_MONGO="$$(./scripts/testdb.sh mongo-uri)" TUPL_TEST_REDIS="$$(./scripts/testdb.sh redis-url)" TUPL_TESTSERVER=$(SDK_BIN)/tupl-testserver
 test-all: dbs-start sdk-bin ; $(TEST_ENV) go test -count=1 -race ./...; s=$$?; $(MAKE) -s dbs-stop; exit $$s
 
 # The website, written to site/dist and published nowhere: the TypeScript,
@@ -105,17 +105,17 @@ test-all: dbs-start sdk-bin ; $(TEST_ENV) go test -count=1 -race ./...; s=$$?; $
 # files the tests run, and the playground's engine built to WebAssembly with
 # this Go. The build fails on a broken link, a missing snippet source, an
 # asset from elsewhere, or inline script or style. It also builds the
-# standalone playground, as zbar serves it, in internal/playground/dist.
+# standalone playground, as tupl serves it, in internal/playground/dist.
 site: ; cd site && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npx tsc -p tsconfig.json && cd .. && go run ./site/build -playground internal/playground/dist
-# bin/zbar with the playground in it (the playground build tag); a plain go
+# bin/tupl with the playground in it (the playground build tag); a plain go
 # build or go install has none, and says so when asked for it.
-zbar: site ; go build -tags playground -o bin/zbar ./cmd/zbar
+tupl: site ; go build -tags playground -o bin/tupl ./cmd/tupl
 # The site's Go tests, the packages that serve the playground built with it,
 # the engine's JavaScript API under Node, and the pages in the installed
-# Chrome, from a static server and from bin/zbar: headless, with a
+# Chrome, from a static server and from bin/tupl: headless, with a
 # throwaway profile, failing on any request to anywhere but the local server.
-site-check: zbar ; go test -count=1 ./site/... && go test -count=1 -tags playground ./internal/playground ./server ./cmd/zbar && \
-	ZBAR_BIN=$(CURDIR)/bin/zbar node --test site/test/engine.test.mjs site/test/e2e.test.mjs
+site-check: tupl ; go test -count=1 ./site/... && go test -count=1 -tags playground ./internal/playground ./server ./cmd/tupl && \
+	TUPL_BIN=$(CURDIR)/bin/tupl node --test site/test/engine.test.mjs site/test/e2e.test.mjs
 
 # Benchmarks at the target size on every datastore (scripts/bench), with
 # throwaway databases. The report goes to stdout; docs/benchmarks.md holds
@@ -124,4 +124,4 @@ bench: dbs-start ; $(TEST_ENV) go run ./scripts/bench -lookups 20; s=$$?; $(MAKE
 
 check: ; go mod tidy -diff && golangci-lint fmt --diff ./... && go vet ./... && golangci-lint run ./... && buf lint && $(MAKE) -s breaking && $(MAKE) -s gen-check && go build ./... && $(MAKE) -s test-all && $(MAKE) -s sdk-check && $(MAKE) -s site-check
 
-.PHONY: bench site zbar site-check sdk-bin sdk-check sdk-c sdk-cpp sdk-zig sdk-ts sdk-ts-test sdk-python sdk-python-test sdk-rust sdk-rust-test sdk-java breaking fmt tidy lint build test test-all fuzz mutants generate gen-check check pg-start pg-stop pg-dsn mongo-start mongo-stop redis-start redis-stop dbs-start dbs-stop
+.PHONY: bench site tupl site-check sdk-bin sdk-check sdk-c sdk-cpp sdk-zig sdk-ts sdk-ts-test sdk-python sdk-python-test sdk-rust sdk-rust-test sdk-java breaking fmt tidy lint build test test-all fuzz mutants generate gen-check check pg-start pg-stop pg-dsn mongo-start mongo-stop redis-start redis-stop dbs-start dbs-stop

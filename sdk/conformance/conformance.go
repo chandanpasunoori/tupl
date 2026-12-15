@@ -1,5 +1,5 @@
 // Package conformance runs the SDK conformance cases, the JSON files in
-// cases/, against an implementation of zbar.API. Every SDK runs the same
+// cases/, against an implementation of tupl.API. Every SDK runs the same
 // files; this is the Go runner, used for the client package against a real
 // server and for the embedded engine. See README.md for the format.
 package conformance
@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 //go:embed cases/*.json
@@ -34,7 +34,7 @@ type Case struct {
 	Name string `json:"name"`
 	// Skip names the runners that can't run the case, with why.
 	Skip map[string]string `json:"skip"`
-	// Server holds flags for zbar serve, such as "max-page-size": 2.
+	// Server holds flags for tupl serve, such as "max-page-size": 2.
 	Server map[string]int `json:"server"`
 	// Limits are evaluation limits, max-depth and max-work, that every
 	// runner applies: to a server as flags, to the engine with WithLimits.
@@ -145,10 +145,10 @@ var tokenOps = map[string]bool{"grant": true, "revoke": true, "write": true, "wr
 var codes = map[string]bool{}
 
 func init() {
-	for _, c := range []zbar.Code{zbar.CodeCanceled, zbar.CodeUnknown, zbar.CodeInvalidArgument, zbar.CodeDeadlineExceeded,
-		zbar.CodeNotFound, zbar.CodeAlreadyExists, zbar.CodePermissionDenied, zbar.CodeResourceExhausted,
-		zbar.CodeFailedPrecondition, zbar.CodeAborted, zbar.CodeUnimplemented, zbar.CodeInternal, zbar.CodeUnavailable,
-		zbar.CodeUnauthenticated} {
+	for _, c := range []tupl.Code{tupl.CodeCanceled, tupl.CodeUnknown, tupl.CodeInvalidArgument, tupl.CodeDeadlineExceeded,
+		tupl.CodeNotFound, tupl.CodeAlreadyExists, tupl.CodePermissionDenied, tupl.CodeResourceExhausted,
+		tupl.CodeFailedPrecondition, tupl.CodeAborted, tupl.CodeUnimplemented, tupl.CodeInternal, tupl.CodeUnavailable,
+		tupl.CodeUnauthenticated} {
 		codes[string(c)] = true
 	}
 }
@@ -189,7 +189,7 @@ type Target struct {
 	Name string
 	// Open starts a fresh, empty store for c. It returns the API as each
 	// key sees it, with page size n (0 for the default).
-	Open func(t *testing.T, c Case) func(key string, n int) zbar.API
+	Open func(t *testing.T, c Case) func(key string, n int) tupl.API
 }
 
 // Run runs every case against target, each in its own subtest.
@@ -203,7 +203,7 @@ func Run(t *testing.T, target Target) {
 			if why := c.Skip[target.Name]; why != "" {
 				t.Skip(why)
 			}
-			r := &run{t: t, c: c, api: target.Open(t, c), tokens: map[string]zbar.Token{}}
+			r := &run{t: t, c: c, api: target.Open(t, c), tokens: map[string]tupl.Token{}}
 			r.setup()
 			for i, s := range c.Steps {
 				r.step(i, s)
@@ -215,8 +215,8 @@ func Run(t *testing.T, target Target) {
 type run struct {
 	t      *testing.T
 	c      Case
-	api    func(key string, n int) zbar.API
-	tokens map[string]zbar.Token
+	api    func(key string, n int) tupl.API
+	tokens map[string]tupl.Token
 }
 
 func (r *run) setup() {
@@ -245,15 +245,15 @@ func (r *run) setup() {
 // here apart from the code's own table so a wrong mapping fails.
 var sentinels = map[string]error{
 	"invalid":              datastore.ErrInvalid,
-	"bad_token":            zbar.ErrBadToken,
+	"bad_token":            tupl.ErrBadToken,
 	"already_exists":       datastore.ErrAlreadyExists,
 	"schema_changed":       datastore.ErrSchemaChanged,
 	"precondition":         datastore.ErrPrecondition,
 	"too_many":             datastore.ErrTooMany,
 	"revision_unavailable": datastore.ErrRevisionUnavailable,
-	"future_token":         zbar.ErrFutureToken,
-	"no_schema":            zbar.ErrNoSchema,
-	"orphans":              zbar.ErrOrphans,
+	"future_token":         tupl.ErrFutureToken,
+	"no_schema":            tupl.ErrNoSchema,
+	"orphans":              tupl.ErrOrphans,
 	"cycle":                eval.ErrCycle,
 	"max_depth":            eval.ErrMaxDepth,
 	"max_work":             eval.ErrMaxWork,
@@ -282,12 +282,12 @@ func (r *run) step(i int, s Step) {
 		switch {
 		case err == nil:
 			t.Fatalf("%s: succeeded with %v; want error %s", where, got, s.Error)
-		case string(zbar.CodeOf(err)) != s.Error:
-			t.Fatalf("%s: error %v has code %s; want %s", where, err, zbar.CodeOf(err), s.Error)
+		case string(tupl.CodeOf(err)) != s.Error:
+			t.Fatalf("%s: error %v has code %s; want %s", where, err, tupl.CodeOf(err), s.Error)
 		}
 		if s.Reason != "" {
-			if sentinel := sentinels[s.Reason]; zbar.ReasonOf(err) != s.Reason || !errors.Is(err, sentinel) {
-				t.Fatalf("%s: error %v has reason %q; want %q, matching %v", where, err, zbar.ReasonOf(err), s.Reason, sentinels[s.Reason])
+			if sentinel := sentinels[s.Reason]; tupl.ReasonOf(err) != s.Reason || !errors.Is(err, sentinel) {
+				t.Fatalf("%s: error %v has reason %q; want %q, matching %v", where, err, tupl.ReasonOf(err), s.Reason, sentinels[s.Reason])
 			}
 		}
 		return
@@ -317,31 +317,31 @@ func (r *run) step(i int, s Step) {
 	}
 }
 
-func (r *run) consistency(s string) (zbar.Consistency, error) {
+func (r *run) consistency(s string) (tupl.Consistency, error) {
 	mode, tok, _ := strings.Cut(s, ":")
 	if name, ok := strings.CutPrefix(tok, "$"); ok {
 		saved, ok := r.tokens[name]
 		if !ok {
-			return zbar.Consistency{}, fmt.Errorf("no token saved as %q", name)
+			return tupl.Consistency{}, fmt.Errorf("no token saved as %q", name)
 		}
 		tok = string(saved)
 	}
 	switch mode {
 	case "", "full":
-		return zbar.Full(), nil
+		return tupl.Full(), nil
 	case "latest":
-		return zbar.Latest(), nil
+		return tupl.Latest(), nil
 	case "at_least":
-		return zbar.AtLeast(zbar.Token(tok)), nil
+		return tupl.AtLeast(tupl.Token(tok)), nil
 	case "exact":
-		return zbar.Exact(zbar.Token(tok)), nil
+		return tupl.Exact(tupl.Token(tok)), nil
 	}
-	return zbar.Consistency{}, fmt.Errorf("unknown consistency %q", s)
+	return tupl.Consistency{}, fmt.Errorf("unknown consistency %q", s)
 }
 
 // call makes the step's call. It returns what to compare with want, and the
 // token to save.
-func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, error) {
+func (r *run) call(ctx context.Context, api tupl.API, s Step) (any, tupl.Token, error) {
 	switch s.Op {
 	case "check":
 		c, err := checkOf(Check{s.Resource, s.Permission, s.Subject})
@@ -351,7 +351,7 @@ func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, 
 		ok, err := api.Check(ctx, c)
 		return ok, "", err
 	case "check_all":
-		var cs []zbar.CheckRequest
+		var cs []tupl.CheckRequest
 		for _, x := range s.Checks {
 			c, err := checkOf(x)
 			if err != nil {
@@ -371,8 +371,8 @@ func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, 
 			return nil, "", err
 		}
 		found := map[string]bool{}
-		var walk func(*zbar.Explanation)
-		walk = func(e *zbar.Explanation) {
+		var walk func(*tupl.Explanation)
+		walk = func(e *tupl.Explanation) {
 			if e == nil {
 				return
 			}
@@ -402,11 +402,11 @@ func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, 
 		tok, err := api.Revoke(ctx, rels...)
 		return nil, tok, err
 	case "write":
-		var ops []zbar.WriteOp
+		var ops []tupl.WriteOp
 		for _, u := range []struct {
 			rels []string
-			op   func(...zbar.Relationship) zbar.WriteOp
-		}{{s.Touch, zbar.Touch}, {s.Create, zbar.Create}, {s.Delete, zbar.Delete}} {
+			op   func(...tupl.Relationship) tupl.WriteOp
+		}{{s.Touch, tupl.Touch}, {s.Create, tupl.Create}, {s.Delete, tupl.Delete}} {
 			if len(u.rels) == 0 {
 				continue
 			}
@@ -418,8 +418,8 @@ func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, 
 		}
 		for _, c := range []struct {
 			fs []Filter
-			op func(zbar.Filter) zbar.WriteOp
-		}{{s.Require, zbar.Require}, {s.Forbid, zbar.Forbid}, {s.Ensure, zbar.Ensure}, {s.EnsureNone, zbar.EnsureNone}} {
+			op func(tupl.Filter) tupl.WriteOp
+		}{{s.Require, tupl.Require}, {s.Forbid, tupl.Forbid}, {s.Ensure, tupl.Ensure}, {s.EnsureNone, tupl.EnsureNone}} {
 			for _, f := range c.fs {
 				ops = append(ops, c.op(f.filter()))
 			}
@@ -436,15 +436,15 @@ func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, 
 		if err != nil {
 			return nil, "", err
 		}
-		l := zbar.Subject(sub).Can(s.Permission).All(s.ResourceType)
+		l := tupl.Subject(sub).Can(s.Permission).All(s.ResourceType)
 		return collect(api.Lookup(ctx, l), func(id string) string { return id })
 	case "lookup_subjects":
 		res, err := tuple.ParseObject(s.Resource)
 		if err != nil {
 			return nil, "", err
 		}
-		l := zbar.Subjects(s.SubjectType).Can(s.Permission).On(res.Type, res.ID)
-		return collect(api.LookupSubjects(ctx, l), zbar.Subject.String)
+		l := tupl.Subjects(s.SubjectType).Can(s.Permission).On(res.Type, res.ID)
+		return collect(api.LookupSubjects(ctx, l), tupl.Subject.String)
 	case "expand":
 		res, err := tuple.ParseObject(s.Resource)
 		if err != nil {
@@ -455,8 +455,8 @@ func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, 
 			return nil, "", err
 		}
 		found := map[string]bool{}
-		var walk func(*zbar.Tree)
-		walk = func(n *zbar.Tree) {
+		var walk func(*tupl.Tree)
+		walk = func(n *tupl.Tree) {
 			for _, sub := range n.Subjects {
 				found[sub.String()] = true
 			}
@@ -470,12 +470,12 @@ func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, 
 		text, tok, err := api.ReadSchema(ctx)
 		return text, tok, err
 	case "write_schema":
-		var opts []zbar.SchemaOption
+		var opts []tupl.SchemaOption
 		if s.Force {
-			opts = append(opts, zbar.Force())
+			opts = append(opts, tupl.Force())
 		}
 		if s.DryRun {
-			opts = append(opts, zbar.DryRun())
+			opts = append(opts, tupl.DryRun())
 		}
 		res, err := api.WriteSchema(ctx, s.Schema, opts...)
 		if err != nil {
@@ -490,7 +490,7 @@ func (r *run) call(ctx context.Context, api zbar.API, s Step) (any, zbar.Token, 
 	return nil, "", fmt.Errorf("unknown op %q in the case file", s.Op)
 }
 
-func collect[T any](seq iter.Seq2[T, error], str func(T) string) (any, zbar.Token, error) {
+func collect[T any](seq iter.Seq2[T, error], str func(T) string) (any, tupl.Token, error) {
 	out := []string{}
 	for v, err := range seq {
 		if err != nil {
@@ -501,20 +501,20 @@ func collect[T any](seq iter.Seq2[T, error], str func(T) string) (any, zbar.Toke
 	return out, "", nil
 }
 
-func checkOf(c Check) (zbar.CheckRequest, error) {
+func checkOf(c Check) (tupl.CheckRequest, error) {
 	res, err := tuple.ParseObject(c.Resource)
 	if err != nil {
-		return zbar.CheckRequest{}, err
+		return tupl.CheckRequest{}, err
 	}
 	sub, err := tuple.ParseSubject(c.Subject)
 	if err != nil {
-		return zbar.CheckRequest{}, err
+		return tupl.CheckRequest{}, err
 	}
-	return zbar.Subject(sub).Can(c.Permission).On(res.Type, res.ID), nil
+	return tupl.Subject(sub).Can(c.Permission).On(res.Type, res.ID), nil
 }
 
-func parseRels(ss []string) ([]zbar.Relationship, error) {
-	out := make([]zbar.Relationship, len(ss))
+func parseRels(ss []string) ([]tupl.Relationship, error) {
+	out := make([]tupl.Relationship, len(ss))
 	for i, s := range ss {
 		r, err := tuple.Parse(s)
 		if err != nil {
@@ -525,8 +525,8 @@ func parseRels(ss []string) ([]zbar.Relationship, error) {
 	return out, nil
 }
 
-func (f Filter) filter() zbar.Filter {
-	out := zbar.Filter{ResourceType: f.ResourceType, ResourceID: f.ResourceID, Relation: f.Relation}
+func (f Filter) filter() tupl.Filter {
+	out := tupl.Filter{ResourceType: f.ResourceType, ResourceID: f.ResourceID, Relation: f.Relation}
 	if s := f.Subject; s != nil {
 		out.Subject = &datastore.SubjectFilter{Type: s.Type, ID: s.ID, Relation: s.Relation, NonWildcard: s.NonWildcard}
 	}

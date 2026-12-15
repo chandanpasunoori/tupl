@@ -5,7 +5,7 @@ import { inspect, format } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Client, ZbarError, full, match, op, user } from "../dist/esm/index.js";
+import { Client, TuplError, full, match, op, user } from "../dist/esm/index.js";
 
 interface Reply {
   status?: number;
@@ -46,10 +46,10 @@ async function fake(t: { after(fn: () => void): void }, reply: (n: number, path:
   return f;
 }
 
-const key = "zbar_THISKEYMUSTNEVERBEPRINTED";
+const key = "tupl_THISKEYMUSTNEVERBEPRINTED";
 const aliceEdits = user("alice").can("edit").on("document", "readme");
 const unavailable: Reply = { status: 503, body: { code: "unavailable", message: "down" } };
-const aborted: Reply = { status: 409, body: { code: "aborted", message: "schema changed" }, headers: { "Zbar-Error-Reason": "schema_changed" } };
+const aborted: Reply = { status: 409, body: { code: "aborted", message: "schema changed" }, headers: { "Tupl-Error-Reason": "schema_changed" } };
 
 function client(url: string, extra: Record<string, unknown> = {}): Client {
   return new Client({ url, key, retryBackoffMs: 1, ...extra });
@@ -106,7 +106,7 @@ test("the key is never printed", async (t) => {
     }
   }
   for (const e of errors) {
-    assert.ok(e instanceof ZbarError, `${e}`);
+    assert.ok(e instanceof TuplError, `${e}`);
     printed.push(String(e), e.stack ?? "", inspect(e, { showHidden: true, depth: Infinity }), JSON.stringify(e), format("%o", e));
   }
   for (const p of printed) assert.ok(!p.includes("THISKEY"), `the key is printed: ${p}`);
@@ -180,7 +180,7 @@ test("a retry never waits past the deadline", async (t) => {
   // a wait slept anyway shows on most but not all of them.
   for (let i = 0; i < 5; i++) {
     const start = Date.now();
-    await assert.rejects(c.check(aliceEdits, { deadline: Date.now() + 100 }), (e: ZbarError) => e.code === "unavailable" || e.code === "deadline_exceeded");
+    await assert.rejects(c.check(aliceEdits, { deadline: Date.now() + 100 }), (e: TuplError) => e.code === "unavailable" || e.code === "deadline_exceeded");
     assert.ok(Date.now() - start < 300, `call ${i} took ${Date.now() - start}ms`);
   }
 });
@@ -188,7 +188,7 @@ test("a retry never waits past the deadline", async (t) => {
 test("every request has a timeout, and the server is told how long is left", async (t) => {
   const f = await fake(t, () => ({ delayMs: 2000, body: {} }));
   const start = Date.now();
-  await assert.rejects(client(f.url, { timeoutMs: 200 }).check(aliceEdits), (e: ZbarError) => e.code === "deadline_exceeded");
+  await assert.rejects(client(f.url, { timeoutMs: 200 }).check(aliceEdits), (e: TuplError) => e.code === "deadline_exceeded");
   assert.ok(Date.now() - start < 1000, `took ${Date.now() - start}ms`);
   assert.equal(f.requests.length, 1, "a deadline isn't retried");
   const ms = Number(f.requests[0]?.headers["connect-timeout-ms"]);
@@ -199,7 +199,7 @@ test("every request has a timeout, and the server is told how long is left", asy
   const def = Number(g.requests[0]?.headers["connect-timeout-ms"]);
   assert.ok(def > 9000 && def <= 10000, `default Connect-Timeout-Ms ${def}`);
 
-  await assert.rejects(client(g.url).check(aliceEdits, { deadline: Date.now() - 1 }), (e: ZbarError) => e.code === "deadline_exceeded");
+  await assert.rejects(client(g.url).check(aliceEdits, { deadline: Date.now() - 1 }), (e: TuplError) => e.code === "deadline_exceeded");
   assert.equal(g.requests.length, 1, "a call past its deadline isn't sent");
 });
 
@@ -234,9 +234,9 @@ test("a very long timeout works", async (t) => {
 test("options that aren't numbers are refused", async (t) => {
   const f = await fake(t, () => ({ body: {} }));
   for (const o of [{ timeoutMs: NaN }, { timeoutMs: 0 }, { timeoutMs: -1 }, { timeoutMs: "10" }, { retryBackoffMs: NaN }, { pageSize: 1.5 }, { pageSize: -1 }]) {
-    assert.throws(() => new Client({ url: f.url, ...(o as object) }), (e: ZbarError) => e.code === "invalid_argument" && e.reason === "invalid", JSON.stringify(o));
+    assert.throws(() => new Client({ url: f.url, ...(o as object) }), (e: TuplError) => e.code === "invalid_argument" && e.reason === "invalid", JSON.stringify(o));
   }
-  await assert.rejects(client(f.url).check(aliceEdits, { deadline: NaN }), (e: ZbarError) => e.code === "invalid_argument");
+  await assert.rejects(client(f.url).check(aliceEdits, { deadline: NaN }), (e: TuplError) => e.code === "invalid_argument");
   assert.equal(f.requests.length, 0);
 });
 
@@ -257,44 +257,44 @@ test("a repeated cursor ends the read", async (t) => {
     err = e;
   }
   assert.deepEqual(got, ["x", "y"]);
-  assert.ok(err instanceof ZbarError && err.code === "internal", String(err));
+  assert.ok(err instanceof TuplError && err.code === "internal", String(err));
   assert.equal(f.requests.length, 3);
 });
 
 // A key holding both ends of the range, 0x21 and 0x7E, is sent as it is.
 test("a key at the edges of the range is sent as it is", async (t) => {
   const f = await fake(t, () => ({ body: {} }));
-  await new Client({ url: f.url, key: "zbar_!x~" }).check(aliceEdits);
-  assert.equal(f.requests[0]?.headers.authorization, "Bearer zbar_!x~");
+  await new Client({ url: f.url, key: "tupl_!x~" }).check(aliceEdits);
+  assert.equal(f.requests[0]?.headers.authorization, "Bearer tupl_!x~");
 });
 
 // A trailing slash is trimmed, not doubled before the path.
 test("a trailing slash is trimmed", async (t) => {
   const f = await fake(t, () => ({ body: {} }));
   await client(f.url + "/").check(aliceEdits);
-  assert.equal(f.requests[0]?.path, "/zbar.v1.PermissionsService/Check");
+  assert.equal(f.requests[0]?.path, "/tupl.v1.PermissionsService/Check");
 });
 
 test("a canceled call is canceled", async (t) => {
   const f = await fake(t, () => ({ delayMs: 2000, body: {} }));
   const ctl = new AbortController();
   setTimeout(() => ctl.abort(), 50);
-  await assert.rejects(client(f.url).check(aliceEdits, { signal: ctl.signal }), (e: ZbarError) => e.code === "canceled");
+  await assert.rejects(client(f.url).check(aliceEdits, { signal: ctl.signal }), (e: TuplError) => e.code === "canceled");
 });
 
 test("user agent", async (t) => {
   const f = await fake(t, () => ({ body: {} }));
   await client(f.url).check(aliceEdits);
-  assert.equal(f.requests[0]?.headers["user-agent"], "zbar-js/0.0.0");
+  assert.equal(f.requests[0]?.headers["user-agent"], "tupl-js/0.0.0");
 });
 
 test("errors carry the code, reason and request id", async (t) => {
   const f = await fake(t, () => ({
     status: 400,
     body: { code: "failed_precondition", message: "no schema" },
-    headers: { "Zbar-Error-Reason": "no_schema", "Zbar-Request-Id": "R1" },
+    headers: { "Tupl-Error-Reason": "no_schema", "Tupl-Request-Id": "R1" },
   }));
-  await assert.rejects(client(f.url).check(aliceEdits), (e: ZbarError) => {
+  await assert.rejects(client(f.url).check(aliceEdits), (e: TuplError) => {
     assert.equal(e.code, "failed_precondition");
     assert.equal(e.reason, "no_schema");
     assert.equal(e.requestId, "R1");
@@ -302,12 +302,12 @@ test("errors carry the code, reason and request id", async (t) => {
     return true;
   });
   const g = await fake(t, () => ({ body: { results: [{ result: "RESULT_NO_PERMISSION", error: { code: "invalid_argument", message: "bad", reason: "invalid" } }] } }));
-  await assert.rejects(client(g.url).checkAll([aliceEdits]), (e: ZbarError) => e.code === "invalid_argument" && e.reason === "invalid");
+  await assert.rejects(client(g.url).checkAll([aliceEdits]), (e: TuplError) => e.code === "invalid_argument" && e.reason === "invalid");
 });
 
 test("a reply with fewer results than checks is an error", async (t) => {
   const f = await fake(t, () => ({ body: { results: [{ result: "RESULT_HAS_PERMISSION" }] } }));
-  await assert.rejects(client(f.url).checkAll([aliceEdits, aliceEdits]), (e: ZbarError) => e.code === "internal");
+  await assert.rejects(client(f.url).checkAll([aliceEdits, aliceEdits]), (e: TuplError) => e.code === "internal");
 });
 
 test("the CommonJS build loads and works", async (t) => {

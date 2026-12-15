@@ -1,0 +1,168 @@
+syntax = "proto3";
+
+package tupl.v1;
+
+import "tupl/v1/core.proto";
+
+option go_package = "github.com/chandanpasunoori/tupl/gen/tupl/v1;tuplv1";
+
+// Checks, expansions and lookups.
+service PermissionsService {
+  rpc Check(CheckRequest) returns (CheckResponse);
+  rpc BulkCheck(BulkCheckRequest) returns (BulkCheckResponse);
+  rpc Expand(ExpandRequest) returns (ExpandResponse);
+  rpc LookupResources(LookupResourcesRequest) returns (LookupResourcesResponse);
+  rpc LookupSubjects(LookupSubjectsRequest) returns (LookupSubjectsResponse);
+}
+
+// The answer to a check. A client must treat anything except
+// RESULT_HAS_PERMISSION as a denial: RESULT_UNSPECIFIED, a value it doesn't
+// know, a missing field and any error.
+enum Result {
+  RESULT_UNSPECIFIED = 0;
+  RESULT_NO_PERMISSION = 1;
+  RESULT_HAS_PERMISSION = 2;
+  // Depends on caveat context. Caveats are not supported yet.
+  RESULT_CONDITIONAL = 3;
+}
+
+message CheckRequest {
+  Consistency consistency = 1;
+  ObjectRef resource = 2;
+  // A permission or a relation.
+  string permission = 3;
+  // Not a wildcard. May be a subject set.
+  SubjectRef subject = 4;
+  // Return why the check was decided.
+  bool explain = 5;
+  // The decision of another system for the same question, such as the one
+  // tupl replaces. When it is set, the server compares its own answer with
+  // it, counts the outcome, and logs every disagreement. It changes nothing
+  // in the answer.
+  optional bool legacy_allowed = 6;
+}
+
+message CheckResponse {
+  Result result = 1;
+  // True exactly when result is RESULT_HAS_PERMISSION.
+  bool allowed = 2;
+  // The revision the check read at.
+  string checked_at = 3;
+  Explanation explanation = 4;
+}
+
+// How a check was decided: for an allowed check, the relationships that grant
+// access; for a denied one, where each path stopped.
+message Explanation {
+  // permission, relation, union, intersection, exclusion, arrow, nil,
+  // relationship, wildcard, self, cycle or fixpoint.
+  string kind = 1;
+  bool allowed = 2;
+  ObjectRef object = 3;
+  string relation = 4;
+  string expr = 5;
+  // The canonical form of a relationship, for relationship and wildcard nodes.
+  string relationship = 6;
+  string note = 7;
+  repeated Explanation children = 8;
+  // Children not listed.
+  int32 more = 9;
+}
+
+message BulkCheckRequest {
+  Consistency consistency = 1;
+  repeated BulkCheckItem items = 2;
+}
+
+message BulkCheckItem {
+  ObjectRef resource = 1;
+  string permission = 2;
+  SubjectRef subject = 3;
+  // As in CheckRequest.
+  optional bool legacy_allowed = 4;
+}
+
+message BulkCheckResponse {
+  // One per item, in order.
+  repeated BulkCheckResult results = 1;
+  string checked_at = 2;
+}
+
+message BulkCheckResult {
+  Result result = 1;
+  bool allowed = 2;
+  // Set when this item failed; the result is then a denial.
+  ItemError error = 3;
+}
+
+message ItemError {
+  // A Connect error code, such as invalid_argument.
+  string code = 1;
+  string message = 2;
+  // Which error it is when a code covers several, as the Tupl-Error-Reason
+  // header says for a whole request.
+  string reason = 3;
+}
+
+message ExpandRequest {
+  Consistency consistency = 1;
+  ObjectRef resource = 2;
+  string relation = 3;
+}
+
+message ExpandResponse {
+  PermissionTree tree = 1;
+  string read_at = 2;
+}
+
+// The expansion of a relation or permission. A relation is a leaf with its
+// stored subjects; a permission has one child, its expression; operators have
+// their operands; an arrow has one child per object it reaches.
+message PermissionTree {
+  // relation, permission, union, intersection, exclusion, arrow, nil or cycle.
+  string kind = 1;
+  ObjectRef object = 2;
+  string relation = 3;
+  string expr = 4;
+  repeated SubjectRef subjects = 5;
+  repeated PermissionTree children = 6;
+}
+
+// Lookups check every candidate the store mentions; they are correct, not
+// yet tuned for large stores. A page may come back empty only at the end.
+message LookupResourcesRequest {
+  Consistency consistency = 1;
+  string resource_type = 2;
+  string permission = 3;
+  SubjectRef subject = 4;
+  // At most the server's maximum page size; 0 means that maximum.
+  int32 limit = 5;
+  // The next_cursor of the previous page.
+  string cursor = 6;
+}
+
+message LookupResourcesResponse {
+  repeated string resource_ids = 1;
+  // Empty on the last page. Pass it back with the same request otherwise.
+  string next_cursor = 2;
+  string read_at = 3;
+}
+
+message LookupSubjectsRequest {
+  Consistency consistency = 1;
+  ObjectRef resource = 2;
+  string permission = 3;
+  string subject_type = 4;
+  int32 limit = 5;
+  string cursor = 6;
+}
+
+// Subjects the store mentions that have the permission. Subjects it never
+// mentions, such as users created later, all get the same answer, given by
+// everyone_else: true when a wildcard grants the permission.
+message LookupSubjectsResponse {
+  repeated string subject_ids = 1;
+  string next_cursor = 2;
+  string read_at = 3;
+  bool everyone_else = 4;
+}

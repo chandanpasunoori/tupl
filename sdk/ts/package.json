@@ -1,8 +1,8 @@
 {
-  "name": "zbar",
+  "name": "tupl-client",
   "version": "0.0.0",
   "private": true,
-  "description": "TypeScript and JavaScript client for zbar, a relationship-based access control server",
+  "description": "TypeScript and JavaScript client for tupl, a relationship-based access control server",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/cjs/index.js",

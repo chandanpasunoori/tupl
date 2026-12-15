@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore"
-	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore"
+	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
 )
 
 // feed follows the store's changes. seen is the newest revision delivered
@@ -118,7 +118,7 @@ func (f *feed) current(ctx context.Context) (datastore.Revision, error) {
 }
 
 // resolve picks the revision a read uses.
-func (s *Server) resolve(ctx context.Context, c *zbarv1.Consistency) (datastore.Revision, error) {
+func (s *Server) resolve(ctx context.Context, c *tuplv1.Consistency) (datastore.Revision, error) {
 	checkToken := func(tok string) (datastore.Revision, error) {
 		rev, err := s.tokens.decode(tok)
 		if err != nil {
@@ -132,14 +132,14 @@ func (s *Server) resolve(ctx context.Context, c *zbarv1.Consistency) (datastore.
 			return 0, err
 		}
 		if rev > head {
-			return 0, fmt.Errorf("%w: it may be forged or from another store", zbar.ErrFutureToken)
+			return 0, fmt.Errorf("%w: it may be forged or from another store", tupl.ErrFutureToken)
 		}
 		return rev, nil
 	}
 	switch r := c.GetRequirement().(type) {
-	case *zbarv1.Consistency_FullyConsistent:
+	case *tuplv1.Consistency_FullyConsistent:
 		return s.cfg.Datastore.Head(ctx)
-	case *zbarv1.Consistency_AtExactSnapshot:
+	case *tuplv1.Consistency_AtExactSnapshot:
 		rev, err := checkToken(r.AtExactSnapshot)
 		if err != nil {
 			return 0, err
@@ -150,7 +150,7 @@ func (s *Server) resolve(ctx context.Context, c *zbarv1.Consistency) (datastore.
 			return 0, err
 		}
 		return rev, nil
-	case *zbarv1.Consistency_AtLeastAsFresh:
+	case *tuplv1.Consistency_AtLeastAsFresh:
 		rev, err := checkToken(r.AtLeastAsFresh)
 		if err != nil {
 			return 0, err

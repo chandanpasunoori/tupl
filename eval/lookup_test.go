@@ -7,11 +7,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/internal/randgen"
-	"github.com/chandanpasunoori/zbar/internal/refeval"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/internal/randgen"
+	"github.com/chandanpasunoori/tupl/internal/refeval"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // pages collects every page of a lookup, two ids at a time, so cursors are

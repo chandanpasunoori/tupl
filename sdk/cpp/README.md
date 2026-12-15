@@ -1,23 +1,23 @@
-# zbar for C++
+# tupl for C++
 
 A C++20 wrapper over the C client ([sdk/c](../c/README.md)). Every rule of the C client applies as it is: retries, timeouts, connections, and how replies are read. C++ parses nothing a server sends; it maps C's structs.
 
 ```cpp
-#include "zbar.hpp"
+#include "tupl.hpp"
 using namespace std::chrono_literals;
 
-zbar::Client z("http://localhost:8080", std::getenv("ZBAR_KEY"), {.timeout = 2s});
+tupl::Client z("http://localhost:8080", std::getenv("TUPL_KEY"), {.timeout = 2s});
 
-zbar::Token tok = z.grant(zbar::user("alice").as("editor").on("document", "readme"));
-zbar::Client fresh = z.using_(zbar::at_least(tok)); // a view: consistency (and with_deadline) for its calls
-bool ok = fresh.check(zbar::user("alice").can("edit").on("document", "readme"));
+tupl::Token tok = z.grant(tupl::user("alice").as("editor").on("document", "readme"));
+tupl::Client fresh = z.using_(tupl::at_least(tok)); // a view: consistency (and with_deadline) for its calls
+bool ok = fresh.check(tupl::user("alice").can("edit").on("document", "readme"));
 
-for (const std::string& id : fresh.lookup(zbar::user("alice").can("view").all("document"))) { ... }
+for (const std::string& id : fresh.lookup(tupl::user("alice").can("view").all("document"))) { ... }
 
 try {
-    z.write({zbar::create({rel}), zbar::require(zbar::match("document", "readme", "owner"))});
-} catch (const zbar::Error& e) {
-    e.code();       // zbar::Code::failed_precondition
+    z.write({tupl::create({rel}), tupl::require(tupl::match("document", "readme", "owner"))});
+} catch (const tupl::Error& e) {
+    e.code();       // tupl::Code::failed_precondition
     e.reason();     // "precondition"
     e.request_id();
     e.what();
@@ -29,15 +29,15 @@ try {
 ## Build
 
 ```sh
-make            # build/libzbarpp.a, which holds the C client too; link with -lcurl -lpthread
+make            # build/libtuplpp.a, which holds the C client too; link with -lcurl -lpthread
 make check      # the tests under ASan and UBSan, under leaks, the exported names, the shared cases and the quickstart
 ```
 
-`make check` needs `go` to build the test server, unless `ZBAR_TESTSERVER` is set. C's gate (`make -C ../c check`) covers the C client, its fuzzing and TSan included.
+`make check` needs `go` to build the test server, unless `TUPL_TESTSERVER` is set. C's gate (`make -C ../c check`) covers the C client, its fuzzing and TSan included.
 
 ## What to know
 
-- **Errors** are exceptions: every failure throws `zbar::Error`, a `std::runtime_error` with `code()`, `reason()` and `request_id()`. It is copyable, and `what()` never holds a key or a URL. A check returns true only when the server answers `RESULT_HAS_PERMISSION`. `std::expected` would need C++23, and a range-for has nowhere to return one.
+- **Errors** are exceptions: every failure throws `tupl::Error`, a `std::runtime_error` with `code()`, `reason()` and `request_id()`. It is copyable, and `what()` never holds a key or a URL. A check returns true only when the server answers `RESULT_HAS_PERMISSION`. `std::expected` would need C++23, and a range-for has nowhere to return one.
 - **Names** are the other SDKs', except where C++ keeps a word: `using_` and `delete_`, as Rust has `as_`.
 - **Clients** are copyable and movable. Copies, views (`using_`, `with_deadline`) and ranges share one C client, which lives as long as any of them, so a range may outlive the client it came from. A moved-from client throws `invalid_argument` and sends nothing.
 - **Ranges** (`read`, `lookup`, `lookup_subjects`) are single-pass input ranges. Pages are fetched as they go. An error throws from `begin()` or `++`, and then the range is over: nothing more is sent. A second `begin()` goes on from where the range is; it never starts again.

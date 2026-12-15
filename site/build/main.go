@@ -25,11 +25,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar/internal/playground"
+	"github.com/chandanpasunoori/tupl/internal/playground"
 )
 
 // Name is the project's name wherever the site shows it.
-const Name = "zbar"
+const Name = "tupl"
 
 type config struct {
 	root string // the repository
@@ -46,7 +46,7 @@ func main() {
 	flag.StringVar(&c.out, "out", "site/dist", "where the site goes")
 	flag.StringVar(&c.js, "js", "site/.ts-out", "the compiled TypeScript")
 	flag.BoolVar(&c.wasm, "wasm", true, "build the playground's engine")
-	flag.StringVar(&c.playground, "playground", "", "also build the standalone playground, as zbar serves it, in this folder")
+	flag.StringVar(&c.playground, "playground", "", "also build the standalone playground, as tupl serves it, in this folder")
 	flag.Parse()
 	if err := build(c); err != nil {
 		fmt.Fprintln(os.Stderr, "site:", err)
@@ -67,7 +67,7 @@ var docs = []doc{
 	{"docs/schema.md", "docs/schema/", "Schema language", "Reference"},
 	{"docs/server.md", "docs/server/", "Server", "Reference"},
 	{"docs/datastore.md", "docs/datastores/", "Datastores", "Reference"},
-	{"docs/migration.md", "docs/migration/", "Migrating to zbar", "Reference"},
+	{"docs/migration.md", "docs/migration/", "Migrating to tupl", "Reference"},
 	{"docs/benchmarks.md", "docs/benchmarks/", "Benchmarks", "Reference"},
 	{"docs/comparison.md", "docs/comparison/", "Compared with others", "Reference"},
 	{"docs/sdks.md", "docs/sdks/", "SDKs and Go", "SDKs"},
@@ -104,7 +104,7 @@ type view struct {
 	Denials  []denial
 	Story    *story
 	Scripts  []string // modules, from assets/js
-	// Standalone is the playground on its own, as zbar serves it: no
+	// Standalone is the playground on its own, as tupl serves it: no
 	// links to the docs, which aren't there.
 	Standalone bool
 }
@@ -219,7 +219,7 @@ func build(c config) error {
 	return nil
 }
 
-// standalone builds the playground on its own, as zbar serves it, in
+// standalone builds the playground on its own, as tupl serves it, in
 // c.playground: the page at the root with no links to the docs, its
 // assets, and the engine, gzipped, from the site's build.
 func standalone(c config, renderTo func(out, page, file string, v view) error) error {
@@ -357,7 +357,7 @@ func copyDir(from, to string) error {
 // next to the wasm_exec.js of the same Go.
 func buildEngine(c config) error {
 	dir := filepath.Join(c.out, "playground")
-	out, err := filepath.Abs(filepath.Join(dir, "zbar.wasm"))
+	out, err := filepath.Abs(filepath.Join(dir, "tupl.wasm"))
 	if err != nil {
 		return err
 	}

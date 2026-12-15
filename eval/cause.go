@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // The causes of a denial that name no relation.

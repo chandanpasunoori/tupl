@@ -5,8 +5,8 @@ import (
 	"crypto/rand"
 	"slices"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // LookupResources returns the ids of objects of type typ on which sub has
@@ -151,7 +151,7 @@ func (e *Evaluator) EveryoneElse(ctx context.Context, res tuple.Object, permissi
 		return false, err
 	}
 	// A fresh random id stands for every subject the store doesn't mention.
-	id := "zbar-unseen-" + rand.Text()
+	id := "tupl-unseen-" + rand.Text()
 	r, err := e.Check(ctx, Request{Resource: res, Permission: permission, Subject: tuple.Subject{Type: subjectType, ID: id}})
 	return r == Allowed, err
 }

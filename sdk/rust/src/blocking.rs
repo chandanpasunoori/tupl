@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use crate::types::*;
 use crate::wire::{self, ATTEMPTS, Kind, Paged, Settings};
 
-/// A blocking connection to a zbar server. See [`crate::Client`].
+/// A blocking connection to a tupl server. See [`crate::Client`].
 #[derive(Clone)]
 pub struct Client {
     s: Settings,

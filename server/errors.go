@@ -8,12 +8,12 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore"
 )
 
 // RequestIDHeader carries the id that ties a response to the server's logs.
-const RequestIDHeader = zbar.RequestIDHeader
+const RequestIDHeader = tupl.RequestIDHeader
 
 type requestIDKey struct{}
 
@@ -54,9 +54,9 @@ func (s *Server) toConnect(ctx context.Context, err error) error {
 	case errors.Is(err, errLimit):
 		return connect.NewError(connect.CodeResourceExhausted, err)
 	}
-	if reason := zbar.ReasonOf(err); reason != "" {
+	if reason := tupl.ReasonOf(err); reason != "" {
 		var code connect.Code
-		if uerr := code.UnmarshalText([]byte(zbar.CodeOf(err))); uerr != nil {
+		if uerr := code.UnmarshalText([]byte(tupl.CodeOf(err))); uerr != nil {
 			return connect.NewError(connect.CodeInternal, uerr)
 		}
 		ce := connect.NewError(code, err)
@@ -64,7 +64,7 @@ func (s *Server) toConnect(ctx context.Context, err error) error {
 			ce = connect.NewError(code, errors.New("the requested revision is outside the store's history; read at a newer one"))
 		}
 		// Several errors share a code; the reason tells clients which.
-		ce.Meta().Set(zbar.ReasonHeader, reason)
+		ce.Meta().Set(tupl.ReasonHeader, reason)
 		return ce
 	}
 	s.metrics.datastoreErrors.Inc()

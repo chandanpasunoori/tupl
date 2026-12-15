@@ -18,8 +18,8 @@ fn quickstart() {
         .find(|p| p.is_file())
         .expect("the quickstart example, built by cargo test");
     let out = Command::new(&bin)
-        .env("ZBAR_URL", &s.url)
-        .env("ZBAR_KEY", &s.keys["admin"])
+        .env("TUPL_URL", &s.url)
+        .env("TUPL_KEY", &s.keys["admin"])
         .output()
         .unwrap();
     assert!(

@@ -5,7 +5,7 @@ services:
     image: redis:7.2
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
     volumes: ["redis-data:/data"]
-  zbar:
+  tupl:
     build: ../..
     command: ["--datastore", "redis:redis://redis:6379/0", "--keys-file", "/keys/keys", "--listen", ":8080", "--admin-listen", ":9090"]
     volumes: ["./keys:/keys/keys:ro"]

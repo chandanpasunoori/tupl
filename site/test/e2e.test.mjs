@@ -2,7 +2,7 @@
 // puppeteer-core, headless, with a new profile in a temporary folder that
 // is removed afterwards. Run after the site is built: node --test site/test/
 //
-// ZBAR_CHROME names another Chrome. Without a Chrome the test fails: a
+// TUPL_CHROME names another Chrome. Without a Chrome the test fails: a
 // skipped browser test would prove nothing.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -17,7 +17,7 @@ import { deflateRawSync } from "node:zlib";
 import puppeteer from "puppeteer-core";
 
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
-const chrome = process.env.ZBAR_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chrome = process.env.TUPL_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const types = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -52,9 +52,9 @@ async function serve(wasmType = types[".wasm"]) {
 let browser, profile, site, wrongType;
 
 before(async () => {
-  assert.ok(existsSync(join(dist, "playground", "zbar.wasm")), "build the site first: make site");
-  assert.ok(existsSync(chrome), `no Chrome at ${chrome}; set ZBAR_CHROME`);
-  profile = await mkdtemp(join(tmpdir(), "zbar-site-e2e-"));
+  assert.ok(existsSync(join(dist, "playground", "tupl.wasm")), "build the site first: make site");
+  assert.ok(existsSync(chrome), `no Chrome at ${chrome}; set TUPL_CHROME`);
+  profile = await mkdtemp(join(tmpdir(), "tupl-site-e2e-"));
   browser = await puppeteer.launch({
     executablePath: chrome,
     headless: true,
@@ -287,13 +287,13 @@ test("the engine loads from a host that sends the wrong type", async () => {
   await page.close();
 });
 
-// zbar serves the same playground from its binary: ZBAR_BIN names one built
-// with make zbar. Opened with a validation file, the link it prints carries
+// tupl serves the same playground from its binary: TUPL_BIN names one built
+// with make tupl. Opened with a validation file, the link it prints carries
 // the file's state, which the page reads as it reads a share link.
-test("zbar playground serves it, opened with a validation file", async () => {
-  const bin = process.env.ZBAR_BIN;
-  assert.ok(bin && existsSync(bin), "set ZBAR_BIN to a zbar built with make zbar");
-  const dir = await mkdtemp(join(tmpdir(), "zbar-playground-e2e-"));
+test("tupl playground serves it, opened with a validation file", async () => {
+  const bin = process.env.TUPL_BIN;
+  assert.ok(bin && existsSync(bin), "set TUPL_BIN to a tupl built with make tupl");
+  const dir = await mkdtemp(join(tmpdir(), "tupl-playground-e2e-"));
   const schema = "definition user {}\n\ndefinition doc {\n\trelation viewer: user\n\tpermission view = viewer\n}";
   const yaml = "schema: |-\n" + schema.split("\n").map((l) => "  " + l).join("\n") +
     "\nrelationships: |-\n  doc:readme#viewer@user:ann\nassertions:\n  assertTrue:\n    - doc:readme#view@user:ann\n  assertFalse:\n    - doc:readme#view@user:bob\n";
@@ -306,8 +306,8 @@ test("zbar playground serves it, opened with a validation file", async () => {
         out += d;
         if (out.includes("\n")) ok(out.split("\n")[0]);
       });
-      child.on("exit", (code) => fail(new Error(`zbar playground exited with ${code}`)));
-      setTimeout(() => fail(new Error("zbar playground printed no address in 10s")), 10000).unref();
+      child.on("exit", (code) => fail(new Error(`tupl playground exited with ${code}`)));
+      setTimeout(() => fail(new Error("tupl playground printed no address in 10s")), 10000).unref();
     });
     assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/#s=[A-Za-z0-9_-]+$/);
     const origin = new URL(url).origin;

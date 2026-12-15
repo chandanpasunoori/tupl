@@ -7,9 +7,9 @@ import (
 	"iter"
 	"math/rand/v2"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/eval"
 )
 
 var (
@@ -21,9 +21,9 @@ var (
 	ErrDisagree = errors.New("the snapshot and the server disagree")
 )
 
-// compareOutcome compares zbar's answer with a record's. Tests replace it
+// compareOutcome compares tupl's answer with a record's. Tests replace it
 // with a broken one, which the control must catch.
-var compareOutcome = zbar.CompareOutcome
+var compareOutcome = tupl.CompareOutcome
 
 // refresh is how many checks one evaluator answers before a new one is
 // made, which bounds its memo.
@@ -52,14 +52,14 @@ type sampled struct {
 }
 
 // Replay checks each record against src, a snapshot, and reports where
-// zbar's answer differs from the record's, grouped by cause. Records are
+// tupl's answer differs from the record's, grouped by cause. Records are
 // read as they come, never all at once.
 //
 // The control always runs with it: the same records against src with
 // every permission stripped, where every record the other system allowed
 // must differ, and no other. It fails, with ErrControl, when they don't,
-// and when no record that zbar could check was allowed, since then a
-// working zbar and an empty one look the same. A cross-check that
+// and when no record that tupl could check was allowed, since then a
+// working tupl and an empty one look the same. A cross-check that
 // disagrees fails with ErrDisagree. Either way the report is returned
 // too, but it proves nothing.
 func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], o ReplayOptions) (*Report, error) {
@@ -138,11 +138,11 @@ func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], 
 
 	if len(sample) > 0 {
 		rep.CrossCheck = &CrossCheck{Revision: string(src.Token), Sampled: len(sample)}
-		view := src.Server.Using(zbar.Exact(src.Token))
+		view := src.Server.Using(tupl.Exact(src.Token))
 		var first *sampled
 		for start := 0; start < len(sample); start += crossBatch {
 			part := sample[start:min(start+crossBatch, len(sample))]
-			reqs := make([]zbar.CheckRequest, len(part))
+			reqs := make([]tupl.CheckRequest, len(part))
 			for i, s := range part {
 				reqs[i] = s.rec.Check
 			}
@@ -165,35 +165,35 @@ func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], 
 		}
 	}
 
-	denies, allows := count(ctrlRep, ZbarDenies), count(ctrlRep, ZbarAllows)
+	denies, allows := count(ctrlRep, TuplDenies), count(ctrlRep, TuplAllows)
 	switch {
 	case rep.Control.Expected == 0:
-		return rep, fmt.Errorf("%w: no record that zbar could check was allowed by the other system, so a working zbar and an empty one look the same", ErrControl)
+		return rep, fmt.Errorf("%w: no record that tupl could check was allowed by the other system, so a working tupl and an empty one look the same", ErrControl)
 	case ctrlRep.Differ != rep.Control.Expected || denies != rep.Control.Expected || allows != 0 || ctrlRep.Errors != 0:
-		return rep, fmt.Errorf("%w: with every permission stripped, %d records differ (%d where zbar denies, %d where it allows, and %d errors), but %d were allowed by the other system, and exactly those must differ, all where zbar denies",
+		return rep, fmt.Errorf("%w: with every permission stripped, %d records differ (%d where tupl denies, %d where it allows, and %d errors), but %d were allowed by the other system, and exactly those must differ, all where tupl denies",
 			ErrControl, ctrlRep.Differ, denies, allows, ctrlRep.Errors, rep.Control.Expected)
 	}
 	return rep, nil
 }
 
-// tally adds one checked record to a report: zbar's answer, allowed, against
-// the record's. why words zbar's cause, and is called only for a
+// tally adds one checked record to a report: tupl's answer, allowed, against
+// the record's. why words tupl's cause, and is called only for a
 // difference.
 func tally(rep *Report, g *groups, rec Record, allowed bool, why func() string, ex Example) {
 	typ, perm := rec.Check.Resource.Type, rec.Check.Permission
 	switch compareOutcome(allowed, nil, rec.Allowed) {
-	case zbar.Agree:
+	case tupl.Agree:
 		rep.Agree++
-	case zbar.ZbarAllows:
+	case tupl.TuplAllows:
 		rep.Differ++
-		g.add(ZbarAllows, typ, perm, why(), "", ex)
-	case zbar.ZbarDenies:
+		g.add(TuplAllows, typ, perm, why(), "", ex)
+	case tupl.TuplDenies:
 		rep.Differ++
-		g.add(ZbarDenies, typ, perm, why(), "", ex)
+		g.add(TuplDenies, typ, perm, why(), "", ex)
 	}
 }
 
-func request(c zbar.CheckRequest) eval.Request {
+func request(c tupl.CheckRequest) eval.Request {
 	return eval.Request{Resource: c.Resource, Permission: c.Permission, Subject: c.Subject}
 }
 
@@ -207,7 +207,7 @@ func cause(ctx context.Context, ev *eval.Evaluator, req eval.Request) string {
 	return c
 }
 
-// errorKind names an error zbar gave instead of an answer.
+// errorKind names an error tupl gave instead of an answer.
 func errorKind(err error) string {
 	switch {
 	case errors.Is(err, datastore.ErrInvalid):

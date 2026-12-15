@@ -1,5 +1,5 @@
 {
-  "about": "How every SDK turns an HTTP reply that isn't a success into an error, and how often it sends a write (a grant) and a read (a check) when every attempt gets this reply. Statuses without a Connect error body follow Connect's mapping: 400 internal, 401 unauthenticated, 403 permission_denied, 404 unimplemented, 429, 502, 503 and 504 unavailable, anything else unknown. A write is sent again only after aborted with reason schema_changed, the server's statement that it committed nothing. A Zbar-Error-Reason header counts only on a Connect error from the server.",
+  "about": "How every SDK turns an HTTP reply that isn't a success into an error, and how often it sends a write (a grant) and a read (a check) when every attempt gets this reply. Statuses without a Connect error body follow Connect's mapping: 400 internal, 401 unauthenticated, 403 permission_denied, 404 unimplemented, 429, 502, 503 and 504 unavailable, anything else unknown. A write is sent again only after aborted with reason schema_changed, the server's statement that it committed nothing. A Tupl-Error-Reason header counts only on a Connect error from the server.",
   "replies": [
     {
       "name": "a bare 409, as from a proxy",
@@ -27,7 +27,7 @@
       "name": "a 409 with a reason header but no Connect error: the header is ignored",
       "status": 409,
       "headers": {
-        "Zbar-Error-Reason": "schema_changed"
+        "Tupl-Error-Reason": "schema_changed"
       },
       "body": "",
       "code": "unknown",
@@ -64,7 +64,7 @@
       "status": 409,
       "headers": {
         "Content-Type": "application/json",
-        "Zbar-Error-Reason": "schema_changed"
+        "Tupl-Error-Reason": "schema_changed"
       },
       "body": "{\"code\":\"aborted\",\"message\":\"x\"}",
       "code": "aborted",
@@ -191,7 +191,7 @@
       "status": 400,
       "headers": {
         "Content-Type": "application/json",
-        "Zbar-Error-Reason": "invalid"
+        "Tupl-Error-Reason": "invalid"
       },
       "body": "{\"code\":\"invalid_argument\",\"message\":\"bad\"}",
       "code": "invalid_argument",

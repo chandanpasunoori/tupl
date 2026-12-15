@@ -10,12 +10,12 @@ use serde_json::{Map, Value};
 use crate::types::*;
 use crate::wire::{self, ATTEMPTS, Kind, Paged, Settings};
 
-/// A connection to a zbar server.
+/// A connection to a tupl server.
 ///
 /// ```no_run
-/// # async fn run() -> zbar::Result<()> {
-/// use zbar::{Client, Consistency, user};
-/// let z = Client::new("http://localhost:8080", std::env::var("ZBAR_KEY").ok().as_deref())?;
+/// # async fn run() -> tupl::Result<()> {
+/// use tupl::{Client, Consistency, user};
+/// let z = Client::new("http://localhost:8080", std::env::var("TUPL_KEY").ok().as_deref())?;
 /// let tok = z.grant(&[user("alice").as_("editor").on("document", "readme")]).await?;
 /// let ok = z.using(Consistency::at_least(&tok)).check(&user("alice").can("edit").on("document", "readme")).await?;
 /// # Ok(()) }

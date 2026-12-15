@@ -1,5 +1,5 @@
 """The conformance test server: sdk/conformance/testserver, from
-$ZBAR_TESTSERVER as make sets it, or else built here with go, so the tests
+$TUPL_TESTSERVER as make sets it, or else built here with go, so the tests
 never skip."""
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-import zbar
+import tupl
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 CONFORMANCE = ROOT / "sdk" / "conformance"
@@ -24,12 +24,12 @@ CONFORMANCE = ROOT / "sdk" / "conformance"
 
 @pytest.fixture(scope="session")
 def helper(tmp_path_factory: pytest.TempPathFactory) -> str:
-    if os.environ.get("ZBAR_TESTSERVER"):
-        return os.environ["ZBAR_TESTSERVER"]
+    if os.environ.get("TUPL_TESTSERVER"):
+        return os.environ["TUPL_TESTSERVER"]
     out = tmp_path_factory.mktemp("bin")
-    for name, pkg in (("zbar", "./cmd/zbar"), ("zbar-testserver", "./sdk/conformance/testserver")):
+    for name, pkg in (("tupl", "./cmd/tupl"), ("tupl-testserver", "./sdk/conformance/testserver")):
         subprocess.run(["go", "build", "-o", str(out / name), pkg], cwd=ROOT, check=True)
-    return str(out / "zbar-testserver")
+    return str(out / "tupl-testserver")
 
 
 @dataclass
@@ -40,7 +40,7 @@ class Server:
 
 @pytest.fixture
 def start(helper: str) -> Iterator[Callable[..., Server]]:
-    """Starts the helper with these zbar serve flags; stops it at the end of
+    """Starts the helper with these tupl serve flags; stops it at the end of
     the test, and fails the test if it doesn't stop cleanly."""
     procs: list[tuple[subprocess.Popen[str], list[str]]] = []
 
@@ -74,7 +74,7 @@ class Blocking:
     """An AsyncClient with blocking methods, run on a loop in another thread,
     so the same test checks both clients."""
 
-    def __init__(self, ac: zbar.AsyncClient, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(self, ac: tupl.AsyncClient, loop: asyncio.AbstractEventLoop) -> None:
         self._ac, self._loop = ac, loop
 
     def _run(self, coro: Any) -> Any:
@@ -102,10 +102,10 @@ def make(request: pytest.FixtureRequest) -> Iterator[Callable[..., Any]]:
     """Makes clients of one kind, sync or async (blocking, through a loop in
     another thread), and closes them at the end of the test."""
     if request.param == "sync":
-        clients: list[zbar.Client] = []
+        clients: list[tupl.Client] = []
 
-        def new(url: str, key: str | None = None, **kw: Any) -> zbar.Client:
-            clients.append(zbar.Client(url, key, **kw))
+        def new(url: str, key: str | None = None, **kw: Any) -> tupl.Client:
+            clients.append(tupl.Client(url, key, **kw))
             return clients[-1]
 
         yield new
@@ -115,11 +115,11 @@ def make(request: pytest.FixtureRequest) -> Iterator[Callable[..., Any]]:
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
-    aclients: list[zbar.AsyncClient] = []
+    aclients: list[tupl.AsyncClient] = []
 
     def new_async(url: str, key: str | None = None, **kw: Any) -> Blocking:
-        async def build() -> zbar.AsyncClient:
-            return zbar.AsyncClient(url, key, **kw)
+        async def build() -> tupl.AsyncClient:
+            return tupl.AsyncClient(url, key, **kw)
 
         aclients.append(asyncio.run_coroutine_threadsafe(build(), loop).result())
         return Blocking(aclients[-1], loop)

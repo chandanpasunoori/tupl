@@ -14,7 +14,7 @@ func TestMarkdownBlocks(t *testing.T) {
 	src := "# Title `x`\n\nA *b* **c** `<d>` [e](f.md#g).\nnext line\n\n## Same\n\n## Same\n\n" +
 		"- one\n- two\n  - nested `n`\n- three\n\n1. first\n2. second\n\n> quoted\n\n---\n\n" +
 		"| A | B |\n| :-- | --: |\n| `a|b` | 2 |\n\n```go\nfunc f() {}\n```\n"
-	src += "\n[the `zbar` **tool**](t.md) and [`x`](y.md)\n"
+	src += "\n[the `tupl` **tool**](t.md) and [`x`](y.md)\n"
 	p := Convert(src, func(s string) string { return "rewritten/" + s })
 	for _, want := range []string{
 		`<h1 id="title-x">Title <code>x</code></h1>`,
@@ -28,7 +28,7 @@ func TestMarkdownBlocks(t *testing.T) {
 		`<th>A</th><th class="right">B</th>`,
 		`<td><code>a|b</code></td><td class="right">2</td>`,
 		`<pre class="code" data-lang="go"><code><span class="k">func</span> f() {}</code></pre>`,
-		`<p><a href="rewritten/t.md">the <code>zbar</code> <strong>tool</strong></a> and <a href="rewritten/y.md"><code>x</code></a></p>`,
+		`<p><a href="rewritten/t.md">the <code>tupl</code> <strong>tool</strong></a> and <a href="rewritten/y.md"><code>x</code></a></p>`,
 	} {
 		if !strings.Contains(p.HTML, want) {
 			t.Errorf("no %q in\n%s", want, p.HTML)
@@ -246,7 +246,7 @@ func TestBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{Name, "RESULT_HAS_PERMISSION", `id="tab-zig"`, `id="tab-node"`, `require(<span class="s">&#34;zbar&#34;</span>)`,
+	for _, want := range []string{Name, "RESULT_HAS_PERMISSION", `id="tab-zig"`, `id="tab-node"`, `require(<span class="s">&#34;tupl-client&#34;</span>)`,
 		`"subject":"user:mallory"`, "document:readme#banned@user:mallory"} {
 		if !strings.Contains(string(home), want) {
 			t.Errorf("no %q on the landing page", want)

@@ -7,9 +7,9 @@ set -euo pipefail
 
 base=${TMPDIR:-/tmp}
 base=${base%/}
-mongo_dir=$base/zbar-mongo
+mongo_dir=$base/tupl-mongo
 mongo_port=27317
-redis_dir=$base/zbar-redis
+redis_dir=$base/tupl-redis
 redis_port=6389
 
 mongo_up() { mongosh --quiet --port "$mongo_port" --eval 'db.runCommand({ping: 1})' >/dev/null 2>&1; }

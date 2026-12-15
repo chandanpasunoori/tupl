@@ -11,13 +11,13 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/client"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/schema"
-	"github.com/chandanpasunoori/zbar/tuple"
-	"github.com/chandanpasunoori/zbar/validation"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/client"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/schema"
+	"github.com/chandanpasunoori/tupl/tuple"
+	"github.com/chandanpasunoori/tupl/validation"
 )
 
 // batch is how many relationships a snapshot writes at a time.
@@ -32,7 +32,7 @@ type Source struct {
 	// Server and Token are the server a snapshot was read from, and the
 	// revision it was read at; Server is nil otherwise.
 	Server *client.Client
-	Token  zbar.Token
+	Token  tupl.Token
 
 	schema *schema.Schema
 	store  *memory.Store
@@ -52,12 +52,12 @@ func (p pair) String() string { return p.typ + "#" + p.perm }
 // must fit the schema.
 func Snapshot(ctx context.Context, name, schemaText string, rels iter.Seq2[tuple.Relationship, error]) (*Source, error) {
 	store := memory.New()
-	z := zbar.New(store)
+	z := tupl.New(store)
 	if _, err := z.WriteSchema(ctx, schemaText); err != nil {
 		return nil, fmt.Errorf("%s: the schema: %w", name, err)
 	}
 	s := &Source{Name: name, store: store}
-	var ops []zbar.WriteOp
+	var ops []tupl.WriteOp
 	flush := func() error {
 		if len(ops) == 0 {
 			return nil
@@ -73,7 +73,7 @@ func Snapshot(ctx context.Context, name, schemaText string, rels iter.Seq2[tuple
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		s.rels = append(s.rels, r)
-		ops = append(ops, zbar.Touch(r))
+		ops = append(ops, tupl.Touch(r))
 		if len(ops) == batch {
 			if err := flush(); err != nil {
 				return nil, err
@@ -135,12 +135,12 @@ func FromServer(ctx context.Context, name string, c *client.Client) (*Source, er
 	if err != nil {
 		return nil, fmt.Errorf("%s: reading the schema: %w", name, err)
 	}
-	at, ok := c.Using(zbar.Exact(tok)).(*client.Client)
+	at, ok := c.Using(tupl.Exact(tok)).(*client.Client)
 	if !ok {
 		return nil, errors.New("a client's view isn't a client")
 	}
 	var rels []tuple.Relationship
-	got, err := at.Export(ctx, func(r zbar.Relationship) error {
+	got, err := at.Export(ctx, func(r tupl.Relationship) error {
 		rels = append(rels, r)
 		return nil
 	})

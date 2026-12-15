@@ -1,23 +1,23 @@
-package zbar
+package tupl
 
 import (
 	"context"
 
-	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/tupl/eval"
 )
 
-// Outcome is how zbar's answer to a check compares with another system's
+// Outcome is how tupl's answer to a check compares with another system's
 // answer to the same question.
 type Outcome string
 
 const (
 	Agree      Outcome = "agree"
-	ZbarAllows Outcome = "zbar_allows" // zbar allows what the other system denies
-	ZbarDenies Outcome = "zbar_denies" // zbar denies what the other system allows
-	Errored    Outcome = "error"       // zbar failed to answer
+	TuplAllows Outcome = "tupl_allows" // tupl allows what the other system denies
+	TuplDenies Outcome = "tupl_denies" // tupl denies what the other system allows
+	Errored    Outcome = "error"       // tupl failed to answer
 )
 
-// CompareOutcome compares zbar's answer, allowed or err, with legacy.
+// CompareOutcome compares tupl's answer, allowed or err, with legacy.
 func CompareOutcome(allowed bool, err error, legacy bool) Outcome {
 	switch {
 	case err != nil:
@@ -25,13 +25,13 @@ func CompareOutcome(allowed bool, err error, legacy bool) Outcome {
 	case allowed == legacy:
 		return Agree
 	case allowed:
-		return ZbarAllows
+		return TuplAllows
 	}
-	return ZbarDenies
+	return TuplDenies
 }
 
 // ComparedWith returns the request carrying another system's decision for
-// the same question, such as the system zbar replaces. zbar's answer doesn't
+// the same question, such as the system tupl replaces. tupl's answer doesn't
 // change; the comparison is reported: by a server in its metrics and
 // decision log, by an Engine to WithComparisons.
 func (c CheckRequest) ComparedWith(legacyAllowed bool) CheckRequest {
@@ -42,14 +42,14 @@ func (c CheckRequest) ComparedWith(legacyAllowed bool) CheckRequest {
 // Comparison is one check that carried another system's decision.
 type Comparison struct {
 	Request CheckRequest
-	// Allowed is zbar's answer, and Err its error.
+	// Allowed is tupl's answer, and Err its error.
 	Allowed bool
 	Err     error
 	Outcome Outcome
 	cause   func(context.Context) (string, *Explanation, error)
 }
 
-// Cause explains zbar's answer at the revision it was given at, and words
+// Cause explains tupl's answer at the revision it was given at, and words
 // its cause as eval.Evaluator.Cause does. It costs another evaluation, so
 // call it only for the comparisons you keep. It returns Err when the check
 // failed.

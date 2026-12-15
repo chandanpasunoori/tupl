@@ -28,8 +28,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 const live = math.MaxInt64
@@ -47,7 +47,7 @@ type config struct {
 	monitor   *event.CommandMonitor // tests watch the commands sent
 }
 
-// WithDatabase sets the database. Default "zbar".
+// WithDatabase sets the database. Default "tupl".
 func WithDatabase(name string) Option { return func(c *config) { c.database = name } }
 
 // WithRetention sets how long a superseded revision stays readable. Default
@@ -127,7 +127,7 @@ func keyRange(key string) bson.D {
 // Open connects to uri, which must name a replica set, and creates the
 // collections and indexes if they don't exist.
 func Open(ctx context.Context, uri string, opts ...Option) (*Store, error) {
-	cfg := config{database: "zbar", retention: time.Hour, poll: time.Second, timeout: 30 * time.Second, log: slog.Default()}
+	cfg := config{database: "tupl", retention: time.Hour, poll: time.Second, timeout: 30 * time.Second, log: slog.Default()}
 	for _, o := range opts {
 		o(&cfg)
 	}

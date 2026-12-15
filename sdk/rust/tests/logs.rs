@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use serde_json::json;
-use zbar::*;
+use tupl::*;
 
-const KEY: &str = "zbar_THISKEYMUSTNEVERBEPRINTED";
+const KEY: &str = "tupl_THISKEYMUSTNEVERBEPRINTED";
 
 #[derive(Clone)]
 struct Buf(Arc<Mutex<Vec<u8>>>);

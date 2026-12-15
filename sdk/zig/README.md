@@ -1,22 +1,22 @@
-# zbar for Zig
+# tupl for Zig
 
 A Zig 0.17 wrapper over the C client ([sdk/c](../c/README.md)), built with it by `build.zig`. Every rule of the C client applies as it is: retries, timeouts, connections, and how replies are read. Zig parses nothing a server sends.
 
 ```zig
-const zbar = @import("zbar");
+const tupl = @import("tupl");
 
-var z = try zbar.Client.init(gpa, "http://localhost:8080", environ.get("ZBAR_KEY"), .{ .timeout_ms = 2000 });
+var z = try tupl.Client.init(gpa, "http://localhost:8080", environ.get("TUPL_KEY"), .{ .timeout_ms = 2000 });
 defer z.deinit();
 
-const tok = try z.grant(&.{zbar.user("alice").as("editor").on("document", "readme")}, .{});
+const tok = try z.grant(&.{tupl.user("alice").as("editor").on("document", "readme")}, .{});
 const fresh = z.using(.{ .at_least = tok }); // a view: nothing to deinit
-const ok = try fresh.check(zbar.user("alice").can("edit").on("document", "readme"), .{});
+const ok = try fresh.check(tupl.user("alice").can("edit").on("document", "readme"), .{});
 
-var it = try fresh.lookup(zbar.user("alice").can("view").all("document"), .{});
+var it = try fresh.lookup(tupl.user("alice").can("view").all("document"), .{});
 defer it.deinit();
 while (try it.next()) |id| { ... } // id lives until the next next()
 
-var diag: zbar.Diagnostics = .{};
+var diag: tupl.Diagnostics = .{};
 _ = z.check(req, .{ .diag = &diag }) catch |e| switch (e) {
     error.FailedPrecondition => std.log.warn("{s}: {s}", .{ diag.reason(), diag.message() }),
     else => return e,
@@ -32,9 +32,9 @@ zig build       # zig-out/bin: the tests, the conformance runner, the quickstart
 make check      # the tests, under leaks, the shared cases and the quickstart
 ```
 
-`make check` needs Zig 0.17.x (std's API changes between minor releases) and `go` to build the test server, unless `ZBAR_TESTSERVER` is set. C's gate (`make -C ../c check`) covers the C client, with ASan, TSan and fuzzing; Zig 0.17 has no ASan, and builds C in Debug with UBSan that traps.
+`make check` needs Zig 0.17.x (std's API changes between minor releases) and `go` to build the test server, unless `TUPL_TESTSERVER` is set. C's gate (`make -C ../c check`) covers the C client, with ASan, TSan and fuzzing; Zig 0.17 has no ASan, and builds C in Debug with UBSan that traps.
 
-To use it from another `build.zig`, import the `zbar` module; it compiles sdk/c's sources and links `curl` and libc. Packaging (`build.zig.zon`) waits for a decision on publishing.
+To use it from another `build.zig`, import the `tupl` module; it compiles sdk/c's sources and links `curl` and libc. Packaging (`build.zig.zon`) waits for a decision on publishing.
 
 ## What to know
 
@@ -45,6 +45,6 @@ To use it from another `build.zig`, import the `zbar` module; it compiles sdk/c'
 - **Views**: `using` and `withDeadline` return views that borrow the client: valid while it lives, with nothing to deinit. Tokens are held by value, so a view never borrows one.
 - **Iterators**: `next()` gives an item, or null at the end. An item points into the current page and lives until the next `next()` or `deinit()`: copy what you keep. After an error the read is over: `next()` gives null, and nothing more is sent. An iterator keeps the `*Diagnostics` of the call that made it, so that must outlive it.
 - **Results** (`explain`, `expand`, `readSchema`, `writeSchema`) are views into what C read, with a `deinit` that frees it.
-- **Options**: zero takes the default, a negative value is refused. A deadline is on C's clock: `withDeadline(zbar.nowMs() + 500)`.
+- **Options**: zero takes the default, a negative value is refused. A deadline is on C's clock: `withDeadline(tupl.nowMs() + 500)`.
 
 Everything else follows the rules every SDK follows: [docs/sdks.md](../../docs/sdks.md).

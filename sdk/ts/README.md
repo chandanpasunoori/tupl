@@ -1,13 +1,13 @@
-# zbar for TypeScript and JavaScript
+# tupl for TypeScript and JavaScript
 
-A client for a zbar server, over its HTTP/JSON API. No runtime dependencies: it uses the global `fetch`, so it runs on Node 20.3 and later, Bun, Deno and in browsers, where a page reaches zbar on its own origin (see [Browsers](#browsers)). It ships ESM and CommonJS builds with types.
+A client for a tupl server, over its HTTP/JSON API. No runtime dependencies: it uses the global `fetch`, so it runs on Node 20.3 and later, Bun, Deno and in browsers, where a page reaches tupl on its own origin (see [Browsers](#browsers)). It ships ESM and CommonJS builds with types.
 
-The package isn't published yet; `zbar` is a placeholder name.
+The package isn't published yet. It will be `tupl-client` on npm, where `tupl` is taken.
 
 ```ts
-import { Client, atLeast, user, subjects, op, match } from "zbar";
+import { Client, atLeast, user, subjects, op, match } from "tupl-client";
 
-const z = new Client({ url: "http://localhost:8080", key: process.env.ZBAR_KEY });
+const z = new Client({ url: "http://localhost:8080", key: process.env.TUPL_KEY });
 
 const tok = await z.grant(user("alice").as("editor").on("document", "readme"));
 // Read at least as fresh as the grant, so the check sees it.
@@ -20,17 +20,17 @@ for await (const s of z.lookupSubjects(subjects("user").can("view").on("document
 await z.write([op.delete(user("alice").as("owner").on("document", "readme")), op.ensure(match("document", "readme", "owner"))]);
 ```
 
-`examples/quickstart.ts` runs against a server: `ZBAR_URL=... ZBAR_KEY=... node examples/quickstart.ts`.
+`examples/quickstart.ts` runs against a server: `TUPL_URL=... TUPL_KEY=... node examples/quickstart.ts`.
 
 ## Node.js
 
-The same package serves Node.js 20.3 and later, from TypeScript or JavaScript, as an ES module (`import { Client } from "zbar"`) or as CommonJS (`const { Client } = require("zbar")`). `examples/quickstart.cjs` is the quickstart in CommonJS JavaScript: `ZBAR_URL=... ZBAR_KEY=... node examples/quickstart.cjs`. The tests run both quickstarts against a real server, on Node.js, Bun and Deno.
+The same package serves Node.js 20.3 and later, from TypeScript or JavaScript, as an ES module (`import { Client } from "tupl-client"`) or as CommonJS (`const { Client } = require("tupl-client")`). `examples/quickstart.cjs` is the quickstart in CommonJS JavaScript: `TUPL_URL=... TUPL_KEY=... node examples/quickstart.cjs`. The tests run both quickstarts against a real server, on Node.js, Bun and Deno.
 
 ## Browsers
 
-zbar doesn't answer CORS, so a page can call it only on the page's own origin. Route `/zbar.v1.*` to zbar in the reverse proxy that serves the page, and give the client that origin: `new Client({ url: location.origin, key })`. A browser refuses a page on any other origin at the preflight, before the request reaches zbar. The tests check both in headless Chrome: the quickstart's steps through such a proxy, and the refusal.
+tupl doesn't answer CORS, so a page can call it only on the page's own origin. Route `/tupl.v1.*` to tupl in the reverse proxy that serves the page, and give the client that origin: `new Client({ url: location.origin, key })`. A browser refuses a page on any other origin at the preflight, before the request reaches tupl. The tests check both in headless Chrome: the quickstart's steps through such a proxy, and the refusal.
 
-**Never put an API key in a page served to the public.** Anyone can read it out of the page. Even a check-scope key lets its holder ask any question about anyone's access. Call zbar from your backend, or from internal tools whose users may see the key.
+**Never put an API key in a page served to the public.** Anyone can read it out of the page. Even a check-scope key lets its holder ask any question about anyone's access. Call tupl from your backend, or from internal tools whose users may see the key.
 
 ## The API
 
@@ -47,22 +47,22 @@ zbar doesn't answer CORS, so a page can call it only on the page's own origin. R
 | expand | `expand("document", "readme", "view")` |
 | schema | `readSchema()`, a `Promise<{ schema, token }>`; `writeSchema(text, { dryRun, force })` |
 | consistency | `z.using(atLeast(tok))`; also `latest()` (the default), `exact(tok)`, `full()` |
-| errors | `ZbarError` with `code`, `reason` and `requestId` |
+| errors | `TuplError` with `code`, `reason` and `requestId` |
 | options | `new Client({ url, key, timeoutMs, pageSize, fetch, retryBackoffMs })`; per call `{ signal, deadline }` |
 
 The write operations live on `op` because `delete` and `require` can't be function names: `require` would also shadow Node's own in the CommonJS build.
 
 ## Behaviour
 
-These rules are the same in every zbar SDK.
+These rules are the same in every tupl SDK.
 
 - **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a value the client doesn't know and a missing result.
 - **Timeouts.** Every request has a timeout, 10 seconds by default and applied to each page of an iterator, bounding the whole exchange, however slowly the reply comes. The server is told the time left (`Connect-Timeout-Ms`), so it stops work when you give up. A passed deadline is `deadline_exceeded` and isn't retried. An aborted `signal` is `canceled`.
 - **Retries.** Reads are retried on `unavailable` and `aborted`. Writes are retried only when nothing was written: the server answered `aborted` because the schema changed, or no connection was made. An `unavailable` after a write was sent is returned to you, because a retry could undo a revoke someone made in between. At most 3 attempts, with jittered backoff (100ms doubling, up to 2s), never past the deadline.
-- **Inputs are checked at run time,** so plain JavaScript gets the guarantees types give: an unknown op, consistency mode or field in a request, filter, subject or relationship is a `ZbarError` (`invalid_argument`) before anything is sent.
+- **Inputs are checked at run time,** so plain JavaScript gets the guarantees types give: an unknown op, consistency mode or field in a request, filter, subject or relationship is a `TuplError` (`invalid_argument`) before anything is sent.
 - **Replies that aren't successes** are read as Connect reads them: a proxy's bare 409 is `unknown`, not `aborted`. See docs/sdks.md.
 - **Keys** never appear when a client or an error is printed, logged, inspected or serialised.
-- **User-Agent** is `zbar-js/<version>`. Browsers don't send it.
+- **User-Agent** is `tupl-js/<version>`. Browsers don't send it.
 
 ## Development
 
@@ -70,6 +70,6 @@ These rules are the same in every zbar SDK.
 make sdk-ts        # npm ci, both builds, type-check tests and examples, run the tests
 ```
 
-The tests include the SDK conformance cases (`sdk/conformance/cases`) and the table of error replies (`sdk/conformance/http-errors.json`), run against a real `zbar serve` that `$ZBAR_TESTSERVER` starts. `make sdk-check` sets it; without it, the tests build the helper with `go`.
+The tests include the SDK conformance cases (`sdk/conformance/cases`) and the table of error replies (`sdk/conformance/http-errors.json`), run against a real `tupl serve` that `$TUPL_TESTSERVER` starts. `make sdk-check` sets it; without it, the tests build the helper with `go`.
 
-The examples also run on Bun and Deno, and the browser tests in the installed Chrome, headless with a throwaway profile. All three must be installed, because a skipped run would prove nothing. `ZBAR_BUN`, `ZBAR_DENO` and `ZBAR_CHROME` name other binaries.
+The examples also run on Bun and Deno, and the browser tests in the installed Chrome, headless with a throwaway profile. All three must be installed, because a skipped run would prove nothing. `TUPL_BUN`, `TUPL_DENO` and `TUPL_CHROME` name other binaries.

@@ -1,4 +1,4 @@
-// The playground's engine, zbar.wasm, through the JavaScript API the page
+// The playground's engine, tupl.wasm, through the JavaScript API the page
 // calls, under Node: wasm_exec.js runs there as it does in a browser. Run
 // after the site is built: node --test site/test/
 import { test, before } from "node:test";
@@ -12,10 +12,10 @@ let z;
 before(async () => {
   await import(pathToFileURL(dist + "playground/wasm_exec.js").href);
   const go = new globalThis.Go();
-  const { instance } = await WebAssembly.instantiate(readFileSync(dist + "playground/zbar.wasm"), go.importObject);
+  const { instance } = await WebAssembly.instantiate(readFileSync(dist + "playground/tupl.wasm"), go.importObject);
   go.run(instance);
-  z = globalThis.zbar;
-  assert.ok(z, "zbar.wasm didn't register globalThis.zbar");
+  z = globalThis.tupl;
+  assert.ok(z, "tupl.wasm didn't register globalThis.tupl");
 });
 
 const call = (name, ...args) => JSON.parse(z[name](...args));

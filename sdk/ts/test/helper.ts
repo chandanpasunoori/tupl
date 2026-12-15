@@ -1,5 +1,5 @@
 // The conformance test server: sdk/conformance/testserver, from
-// $ZBAR_TESTSERVER as make sets it, or else built here with go, so the
+// $TUPL_TESTSERVER as make sets it, or else built here with go, so the
 // tests never skip.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -8,17 +8,17 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 function build(): string {
-  const dir = mkdtempSync(join(tmpdir(), "zbar-ts-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "tupl-ts-test-"));
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
   const root = new URL("../../..", import.meta.url).pathname;
-  const bins: [string, string][] = [["zbar", "./cmd/zbar"], ["zbar-testserver", "./sdk/conformance/testserver"]];
+  const bins: [string, string][] = [["tupl", "./cmd/tupl"], ["tupl-testserver", "./sdk/conformance/testserver"]];
   for (const [out, pkg] of bins) {
     execFileSync("go", ["build", "-o", join(dir, out), pkg], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
   }
-  return join(dir, "zbar-testserver");
+  return join(dir, "tupl-testserver");
 }
 
-export const helper: string = process.env.ZBAR_TESTSERVER || build();
+export const helper: string = process.env.TUPL_TESTSERVER || build();
 
 // What the quickstart prints, on every runtime and in a browser.
 export const quickstartOutput = "alice can edit readme: true\nbob can edit readme: false\ncarol can edit readme: false\nbob can view document:readme\n";
@@ -28,7 +28,7 @@ export interface Server {
   keys: Record<string, string>;
 }
 
-// start runs the helper with these zbar serve flags, and stops it when the
+// start runs the helper with these tupl serve flags, and stops it when the
 // test ends.
 export async function start(t: { after(fn: () => Promise<void> | void): void }, flags: Record<string, number> = {}): Promise<Server> {
   const args = ["--"];

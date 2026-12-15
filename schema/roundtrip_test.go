@@ -4,8 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/chandanpasunoori/zbar/internal/randgen"
-	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/tupl/internal/randgen"
+	"github.com/chandanpasunoori/tupl/schema"
 )
 
 // Random valid schemas, written with parentheses around every operand,

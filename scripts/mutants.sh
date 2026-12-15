@@ -20,20 +20,20 @@ mkdir "$work/src" "$work/orig"
 (cd "$work/orig" && tar -cf - .) | (cd "$work/src" && tar -xf -)
 cd "$work/src" || exit 1
 
-# Database tests skip without their ZBAR_TEST_* variables, which would let
+# Database tests skip without their TUPL_TEST_* variables, which would let
 # their mutants survive unseen, so start the scratch servers or give up.
 if ! make -s -C "$root" dbs-start; then
   echo "can't start the scratch databases (make dbs-start)"
   exit 1
 fi
 trap 'cd "$root" && make -s dbs-stop; rm -rf "$work"' EXIT
-ZBAR_TEST_POSTGRES=$(make -s -C "$root" pg-dsn)
-ZBAR_TEST_MONGO=$("$root/scripts/testdb.sh" mongo-uri)
-ZBAR_TEST_REDIS=$("$root/scripts/testdb.sh" redis-url)
-export ZBAR_TEST_POSTGRES ZBAR_TEST_MONGO ZBAR_TEST_REDIS
-# The client's conformance tests then build zbar from the mutated copy,
+TUPL_TEST_POSTGRES=$(make -s -C "$root" pg-dsn)
+TUPL_TEST_MONGO=$("$root/scripts/testdb.sh" mongo-uri)
+TUPL_TEST_REDIS=$("$root/scripts/testdb.sh" redis-url)
+export TUPL_TEST_POSTGRES TUPL_TEST_MONGO TUPL_TEST_REDIS
+# The client's conformance tests then build tupl from the mutated copy,
 # not use a server binary built from the real code.
-unset ZBAR_TESTSERVER
+unset TUPL_TESTSERVER
 
 # limit SECS CMD...: runs CMD in a process group of its own and, if it still
 # runs after SECS, kills the whole group (and leaves $work/timedout), so a
@@ -97,10 +97,10 @@ PY
   if [[ "$pkgs" == java ]]; then
     # A Java mutant: compile (lint as errors) and test, offline, from the
     # dependencies make sdk-java fetched.
-    if [[ ! -x "$work/bin/zbar-testserver" ]]; then
-      (cd "$work/orig" && go build -o "$work/bin/zbar" ./cmd/zbar && go build -o "$work/bin/zbar-testserver" ./sdk/conformance/testserver) || exit 1
+    if [[ ! -x "$work/bin/tupl-testserver" ]]; then
+      (cd "$work/orig" && go build -o "$work/bin/tupl" ./cmd/tupl && go build -o "$work/bin/tupl-testserver" ./sdk/conformance/testserver) || exit 1
     fi
-    if (cd sdk/java && limit 600 env ZBAR_TESTSERVER="$work/bin/zbar-testserver" JAVA_HOME="${ZBAR_JAVA_HOME:-/opt/homebrew/opt/openjdk@21}" \
+    if (cd sdk/java && limit 600 env TUPL_TESTSERVER="$work/bin/tupl-testserver" JAVA_HOME="${TUPL_JAVA_HOME:-/opt/homebrew/opt/openjdk@21}" \
       mvn -B -o -C -s settings.xml test) >"$work/mutant.log" 2>&1; then
       echo "SURVIVED     $name"
       failed+=("$name")
@@ -127,10 +127,10 @@ PY
     # A C mutant: the unit tests under ASan and UBSan, under TSan, under
     # leaks, the exported names, the shared cases, the quickstart, and 10s
     # of fuzzing.
-    if [[ ! -x "$work/bin/zbar-testserver" ]]; then
-      (cd "$work/orig" && go build -o "$work/bin/zbar" ./cmd/zbar && go build -o "$work/bin/zbar-testserver" ./sdk/conformance/testserver) || exit 1
+    if [[ ! -x "$work/bin/tupl-testserver" ]]; then
+      (cd "$work/orig" && go build -o "$work/bin/tupl" ./cmd/tupl && go build -o "$work/bin/tupl-testserver" ./sdk/conformance/testserver) || exit 1
     fi
-    if limit 600 env ZBAR_TESTSERVER="$work/bin/zbar-testserver" make -s -C sdk/c test tsan leaks symbols conformance examples fuzz FUZZ_SECONDS=10 >"$work/mutant.log" 2>&1; then
+    if limit 600 env TUPL_TESTSERVER="$work/bin/tupl-testserver" make -s -C sdk/c test tsan leaks symbols conformance examples fuzz FUZZ_SECONDS=10 >"$work/mutant.log" 2>&1; then
       echo "SURVIVED     $name"
       failed+=("$name")
     elif timed_out "$name"; then
@@ -139,7 +139,7 @@ PY
       echo "BUILD BROKE  $name"
       grep -m 5 -E ': error:' "$work/mutant.log"
       failed+=("$name (didn't build)")
-    elif grep -q -E '^FAIL |[1-9][0-9]* leaks? for|ERROR: (AddressSanitizer|LeakSanitizer|libFuzzer)|SUMMARY: [A-Za-z]+Sanitizer|runtime error:|deadly signal|libzbar\.a exports|nm listed|duplicate symbol' "$work/mutant.log"; then
+    elif grep -q -E '^FAIL |[1-9][0-9]* leaks? for|ERROR: (AddressSanitizer|LeakSanitizer|libFuzzer)|SUMMARY: [A-Za-z]+Sanitizer|runtime error:|deadly signal|libtupl\.a exports|nm listed|duplicate symbol' "$work/mutant.log"; then
       echo "caught       $name"
       caught=$((caught + 1))
     else
@@ -155,10 +155,10 @@ PY
   if [[ "$pkgs" == cpp ]]; then
     # A C++ mutant: the unit tests under ASan and UBSan, under leaks, the
     # exported names, the shared cases and the quickstart.
-    if [[ ! -x "$work/bin/zbar-testserver" ]]; then
-      (cd "$work/orig" && go build -o "$work/bin/zbar" ./cmd/zbar && go build -o "$work/bin/zbar-testserver" ./sdk/conformance/testserver) || exit 1
+    if [[ ! -x "$work/bin/tupl-testserver" ]]; then
+      (cd "$work/orig" && go build -o "$work/bin/tupl" ./cmd/tupl && go build -o "$work/bin/tupl-testserver" ./sdk/conformance/testserver) || exit 1
     fi
-    if limit 600 env ZBAR_TESTSERVER="$work/bin/zbar-testserver" make -s -C sdk/cpp test leaks symbols conformance examples >"$work/mutant.log" 2>&1; then
+    if limit 600 env TUPL_TESTSERVER="$work/bin/tupl-testserver" make -s -C sdk/cpp test leaks symbols conformance examples >"$work/mutant.log" 2>&1; then
       echo "SURVIVED     $name"
       failed+=("$name")
     elif timed_out "$name"; then
@@ -167,7 +167,7 @@ PY
       echo "BUILD BROKE  $name"
       grep -m 5 -E ': error:' "$work/mutant.log"
       failed+=("$name (didn't build)")
-    elif grep -q -E '^FAIL |[1-9][0-9]* leaks? for|SUMMARY: [A-Za-z]+Sanitizer|runtime error:|deadly signal|libzbarpp\.a exports|nm listed|duplicate symbol' "$work/mutant.log"; then
+    elif grep -q -E '^FAIL |[1-9][0-9]* leaks? for|SUMMARY: [A-Za-z]+Sanitizer|runtime error:|deadly signal|libtuplpp\.a exports|nm listed|duplicate symbol' "$work/mutant.log"; then
       echo "caught       $name"
       caught=$((caught + 1))
     else
@@ -208,10 +208,10 @@ PY
   if [[ "$pkgs" == zig ]]; then
     # A Zig mutant: the tests (run as a plain process), under leaks, the
     # shared cases and the quickstart.
-    if [[ ! -x "$work/bin/zbar-testserver" ]]; then
-      (cd "$work/orig" && go build -o "$work/bin/zbar" ./cmd/zbar && go build -o "$work/bin/zbar-testserver" ./sdk/conformance/testserver) || exit 1
+    if [[ ! -x "$work/bin/tupl-testserver" ]]; then
+      (cd "$work/orig" && go build -o "$work/bin/tupl" ./cmd/tupl && go build -o "$work/bin/tupl-testserver" ./sdk/conformance/testserver) || exit 1
     fi
-    if limit 600 env ZBAR_TESTSERVER="$work/bin/zbar-testserver" make -s -C sdk/zig check >"$work/mutant.log" 2>&1; then
+    if limit 600 env TUPL_TESTSERVER="$work/bin/tupl-testserver" make -s -C sdk/zig check >"$work/mutant.log" 2>&1; then
       echo "SURVIVED     $name"
       failed+=("$name")
     elif timed_out "$name"; then
@@ -236,10 +236,10 @@ PY
   if [[ "$pkgs" == rs ]]; then
     # A Rust mutant: every test with every feature, building into a target
     # directory kept between runs, so only the mutated crate recompiles.
-    if [[ ! -x "$work/bin/zbar-testserver" ]]; then
-      (cd "$work/orig" && go build -o "$work/bin/zbar" ./cmd/zbar && go build -o "$work/bin/zbar-testserver" ./sdk/conformance/testserver) || exit 1
+    if [[ ! -x "$work/bin/tupl-testserver" ]]; then
+      (cd "$work/orig" && go build -o "$work/bin/tupl" ./cmd/tupl && go build -o "$work/bin/tupl-testserver" ./sdk/conformance/testserver) || exit 1
     fi
-    if (cd sdk/rust && limit 600 env ZBAR_TESTSERVER="$work/bin/zbar-testserver" CARGO_TARGET_DIR="${TMPDIR:-/tmp}/zbar-mutants-rust-target" \
+    if (cd sdk/rust && limit 600 env TUPL_TESTSERVER="$work/bin/tupl-testserver" CARGO_TARGET_DIR="${TMPDIR:-/tmp}/tupl-mutants-rust-target" \
       cargo test --all-features --locked -q) >"$work/mutant.log" 2>&1; then
       echo "SURVIVED     $name"
       failed+=("$name")
@@ -265,13 +265,13 @@ PY
   if [[ "$pkgs" == py ]]; then
     # A Python mutant: the tests on the oldest supported Python, in an
     # environment synced in the copy, so it imports the mutated code.
-    if [[ ! -x "$work/bin/zbar-testserver" ]]; then
-      (cd "$work/orig" && go build -o "$work/bin/zbar" ./cmd/zbar && go build -o "$work/bin/zbar-testserver" ./sdk/conformance/testserver) || exit 1
+    if [[ ! -x "$work/bin/tupl-testserver" ]]; then
+      (cd "$work/orig" && go build -o "$work/bin/tupl" ./cmd/tupl && go build -o "$work/bin/tupl-testserver" ./sdk/conformance/testserver) || exit 1
     fi
     if [[ ! -d "$work/src/sdk/python/.venv-3.12" ]]; then
       (cd "$work/src/sdk/python" && UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=.venv-3.12 uv sync --locked --python 3.12 -q) || exit 1
     fi
-    if (cd sdk/python && limit 300 env ZBAR_TESTSERVER="$work/bin/zbar-testserver" UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=.venv-3.12 \
+    if (cd sdk/python && limit 300 env TUPL_TESTSERVER="$work/bin/tupl-testserver" UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=.venv-3.12 \
       uv run --locked --no-sync --python 3.12 pytest -q -x -p no:cacheprovider) >"$work/mutant.log" 2>&1; then
       echo "SURVIVED     $name"
       failed+=("$name")
@@ -297,10 +297,10 @@ PY
   if [[ "$pkgs" == ts ]]; then
     # A TypeScript mutant: build the test server once, from the pristine
     # copy, then run the SDK's build, type check and tests.
-    if [[ ! -x "$work/bin/zbar-testserver" ]]; then
-      (cd "$work/orig" && go build -o "$work/bin/zbar" ./cmd/zbar && go build -o "$work/bin/zbar-testserver" ./sdk/conformance/testserver) || exit 1
+    if [[ ! -x "$work/bin/tupl-testserver" ]]; then
+      (cd "$work/orig" && go build -o "$work/bin/tupl" ./cmd/tupl && go build -o "$work/bin/tupl-testserver" ./sdk/conformance/testserver) || exit 1
     fi
-    if limit 300 env ZBAR_TESTSERVER="$work/bin/zbar-testserver" make -s sdk-ts-test >"$work/mutant.log" 2>&1; then
+    if limit 300 env TUPL_TESTSERVER="$work/bin/tupl-testserver" make -s sdk-ts-test >"$work/mutant.log" 2>&1; then
       echo "SURVIVED     $name"
       failed+=("$name")
     elif timed_out "$name"; then
@@ -349,14 +349,14 @@ done < "$work/orig/scripts/mutants.txt"
 # Every test server the run started must be gone: one still running means a
 # test leaks servers when it fails.
 leftover=0
-for pid in $(pgrep -f 'zbar serve' || true); do
+for pid in $(pgrep -f 'tupl serve' || true); do
   # A server that exited since pgrep is gone; one lsof can't read could be
   # a leak, so it fails the run rather than pass unseen.
   kill -0 "$pid" 2>/dev/null || continue
   if ! cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || [[ -z "$cwd" ]]; then
     kill -0 "$pid" 2>/dev/null || continue
-    echo "LSOF FAILED  can't read the working directory of zbar serve $pid"
-    failed+=("lsof failed for zbar serve $pid")
+    echo "LSOF FAILED  can't read the working directory of tupl serve $pid"
+    failed+=("lsof failed for tupl serve $pid")
     continue
   fi
   case "$cwd" in

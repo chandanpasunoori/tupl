@@ -1,9 +1,9 @@
-package zbar
+package tupl
 
 import (
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // Relationship says that a subject has a relation on a resource.
@@ -28,7 +28,7 @@ func Object(typ, id string) Subject { return Subject{Type: typ, ID: id} }
 func Everyone(typ string) Subject { return Subject{Type: typ, ID: tuple.Wildcard} }
 
 // Rel returns the subject set of the holders of rel on s, such as
-// zbar.Object("team", "eng").Rel("member") for team:eng#member.
+// tupl.Object("team", "eng").Rel("member") for team:eng#member.
 func (s Subject) Rel(rel string) Subject {
 	s.Relation = rel
 	return s
@@ -36,10 +36,10 @@ func (s Subject) Rel(rel string) Subject {
 
 func (s Subject) String() string { return tuple.Subject(s).String() }
 
-// Can starts a check: zbar.User("alice").Can("edit").On("document", "readme").
+// Can starts a check: tupl.User("alice").Can("edit").On("document", "readme").
 func (s Subject) Can(permission string) Asking { return Asking{s, permission} }
 
-// As starts a relationship: zbar.User("alice").As("editor").On("document", "readme").
+// As starts a relationship: tupl.User("alice").As("editor").On("document", "readme").
 func (s Subject) As(relation string) Granting { return Granting{s, relation} }
 
 // Asking is a check without its resource.
@@ -54,7 +54,7 @@ func (a Asking) On(typ, id string) CheckRequest {
 }
 
 // All completes a lookup of every resource of type typ the subject has the
-// permission on: zbar.User("alice").Can("view").All("document").
+// permission on: tupl.User("alice").Can("view").All("document").
 func (a Asking) All(typ string) LookupRequest {
 	return LookupRequest{ResourceType: typ, Permission: a.permission, Subject: tuple.Subject(a.subject)}
 }
@@ -67,7 +67,7 @@ type LookupRequest struct {
 }
 
 // Subjects starts a lookup of the subjects of type typ that have a
-// permission: zbar.Subjects("user").Can("view").On("document", "readme").
+// permission: tupl.Subjects("user").Can("view").On("document", "readme").
 func Subjects(typ string) SubjectsOf { return SubjectsOf{typ} }
 
 // SubjectsOf is a subject lookup without its permission.

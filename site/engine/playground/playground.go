@@ -1,4 +1,4 @@
-// Package playground is the engine of zbar's browser playground: the
+// Package playground is the engine of tupl's browser playground: the
 // in-memory evaluator behind a small API that speaks plain structs, for
 // site/engine to hand to JavaScript as JSON.
 //
@@ -17,12 +17,12 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/schema"
-	"github.com/chandanpasunoori/zbar/tuple"
-	"github.com/chandanpasunoori/zbar/validation"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/schema"
+	"github.com/chandanpasunoori/tupl/tuple"
+	"github.com/chandanpasunoori/tupl/validation"
 )
 
 // Problem is something wrong at a line and column of an editor's text.
@@ -53,7 +53,7 @@ type Loaded struct {
 
 // Session is the playground's current state.
 type Session struct {
-	z   *zbar.Engine
+	z   *tupl.Engine
 	err string // why there is no engine: the schema doesn't load
 }
 
@@ -99,12 +99,12 @@ func (s *Session) Load(schemaText, relationshipsText string) Loaded {
 		}
 		out.Types = append(out.Types, t)
 	}
-	z := zbar.New(memory.New())
+	z := tupl.New(memory.New())
 	if _, err := z.WriteSchema(ctx, schemaText); err != nil {
 		out.Schema = append(out.Schema, Problem{Line: 1, Col: 1, Msg: err.Error()})
 		return out
 	}
-	var rels []zbar.Relationship
+	var rels []tupl.Relationship
 	objects, subjects := map[string]bool{}, map[string]bool{}
 	for i, line := range strings.Split(relationshipsText, "\n") {
 		text := strings.TrimSpace(line)
@@ -113,7 +113,7 @@ func (s *Session) Load(schemaText, relationshipsText string) Loaded {
 		}
 		r, err := tuple.Parse(text)
 		if err == nil {
-			err = zbar.ValidateRelationship(sch, r)
+			err = tupl.ValidateRelationship(sch, r)
 		}
 		if err != nil {
 			out.Relationships = append(out.Relationships, Problem{Line: i + 1, Col: 1, Msg: err.Error()})
@@ -226,16 +226,16 @@ type Checked struct {
 	Error       string `json:"error,omitempty"`
 }
 
-func (s *Session) request(resource, permission, subject string) (zbar.CheckRequest, error) {
+func (s *Session) request(resource, permission, subject string) (tupl.CheckRequest, error) {
 	r, err := tuple.ParseObject(strings.TrimSpace(resource))
 	if err != nil {
-		return zbar.CheckRequest{}, fmt.Errorf("resource: %w", err)
+		return tupl.CheckRequest{}, fmt.Errorf("resource: %w", err)
 	}
 	sub, err := tuple.ParseSubject(strings.TrimSpace(subject))
 	if err != nil {
-		return zbar.CheckRequest{}, fmt.Errorf("subject: %w", err)
+		return tupl.CheckRequest{}, fmt.Errorf("subject: %w", err)
 	}
-	return zbar.CheckRequest{Resource: r, Permission: strings.TrimSpace(permission), Subject: sub}, nil
+	return tupl.CheckRequest{Resource: r, Permission: strings.TrimSpace(permission), Subject: sub}, nil
 }
 
 // Check answers whether subject has permission on resource, with the
@@ -298,7 +298,7 @@ func (s *Session) Lookup(resourceType, permission, subject string) Found {
 		return Found{Items: []string{}, Error: err.Error()}
 	}
 	out := Found{Items: []string{}}
-	for id, err := range s.z.Lookup(context.Background(), zbar.LookupRequest{ResourceType: strings.TrimSpace(resourceType), Permission: strings.TrimSpace(permission), Subject: sub}) {
+	for id, err := range s.z.Lookup(context.Background(), tupl.LookupRequest{ResourceType: strings.TrimSpace(resourceType), Permission: strings.TrimSpace(permission), Subject: sub}) {
 		if err != nil {
 			return Found{Items: []string{}, Error: err.Error()}
 		}
@@ -318,7 +318,7 @@ func (s *Session) LookupSubjects(resource, permission, subjectType string) Found
 		return Found{Items: []string{}, Error: err.Error()}
 	}
 	out := Found{Items: []string{}}
-	for sub, err := range s.z.LookupSubjects(context.Background(), zbar.SubjectsRequest{Resource: o, Permission: strings.TrimSpace(permission), SubjectType: strings.TrimSpace(subjectType)}) {
+	for sub, err := range s.z.LookupSubjects(context.Background(), tupl.SubjectsRequest{Resource: o, Permission: strings.TrimSpace(permission), SubjectType: strings.TrimSpace(subjectType)}) {
 		if err != nil {
 			return Found{Items: []string{}, Error: err.Error()}
 		}
@@ -369,7 +369,7 @@ func (s *Session) Assertions(text string) []Assertion {
 			out = append(out, a)
 			continue
 		}
-		ok, err := s.z.Check(context.Background(), zbar.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject})
+		ok, err := s.z.Check(context.Background(), tupl.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject})
 		if err != nil {
 			a.Error = err.Error()
 		} else {
@@ -387,7 +387,7 @@ type Formatted struct {
 	Problems []Problem `json:"problems,omitempty"`
 }
 
-// Format writes schemaText the way zbar schema fmt does.
+// Format writes schemaText the way tupl schema fmt does.
 func Format(schemaText string) Formatted {
 	f, err := schema.Parse(schemaText)
 	if err != nil {
@@ -404,7 +404,7 @@ type Imported struct {
 	Error         string `json:"error,omitempty"`
 }
 
-// ImportYAML reads a validation file (SpiceDB's format, as zbar validate
+// ImportYAML reads a validation file (SpiceDB's format, as tupl validate
 // reads).
 func ImportYAML(text string) Imported {
 	f, err := validation.Parse("playground.yaml", []byte(text))
@@ -429,7 +429,7 @@ func ImportYAML(text string) Imported {
 	return Imported{Schema: f.Schema, Relationships: strings.Join(rels, "\n"), Assertions: strings.Join(asserts, "\n")}
 }
 
-// ExportYAML writes the editors as a validation file, which zbar validate
+// ExportYAML writes the editors as a validation file, which tupl validate
 // runs in CI.
 func ExportYAML(schemaText, relationshipsText, assertionsText string) string {
 	var yes, no []*yaml.Node

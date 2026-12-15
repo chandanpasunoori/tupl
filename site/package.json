@@ -1,5 +1,5 @@
 {
-  "name": "zbar-site",
+  "name": "tupl-site",
   "private": true,
   "description": "The website: its TypeScript, and the tests that drive it in a browser",
   "license": "Apache-2.0",

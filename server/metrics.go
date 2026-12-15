@@ -7,7 +7,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/tupl/eval"
 )
 
 type metrics struct {
@@ -28,30 +28,30 @@ func newMetrics(walks *eval.WalkCache) *metrics {
 	m := &metrics{
 		registry: prometheus.NewRegistry(),
 		checks: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "zbar_checks_total", Help: "Checks answered, by result: allowed, denied or error.",
+			Name: "tupl_checks_total", Help: "Checks answered, by result: allowed, denied or error.",
 		}, []string{"result"}),
 		checkSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Name: "zbar_check_duration_seconds", Help: "Time to answer one check.",
+			Name: "tupl_check_duration_seconds", Help: "Time to answer one check.",
 			Buckets: prometheus.ExponentialBuckets(0.0001, 2, 16),
 		}),
 		cacheRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "zbar_check_cache_requests_total", Help: "Check cache lookups, by outcome: hit or miss.",
+			Name: "tupl_check_cache_requests_total", Help: "Check cache lookups, by outcome: hit or miss.",
 		}, []string{"outcome"}),
 		datastoreErrors: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "zbar_datastore_errors_total", Help: "Requests that failed because the datastore did.",
+			Name: "tupl_datastore_errors_total", Help: "Requests that failed because the datastore did.",
 		}),
 		feedResets: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "zbar_feed_resets_total", Help: "Times the change feed broke and the cache was flushed.",
+			Name: "tupl_feed_resets_total", Help: "Times the change feed broke and the cache was flushed.",
 		}),
 		feedRevision: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "zbar_feed_revision", Help: "The newest revision the change feed has delivered.",
+			Name: "tupl_feed_revision", Help: "The newest revision the change feed has delivered.",
 		}),
 		compared: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "zbar_compared_checks_total",
-			Help: "Checks that carried another system's decision, by outcome (agree, zbar_allows, zbar_denies or error), resource type and permission. A failed check has empty type and permission.",
+			Name: "tupl_compared_checks_total",
+			Help: "Checks that carried another system's decision, by outcome (agree, tupl_allows, tupl_denies or error), resource type and permission. A failed check has empty type and permission.",
 		}, []string{"outcome", "resource_type", "permission"}),
 		mismatchesUnlogged: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "zbar_mismatches_unlogged_total",
+			Name: "tupl_mismatches_unlogged_total",
 			Help: "Disagreements with another system not written to the decision log: over mismatch_log_per_second, or with no decision log set.",
 		}),
 	}
@@ -64,16 +64,16 @@ func newMetrics(walks *eval.WalkCache) *metrics {
 		}
 		m.registry.MustRegister(
 			prometheus.NewCounterFunc(prometheus.CounterOpts{
-				Name: "zbar_walk_cache_requests_total", Help: "Lookup pages that asked the walk cache, by outcome.", ConstLabels: prometheus.Labels{"outcome": "hit"},
+				Name: "tupl_walk_cache_requests_total", Help: "Lookup pages that asked the walk cache, by outcome.", ConstLabels: prometheus.Labels{"outcome": "hit"},
 			}, stat(func(s eval.WalkCacheStats) int64 { return s.Hits })),
 			prometheus.NewCounterFunc(prometheus.CounterOpts{
-				Name: "zbar_walk_cache_requests_total", Help: "Lookup pages that asked the walk cache, by outcome.", ConstLabels: prometheus.Labels{"outcome": "miss"},
+				Name: "tupl_walk_cache_requests_total", Help: "Lookup pages that asked the walk cache, by outcome.", ConstLabels: prometheus.Labels{"outcome": "miss"},
 			}, stat(func(s eval.WalkCacheStats) int64 { return s.Misses })),
 			prometheus.NewCounterFunc(prometheus.CounterOpts{
-				Name: "zbar_walk_cache_evictions_total", Help: "Walks dropped from the walk cache to make room.",
+				Name: "tupl_walk_cache_evictions_total", Help: "Walks dropped from the walk cache to make room.",
 			}, stat(func(s eval.WalkCacheStats) int64 { return s.Evictions })),
 			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-				Name: "zbar_walk_cache_bytes", Help: "The walk cache's size, as it counts bytes.",
+				Name: "tupl_walk_cache_bytes", Help: "The walk cache's size, as it counts bytes.",
 			}, stat(func(s eval.WalkCacheStats) int64 { return s.Bytes })),
 		)
 	}

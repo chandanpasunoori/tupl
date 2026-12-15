@@ -20,16 +20,16 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/chandanpasunoori/zbar"
-	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
-	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/tupl"
+	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
+	"github.com/chandanpasunoori/tupl/gen/tupl/v1/tuplv1connect"
 )
 
 // fake is a server whose answers the test sets.
 type fake struct {
-	zbarv1connect.UnimplementedPermissionsServiceHandler
-	zbarv1connect.UnimplementedRelationshipsServiceHandler
-	zbarv1connect.UnimplementedSchemaServiceHandler
+	tuplv1connect.UnimplementedPermissionsServiceHandler
+	tuplv1connect.UnimplementedRelationshipsServiceHandler
+	tuplv1connect.UnimplementedSchemaServiceHandler
 
 	mu      sync.Mutex
 	calls   int
@@ -39,7 +39,7 @@ type fake struct {
 	// fails is negative.
 	fail   *connect.Error
 	fails  int
-	result zbarv1.Result
+	result tuplv1.Result
 	delay  time.Duration
 	// short drops this many results from a bulk check's reply.
 	short int
@@ -76,7 +76,7 @@ func (f *fake) count() int {
 	return f.calls
 }
 
-func (f *fake) Check(ctx context.Context, req *connect.Request[zbarv1.CheckRequest]) (*connect.Response[zbarv1.CheckResponse], error) {
+func (f *fake) Check(ctx context.Context, req *connect.Request[tuplv1.CheckRequest]) (*connect.Response[tuplv1.CheckResponse], error) {
 	if err := f.called(req.Header()); err != nil {
 		return nil, err
 	}
@@ -86,56 +86,56 @@ func (f *fake) Check(ctx context.Context, req *connect.Request[zbarv1.CheckReque
 		return nil, ctx.Err()
 	case <-time.After(f.delay):
 	}
-	return connect.NewResponse(&zbarv1.CheckResponse{Result: f.result, Allowed: true}), nil
+	return connect.NewResponse(&tuplv1.CheckResponse{Result: f.result, Allowed: true}), nil
 }
 
-func (f *fake) BulkCheck(_ context.Context, req *connect.Request[zbarv1.BulkCheckRequest]) (*connect.Response[zbarv1.BulkCheckResponse], error) {
+func (f *fake) BulkCheck(_ context.Context, req *connect.Request[tuplv1.BulkCheckRequest]) (*connect.Response[tuplv1.BulkCheckResponse], error) {
 	if err := f.called(req.Header()); err != nil {
 		return nil, err
 	}
-	resp := &zbarv1.BulkCheckResponse{}
+	resp := &tuplv1.BulkCheckResponse{}
 	for _, it := range req.Msg.GetItems() {
 		f.sawLegacy(it.LegacyAllowed)
-		resp.Results = append(resp.Results, &zbarv1.BulkCheckResult{Result: f.result, Allowed: true})
+		resp.Results = append(resp.Results, &tuplv1.BulkCheckResult{Result: f.result, Allowed: true})
 	}
 	resp.Results = resp.Results[:len(resp.Results)-f.short]
 	return connect.NewResponse(resp), nil
 }
 
-func (f *fake) WriteRelationships(_ context.Context, req *connect.Request[zbarv1.WriteRelationshipsRequest]) (*connect.Response[zbarv1.WriteRelationshipsResponse], error) {
+func (f *fake) WriteRelationships(_ context.Context, req *connect.Request[tuplv1.WriteRelationshipsRequest]) (*connect.Response[tuplv1.WriteRelationshipsResponse], error) {
 	if err := f.called(req.Header()); err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&zbarv1.WriteRelationshipsResponse{WrittenAt: "tok"}), nil
+	return connect.NewResponse(&tuplv1.WriteRelationshipsResponse{WrittenAt: "tok"}), nil
 }
 
-func (f *fake) ReadRelationships(_ context.Context, req *connect.Request[zbarv1.ReadRelationshipsRequest]) (*connect.Response[zbarv1.ReadRelationshipsResponse], error) {
+func (f *fake) ReadRelationships(_ context.Context, req *connect.Request[tuplv1.ReadRelationshipsRequest]) (*connect.Response[tuplv1.ReadRelationshipsResponse], error) {
 	if err := f.called(req.Header()); err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&zbarv1.ReadRelationshipsResponse{}), nil
+	return connect.NewResponse(&tuplv1.ReadRelationshipsResponse{}), nil
 }
 
-func (f *fake) LookupResources(_ context.Context, req *connect.Request[zbarv1.LookupResourcesRequest]) (*connect.Response[zbarv1.LookupResourcesResponse], error) {
+func (f *fake) LookupResources(_ context.Context, req *connect.Request[tuplv1.LookupResourcesRequest]) (*connect.Response[tuplv1.LookupResourcesResponse], error) {
 	if err := f.called(req.Header()); err != nil {
 		return nil, err
 	}
 	ids, next := f.pages(req.Msg.GetCursor())
-	return connect.NewResponse(&zbarv1.LookupResourcesResponse{ResourceIds: ids, NextCursor: next}), nil
+	return connect.NewResponse(&tuplv1.LookupResourcesResponse{ResourceIds: ids, NextCursor: next}), nil
 }
 
-func (f *fake) WriteSchema(_ context.Context, req *connect.Request[zbarv1.WriteSchemaRequest]) (*connect.Response[zbarv1.WriteSchemaResponse], error) {
+func (f *fake) WriteSchema(_ context.Context, req *connect.Request[tuplv1.WriteSchemaRequest]) (*connect.Response[tuplv1.WriteSchemaResponse], error) {
 	if err := f.called(req.Header()); err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&zbarv1.WriteSchemaResponse{WrittenAt: "tok"}), nil
+	return connect.NewResponse(&tuplv1.WriteSchemaResponse{WrittenAt: "tok"}), nil
 }
 
 func serve(t *testing.T, f *fake) string {
 	mux := http.NewServeMux()
-	mux.Handle(zbarv1connect.NewPermissionsServiceHandler(f))
-	mux.Handle(zbarv1connect.NewRelationshipsServiceHandler(f))
-	mux.Handle(zbarv1connect.NewSchemaServiceHandler(f))
+	mux.Handle(tuplv1connect.NewPermissionsServiceHandler(f))
+	mux.Handle(tuplv1connect.NewRelationshipsServiceHandler(f))
+	mux.Handle(tuplv1connect.NewSchemaServiceHandler(f))
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.paths = append(f.paths, r.URL.Path)
@@ -146,7 +146,7 @@ func serve(t *testing.T, f *fake) string {
 	return s.URL
 }
 
-const testKey = "zbar_THISKEYMUSTNEVERBEPRINTED"
+const testKey = "tupl_THISKEYMUSTNEVERBEPRINTED"
 
 func newTest(url string, opts ...Option) *Client {
 	c := New(url, testKey, opts...)
@@ -154,12 +154,12 @@ func newTest(url string, opts ...Option) *Client {
 	return c
 }
 
-var aliceEdits = zbar.User("alice").Can("edit").On("document", "readme")
+var aliceEdits = tupl.User("alice").Can("edit").On("document", "readme")
 
 // Only RESULT_HAS_PERMISSION allows, whatever the allowed field says.
 func TestDenyUnlessExplicit(t *testing.T) {
 	ctx := t.Context()
-	for _, r := range []zbarv1.Result{zbarv1.Result_RESULT_UNSPECIFIED, zbarv1.Result_RESULT_CONDITIONAL, zbarv1.Result(7), zbarv1.Result_RESULT_NO_PERMISSION} {
+	for _, r := range []tuplv1.Result{tuplv1.Result_RESULT_UNSPECIFIED, tuplv1.Result_RESULT_CONDITIONAL, tuplv1.Result(7), tuplv1.Result_RESULT_NO_PERMISSION} {
 		f := &fake{result: r}
 		c := newTest(serve(t, f))
 		if ok, err := c.Check(ctx, aliceEdits); ok || err != nil {
@@ -172,7 +172,7 @@ func TestDenyUnlessExplicit(t *testing.T) {
 			t.Errorf("CheckAll with %v and allowed=true: %v, %v; want denied", r, oks, err)
 		}
 	}
-	c := newTest(serve(t, &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}))
+	c := newTest(serve(t, &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}))
 	if ok, err := c.Check(ctx, aliceEdits); !ok || err != nil {
 		t.Errorf("Check with RESULT_HAS_PERMISSION: %v, %v; want allowed", ok, err)
 	}
@@ -189,13 +189,13 @@ func TestKeyNeverPrinted(t *testing.T) {
 	}
 	down := "http://" + l.Addr().String()
 	_ = l.Close()
-	slow := newTest(serve(t, &fake{delay: time.Second, result: zbarv1.Result_RESULT_HAS_PERMISSION}), WithTimeout(20*time.Millisecond))
+	slow := newTest(serve(t, &fake{delay: time.Second, result: tuplv1.Result_RESULT_HAS_PERMISSION}), WithTimeout(20*time.Millisecond))
 
 	var printed []string
 	// A struct holding a client in an unexported field prints it raw,
 	// without calling its Format.
 	holder := struct{ c Client }{*c}
-	for _, v := range []any{c, *c, c.Using(zbar.Full()), New(down, testKey), holder, &holder} {
+	for _, v := range []any{c, *c, c.Using(tupl.Full()), New(down, testKey), holder, &holder} {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
 			printed = append(printed, fmt.Sprintf(verb, v))
 		}
@@ -203,7 +203,7 @@ func TestKeyNeverPrinted(t *testing.T) {
 	var errs []error
 	_, err = c.Check(ctx, aliceEdits)
 	errs = append(errs, err)
-	_, err = c.Write(ctx, zbar.Create(zbar.User("a").As("owner").On("document", "x")))
+	_, err = c.Write(ctx, tupl.Create(tupl.User("a").As("owner").On("document", "x")))
 	errs = append(errs, err)
 	_, err = New(down, testKey).Check(ctx, aliceEdits)
 	errs = append(errs, err)
@@ -251,9 +251,9 @@ func TestRetries(t *testing.T) {
 	ctx := t.Context()
 	unavailable := connect.NewError(connect.CodeUnavailable, errors.New("down"))
 	aborted := connect.NewError(connect.CodeAborted, errors.New("schema changed"))
-	aborted.Meta().Set(zbar.ReasonHeader, "schema_changed")
-	rel := zbar.User("a").As("owner").On("document", "x")
-	owners := zbar.Match("document", "x", "owner")
+	aborted.Meta().Set(tupl.ReasonHeader, "schema_changed")
+	rel := tupl.User("a").As("owner").On("document", "x")
+	owners := tupl.Match("document", "x", "owner")
 	type call func(*Client) error
 	reads := map[string]call{
 		"check":     func(c *Client) error { _, err := c.Check(ctx, aliceEdits); return err },
@@ -262,17 +262,17 @@ func TestRetries(t *testing.T) {
 	writes := map[string]call{
 		"touch":  func(c *Client) error { _, err := c.Grant(ctx, rel); return err },
 		"delete": func(c *Client) error { _, err := c.Revoke(ctx, rel); return err },
-		"create": func(c *Client) error { _, err := c.Write(ctx, zbar.Create(rel)); return err },
+		"create": func(c *Client) error { _, err := c.Write(ctx, tupl.Create(rel)); return err },
 		"require": func(c *Client) error {
-			_, err := c.Write(ctx, zbar.Touch(rel), zbar.Require(owners))
+			_, err := c.Write(ctx, tupl.Touch(rel), tupl.Require(owners))
 			return err
 		},
 		"forbid": func(c *Client) error {
-			_, err := c.Write(ctx, zbar.Touch(rel), zbar.Forbid(owners))
+			_, err := c.Write(ctx, tupl.Touch(rel), tupl.Forbid(owners))
 			return err
 		},
 		"ensure": func(c *Client) error {
-			_, err := c.Write(ctx, zbar.Delete(rel), zbar.Ensure(owners))
+			_, err := c.Write(ctx, tupl.Delete(rel), tupl.Ensure(owners))
 			return err
 		},
 		"schema": func(c *Client) error { _, err := c.WriteSchema(ctx, "definition user {}"); return err },
@@ -285,7 +285,7 @@ func TestRetries(t *testing.T) {
 		ok       bool
 	}
 	run := func(t *testing.T, c call, o outcome) {
-		f := &fake{fail: o.fail, fails: o.fails, result: zbarv1.Result_RESULT_HAS_PERMISSION}
+		f := &fake{fail: o.fail, fails: o.fails, result: tuplv1.Result_RESULT_HAS_PERMISSION}
 		url := serve(t, f)
 		cl := newTest(url, WithHTTPClient(&http.Client{Transport: &refusing{n: o.refuse, next: http.DefaultTransport}}))
 		err := c(cl)
@@ -325,7 +325,7 @@ func TestRetryStopsAtDeadline(t *testing.T) {
 		start := time.Now()
 		_, err := c.Check(ctx, aliceEdits)
 		cancel()
-		if code := zbar.CodeOf(err); (code != zbar.CodeUnavailable && code != zbar.CodeDeadlineExceeded) || time.Since(start) > 200*time.Millisecond {
+		if code := tupl.CodeOf(err); (code != tupl.CodeUnavailable && code != tupl.CodeDeadlineExceeded) || time.Since(start) > 200*time.Millisecond {
 			t.Fatalf("after %v and %d calls: %v; want unavailable or deadline_exceeded by the 100ms deadline", time.Since(start), f.count(), err)
 		}
 	}
@@ -333,11 +333,11 @@ func TestRetryStopsAtDeadline(t *testing.T) {
 
 // Every request has a timeout, and the server is told how long is left.
 func TestTimeout(t *testing.T) {
-	f := &fake{delay: 2 * time.Second, result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	f := &fake{delay: 2 * time.Second, result: tuplv1.Result_RESULT_HAS_PERMISSION}
 	c := newTest(serve(t, f), WithTimeout(200*time.Millisecond))
 	start := time.Now()
 	_, err := c.Check(t.Context(), aliceEdits)
-	if !errors.Is(err, context.DeadlineExceeded) || zbar.CodeOf(err) != zbar.CodeDeadlineExceeded || time.Since(start) > time.Second {
+	if !errors.Is(err, context.DeadlineExceeded) || tupl.CodeOf(err) != tupl.CodeDeadlineExceeded || time.Since(start) > time.Second {
 		t.Fatalf("after %v: %v; want deadline_exceeded at about 200ms", time.Since(start), err)
 	}
 	if f.count() != 1 {
@@ -354,7 +354,7 @@ func TestTimeout(t *testing.T) {
 // Connect-Timeout-Ms is what is left: a caller's deadline sooner than the
 // timeout wins.
 func TestTimeoutHeaderIsWhatIsLeft(t *testing.T) {
-	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	f := &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}
 	c := newTest(serve(t, f))
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -372,7 +372,7 @@ func TestTimeoutHeaderIsWhatIsLeft(t *testing.T) {
 // A timeout past 10 digits of ms works as a long one, with no header: a
 // server refuses a longer one, and connect-go leaves it off.
 func TestVeryLongTimeout(t *testing.T) {
-	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	f := &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}
 	url := serve(t, f)
 	for _, d := range []time.Duration{200 * 24 * time.Hour, time.Duration(math.MaxInt64)} {
 		if ok, err := newTest(url, WithTimeout(d)).Check(t.Context(), aliceEdits); !ok || err != nil {
@@ -390,7 +390,7 @@ func TestVeryLongTimeout(t *testing.T) {
 
 // The default timeout is 10s.
 func TestDefaultTimeout(t *testing.T) {
-	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	f := &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}
 	c := New(serve(t, f), testKey)
 	if _, err := c.Check(t.Context(), aliceEdits); err != nil {
 		t.Fatal(err)
@@ -404,14 +404,14 @@ func TestDefaultTimeout(t *testing.T) {
 }
 
 func TestUserAgent(t *testing.T) {
-	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	f := &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}
 	if _, err := newTest(serve(t, f)).Check(t.Context(), aliceEdits); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if got := f.headers[0].Get("User-Agent"); got != "zbar-go/"+Version {
-		t.Fatalf("User-Agent %q; want zbar-go/%s", got, Version)
+	if got := f.headers[0].Get("User-Agent"); got != "tupl-go/"+Version {
+		t.Fatalf("User-Agent %q; want tupl-go/%s", got, Version)
 	}
 }
 
@@ -419,11 +419,11 @@ func TestUserAgent(t *testing.T) {
 // context errors through its code.
 func TestErrorIs(t *testing.T) {
 	ce := connect.NewError(connect.CodeFailedPrecondition, errors.New("no schema"))
-	ce.Meta().Set(zbar.ReasonHeader, "no_schema")
-	ce.Meta().Set(zbar.RequestIDHeader, "R1")
+	ce.Meta().Set(tupl.ReasonHeader, "no_schema")
+	ce.Meta().Set(tupl.RequestIDHeader, "R1")
 	f := &fake{fail: ce, fails: -1}
 	_, err := newTest(serve(t, f)).Check(t.Context(), aliceEdits)
-	if !errors.Is(err, zbar.ErrNoSchema) || errors.Is(err, zbar.ErrOrphans) || zbar.ReasonOf(err) != "no_schema" {
+	if !errors.Is(err, tupl.ErrNoSchema) || errors.Is(err, tupl.ErrOrphans) || tupl.ReasonOf(err) != "no_schema" {
 		t.Fatalf("%v: should match ErrNoSchema only", err)
 	}
 	if !strings.Contains(err.Error(), "R1") {
@@ -433,14 +433,14 @@ func TestErrorIs(t *testing.T) {
 	f.fail = connect.NewError(connect.CodeCanceled, errors.New("canceled"))
 	f.mu.Unlock()
 	_, err = newTest(serve(t, f)).Check(t.Context(), aliceEdits)
-	if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, zbar.ErrNoSchema) {
+	if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, tupl.ErrNoSchema) {
 		t.Fatalf("%v: should match context.Canceled only", err)
 	}
 }
 
 // A check carries another system's decision only when it was given one.
 func TestLegacyDecisionIsSent(t *testing.T) {
-	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	f := &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}
 	c := newTest(serve(t, f))
 	ctx := t.Context()
 	if _, err := c.Check(ctx, aliceEdits.ComparedWith(false)); err != nil {
@@ -462,7 +462,7 @@ func TestLegacyDecisionIsSent(t *testing.T) {
 
 // A reply with fewer results than checks is an error, never a short list.
 func TestCheckAllCountsResults(t *testing.T) {
-	c := newTest(serve(t, &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION, short: 1}))
+	c := newTest(serve(t, &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION, short: 1}))
 	oks, err := c.CheckAll(t.Context(), aliceEdits, aliceEdits)
 	if err == nil || oks != nil {
 		t.Fatalf("2 checks, 1 result: %v, %v; want an error", oks, err)
@@ -520,16 +520,16 @@ func TestHTTPErrors(t *testing.T) {
 				call  func(*Client) error
 			}{
 				{"a write", r.WriteSends, func(c *Client) error {
-					_, err := c.Grant(t.Context(), zbar.User("a").As("owner").On("document", "x"))
+					_, err := c.Grant(t.Context(), tupl.User("a").As("owner").On("document", "x"))
 					return err
 				}},
 				{"a read", r.ReadSends, func(c *Client) error { _, err := c.Check(t.Context(), aliceEdits); return err }},
 			} {
 				rt := &replies{status: r.Status, headers: r.Headers, body: r.Body}
-				err := c.call(newTest("http://zbar.test", WithHTTPClient(&http.Client{Transport: rt})))
-				if string(zbar.CodeOf(err)) != r.Code || zbar.ReasonOf(err) != r.Reason || rt.sends != c.sends {
+				err := c.call(newTest("http://tupl.test", WithHTTPClient(&http.Client{Transport: rt})))
+				if string(tupl.CodeOf(err)) != r.Code || tupl.ReasonOf(err) != r.Reason || rt.sends != c.sends {
 					t.Errorf("%s: %d sends, %v (reason %q); want %d sends, code %s, reason %q",
-						c.what, rt.sends, err, zbar.ReasonOf(err), c.sends, r.Code, r.Reason)
+						c.what, rt.sends, err, tupl.ReasonOf(err), c.sends, r.Code, r.Reason)
 				}
 			}
 		})
@@ -554,7 +554,7 @@ func TestSharedDenials(t *testing.T) {
 	}
 	for _, r := range table.Replies {
 		rt := &replies{status: 200, headers: map[string]string{"Content-Type": "application/json"}, body: r.Body}
-		if ok, err := newTest("http://zbar.test", WithHTTPClient(&http.Client{Transport: rt})).Check(t.Context(), aliceEdits); ok {
+		if ok, err := newTest("http://tupl.test", WithHTTPClient(&http.Client{Transport: rt})).Check(t.Context(), aliceEdits); ok {
 			t.Errorf("%s: allowed (%v)", r.Name, err)
 		}
 	}
@@ -566,7 +566,7 @@ func TestSharedDenials(t *testing.T) {
 func TestRetriesOnRealSockets(t *testing.T) {
 	ctx := t.Context()
 	grant := func(c *Client) error {
-		_, err := c.Grant(ctx, zbar.User("a").As("owner").On("document", "x"))
+		_, err := c.Grant(ctx, tupl.User("a").As("owner").On("document", "x"))
 		return err
 	}
 	check := func(c *Client) error { _, err := c.Check(ctx, aliceEdits); return err }
@@ -587,7 +587,7 @@ func TestRetriesOnRealSockets(t *testing.T) {
 			return (&net.Dialer{}).DialContext(ctx, network, a)
 		}}
 		err = grant(newTest("http://"+addr, WithHTTPClient(&http.Client{Transport: tr})))
-		if zbar.CodeOf(err) != zbar.CodeUnavailable || dials != 3 {
+		if tupl.CodeOf(err) != tupl.CodeUnavailable || dials != 3 {
 			t.Fatalf("%d dials, %v; want 3 and unavailable", dials, err)
 		}
 	})
@@ -631,11 +631,11 @@ func TestRetriesOnRealSockets(t *testing.T) {
 
 	t.Run("a server that reads the request and hangs up", func(t *testing.T) {
 		url, requests := serveRaw(t, func(net.Conn) {})
-		if err := grant(newTest(url)); zbar.CodeOf(err) != zbar.CodeUnavailable || requests() != 1 {
+		if err := grant(newTest(url)); tupl.CodeOf(err) != tupl.CodeUnavailable || requests() != 1 {
 			t.Fatalf("write: %d requests, %v; want 1 and unavailable", requests(), err)
 		}
 		url, requests = serveRaw(t, func(net.Conn) {})
-		if err := check(newTest(url)); zbar.CodeOf(err) != zbar.CodeUnavailable || requests() != 3 {
+		if err := check(newTest(url)); tupl.CodeOf(err) != tupl.CodeUnavailable || requests() != 3 {
 			t.Fatalf("read: %d requests, %v; want 3 and unavailable", requests(), err)
 		}
 	})
@@ -661,7 +661,7 @@ func TestRetriesOnRealSockets(t *testing.T) {
 			url, _ := serveRaw(t, answer)
 			start := time.Now()
 			_, err := New(url, testKey, WithTimeout(500*time.Millisecond)).Check(ctx, aliceEdits)
-			if took := time.Since(start); zbar.CodeOf(err) != zbar.CodeDeadlineExceeded || took > 800*time.Millisecond {
+			if took := time.Since(start); tupl.CodeOf(err) != tupl.CodeDeadlineExceeded || took > 800*time.Millisecond {
 				t.Fatalf("%v after %v; want deadline_exceeded at the 500ms timeout", err, took)
 			}
 		})
@@ -678,8 +678,8 @@ func TestRetriesOnRealSockets(t *testing.T) {
 			return net.Dial(network, addr)
 		}}
 		start := time.Now()
-		_, err := New(url, testKey, WithTimeout(500*time.Millisecond), WithHTTPClient(&http.Client{Transport: tr})).Revoke(ctx, zbar.User("a").As("owner").On("document", "x"))
-		if took := time.Since(start); zbar.CodeOf(err) != zbar.CodeDeadlineExceeded || took > 800*time.Millisecond {
+		_, err := New(url, testKey, WithTimeout(500*time.Millisecond), WithHTTPClient(&http.Client{Transport: tr})).Revoke(ctx, tupl.User("a").As("owner").On("document", "x"))
+		if took := time.Since(start); tupl.CodeOf(err) != tupl.CodeDeadlineExceeded || took > 800*time.Millisecond {
 			t.Fatalf("%v after %v; want deadline_exceeded at the 500ms timeout", err, took)
 		}
 		time.Sleep(time.Second)
@@ -693,11 +693,11 @@ func TestRetriesOnRealSockets(t *testing.T) {
 			_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\nContent-Length: 100\r\n\r\n\x0a\x05")
 		}
 		url, requests := serveRaw(t, cut)
-		if err := grant(newTest(url)); zbar.CodeOf(err) != zbar.CodeUnavailable || requests() != 1 {
+		if err := grant(newTest(url)); tupl.CodeOf(err) != tupl.CodeUnavailable || requests() != 1 {
 			t.Fatalf("write: %d requests, %v; want 1 and unavailable", requests(), err)
 		}
 		url, requests = serveRaw(t, cut)
-		if err := check(newTest(url)); zbar.CodeOf(err) != zbar.CodeUnavailable || requests() != 3 {
+		if err := check(newTest(url)); tupl.CodeOf(err) != tupl.CodeUnavailable || requests() != 3 {
 			t.Fatalf("read: %d requests, %v; want 3 and unavailable", requests(), err)
 		}
 	})
@@ -709,7 +709,7 @@ func TestPagesEndAfterAnError(t *testing.T) {
 	f := &fake{fail: connect.NewError(connect.CodePermissionDenied, errors.New("no")), fails: -1}
 	c := newTest(serve(t, f))
 	n := 0
-	for _, err := range c.Read(t.Context(), zbar.Match("document", "", "")) {
+	for _, err := range c.Read(t.Context(), tupl.Match("document", "", "")) {
 		if err == nil {
 			t.Fatal("a read that should fail yielded a relationship")
 		}
@@ -724,13 +724,13 @@ func TestPagesEndAfterAnError(t *testing.T) {
 
 // A key holding both ends of the range, 0x21 and 0x7E, is sent as it is.
 func TestKeyEdges(t *testing.T) {
-	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
-	if ok, err := New(serve(t, f), "zbar_!x~").Check(t.Context(), aliceEdits); !ok || err != nil {
+	f := &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}
+	if ok, err := New(serve(t, f), "tupl_!x~").Check(t.Context(), aliceEdits); !ok || err != nil {
 		t.Fatalf("%v, %v", ok, err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if got := f.headers[0].Get("Authorization"); got != "Bearer zbar_!x~" {
+	if got := f.headers[0].Get("Authorization"); got != "Bearer tupl_!x~" {
 		t.Fatalf("Authorization: %q", got)
 	}
 }
@@ -751,7 +751,7 @@ func TestRepeatedCursorEndsTheRead(t *testing.T) {
 	c := newTest(serve(t, f))
 	var got []string
 	var errs []error
-	for id, err := range c.Lookup(t.Context(), zbar.User("alice").Can("view").All("document")) {
+	for id, err := range c.Lookup(t.Context(), tupl.User("alice").Can("view").All("document")) {
 		if err != nil {
 			errs = append(errs, err)
 		} else {
@@ -761,7 +761,7 @@ func TestRepeatedCursorEndsTheRead(t *testing.T) {
 			break
 		}
 	}
-	if strings.Join(got, ",") != "x,y" || len(errs) != 1 || zbar.CodeOf(errs[0]) != zbar.CodeInternal || f.count() != 3 {
+	if strings.Join(got, ",") != "x,y" || len(errs) != 1 || tupl.CodeOf(errs[0]) != tupl.CodeInternal || f.count() != 3 {
 		t.Fatalf("got %v and %v after %d requests; want x, y, then one internal, after 3", got, errs, f.count())
 	}
 }
@@ -774,7 +774,7 @@ func TestBadURLs(t *testing.T) {
 		start := time.Now()
 		c := New(url, testKey)
 		_, err := c.Check(t.Context(), aliceEdits)
-		if zbar.CodeOf(err) != zbar.CodeInvalidArgument || zbar.ReasonOf(err) != "invalid" || time.Since(start) > 50*time.Millisecond {
+		if tupl.CodeOf(err) != tupl.CodeInvalidArgument || tupl.ReasonOf(err) != "invalid" || time.Since(start) > 50*time.Millisecond {
 			t.Errorf("%q: %v after %v; want invalid_argument at once", url, err, time.Since(start))
 		}
 		// A user or password in the URL is shown nowhere.
@@ -792,7 +792,7 @@ func TestBadURLs(t *testing.T) {
 
 // Schemes are case-insensitive, and a path prefix is fine.
 func TestURLForms(t *testing.T) {
-	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	f := &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}
 	url := serve(t, f)
 	for _, u := range []string{strings.Replace(url, "http://", "HTTP://", 1), url + "/"} {
 		if ok, err := New(u, testKey).Check(t.Context(), aliceEdits); !ok || err != nil {
@@ -802,20 +802,20 @@ func TestURLForms(t *testing.T) {
 	// A trailing slash is trimmed, not doubled before the path.
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.paths) != 2 || f.paths[1] != "/zbar.v1.PermissionsService/Check" {
-		t.Fatalf("paths %q; want /zbar.v1.PermissionsService/Check", f.paths)
+	if len(f.paths) != 2 || f.paths[1] != "/tupl.v1.PermissionsService/Check" {
+		t.Fatalf("paths %q; want /tupl.v1.PermissionsService/Check", f.paths)
 	}
 }
 
 // A key with a control character, as a key read from a file may end in a
 // newline, is refused, and nothing shows any part of it.
 func TestBadKeys(t *testing.T) {
-	f := &fake{result: zbarv1.Result_RESULT_HAS_PERMISSION}
+	f := &fake{result: tuplv1.Result_RESULT_HAS_PERMISSION}
 	url := serve(t, f)
 	for _, key := range []string{"sekrit\nkey-456", "sekrit\rkey-456", "sekrit\x00key-456", "sekritkey-456\n", "sekrit\tkey-456", "sekrit key-456", "sekrit€key-456", "sekritékey-456", "sekrit\x7fkey-456"} {
 		c := New(url, key)
 		_, err := c.Check(t.Context(), aliceEdits)
-		if zbar.CodeOf(err) != zbar.CodeInvalidArgument || zbar.ReasonOf(err) != "invalid" {
+		if tupl.CodeOf(err) != tupl.CodeInvalidArgument || tupl.ReasonOf(err) != "invalid" {
 			t.Fatalf("%q: %v", key, err)
 		}
 		for _, p := range []string{err.Error(), fmt.Sprintf("%+v %#v", err, err), fmt.Sprintf("%v %+v %#v", c, c, *c)} {

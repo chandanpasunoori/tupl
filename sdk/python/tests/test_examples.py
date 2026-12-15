@@ -10,7 +10,7 @@ from typing import Any
 def test_quickstart(start: Any) -> None:
     s = start()
     path = pathlib.Path(__file__).parents[1] / "examples" / "quickstart.py"
-    env = {**os.environ, "ZBAR_URL": s.url, "ZBAR_KEY": s.keys["admin"]}
+    env = {**os.environ, "TUPL_URL": s.url, "TUPL_KEY": s.keys["admin"]}
     out = subprocess.run([sys.executable, str(path)], env=env, capture_output=True, text=True, check=True)
     assert out.stdout.splitlines() == [
         "alice can edit readme: True",

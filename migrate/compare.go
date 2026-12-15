@@ -12,15 +12,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // Unseen is the id Compare gives the subject it adds for each subject type,
 // one that no relationship names, so that access granted to everyone, as
 // by a wildcard, shows up. If the id is taken, dashes are added until it
 // isn't.
-const Unseen = "zbar-unseen"
+const Unseen = "tupl-unseen"
 
 // strip makes the control's side. Tests replace it with one that strips
 // nothing, which the control must catch.

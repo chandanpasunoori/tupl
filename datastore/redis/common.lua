@@ -1,4 +1,4 @@
--- Shared by every script. KEYS[1] is the store's prefix, such as "{zbar}:";
+-- Shared by every script. KEYS[1] is the store's prefix, such as "{tupl}:";
 -- the hash tag keeps every key of a store on one node.
 --
 -- v:<key>                 the versions of a relationship: "created,deleted;..."

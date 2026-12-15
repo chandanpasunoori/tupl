@@ -1,4 +1,4 @@
-module github.com/chandanpasunoori/zbar
+module github.com/chandanpasunoori/tupl
 
 go 1.27.4
 

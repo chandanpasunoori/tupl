@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/tupl/schema"
 )
 
 // count is the nodes of an explanation, each appearance of a shared

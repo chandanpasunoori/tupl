@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 const live = datastore.Revision(math.MaxUint64)

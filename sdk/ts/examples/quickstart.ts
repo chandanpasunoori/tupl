@@ -1,8 +1,8 @@
 // Write a schema, grant, check and look up. Run it against a server:
-//   ZBAR_URL=http://localhost:8080 ZBAR_KEY=zbar_... node examples/quickstart.ts
-import { Client, atLeast, user } from "zbar";
+//   TUPL_URL=http://localhost:8080 TUPL_KEY=tupl_... node examples/quickstart.ts
+import { Client, atLeast, user } from "tupl-client";
 
-const z = new Client({ url: process.env.ZBAR_URL ?? "http://localhost:8080", key: process.env.ZBAR_KEY });
+const z = new Client({ url: process.env.TUPL_URL ?? "http://localhost:8080", key: process.env.TUPL_KEY });
 
 await z.writeSchema(`
 definition user {}

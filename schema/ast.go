@@ -1,4 +1,4 @@
-// Package schema parses, formats and type-checks zbar schemas.
+// Package schema parses, formats and type-checks tupl schemas.
 //
 // The language follows SpiceDB's: definitions hold relations, which list the
 // subject types they allow, and permissions, which combine relations with

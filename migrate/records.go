@@ -1,6 +1,6 @@
 // Package migrate holds the tools for moving an application's access
-// control to zbar safely: replaying another system's recorded decisions
-// against zbar, and comparing two sources of access exhaustively. They run
+// control to tupl safely: replaying another system's recorded decisions
+// against tupl, and comparing two sources of access exhaustively. They run
 // on a snapshot in memory, never on a production server's time.
 package migrate
 
@@ -13,8 +13,8 @@ import (
 	"iter"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // maxLine is the longest line a record or listing file may have.
@@ -24,14 +24,14 @@ const maxLine = 1 << 20
 // Permission on Resource.
 type Record struct {
 	Line    int
-	Check   zbar.CheckRequest
+	Check   tupl.CheckRequest
 	Allowed bool
 }
 
 // Access is one subject's permission on one resource: a line of a listing.
 type Access struct {
 	Line  int
-	Check zbar.CheckRequest
+	Check tupl.CheckRequest
 }
 
 // ReadRecords yields the records in r, one per line, as it reads them:
@@ -141,16 +141,16 @@ func parseRecord(line string) (Record, error) {
 	return Record{Check: c, Allowed: allowed}, err
 }
 
-func parseAccess(line string) (zbar.CheckRequest, error) {
+func parseAccess(line string) (tupl.CheckRequest, error) {
 	if strings.HasPrefix(line, "{") {
 		var j struct{ Resource, Permission, Subject *string }
 		if err := strictJSON(line, &j); err != nil {
-			return zbar.CheckRequest{}, err
+			return tupl.CheckRequest{}, err
 		}
 		return checkOf(j.Resource, j.Permission, j.Subject)
 	}
 	if fields := strings.Fields(line); len(fields) != 1 {
-		return zbar.CheckRequest{}, fmt.Errorf("want resource#permission@subject alone, got %d fields", len(fields))
+		return tupl.CheckRequest{}, fmt.Errorf("want resource#permission@subject alone, got %d fields", len(fields))
 	}
 	return parseCheck(line)
 }
@@ -167,22 +167,22 @@ func strictJSON(line string, v any) error {
 	return nil
 }
 
-func checkOf(resource, permission, subject *string) (zbar.CheckRequest, error) {
+func checkOf(resource, permission, subject *string) (tupl.CheckRequest, error) {
 	if resource == nil || permission == nil || subject == nil {
-		return zbar.CheckRequest{}, fmt.Errorf(`want "resource", "permission" and "subject"`)
+		return tupl.CheckRequest{}, fmt.Errorf(`want "resource", "permission" and "subject"`)
 	}
 	return parseCheck(*resource + "#" + *permission + "@" + *subject)
 }
 
 // parseCheck reads resource#permission@subject, in the syntax of a
 // relationship.
-func parseCheck(s string) (zbar.CheckRequest, error) {
+func parseCheck(s string) (tupl.CheckRequest, error) {
 	r, err := tuple.Parse(s)
 	if err != nil {
-		return zbar.CheckRequest{}, err
+		return tupl.CheckRequest{}, err
 	}
 	if r.Subject.IsWildcard() {
-		return zbar.CheckRequest{}, fmt.Errorf("%s: the subject is a wildcard; name one subject", s)
+		return tupl.CheckRequest{}, fmt.Errorf("%s: the subject is a wildcard; name one subject", s)
 	}
-	return zbar.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject}, nil
+	return tupl.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject}, nil
 }

@@ -166,7 +166,7 @@ wheels = [
 ]
 
 [[package]]
-name = "zbar"
+name = "tupl"
 version = "0.0.0"
 source = { editable = "." }
 dependencies = [

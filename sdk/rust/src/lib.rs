@@ -1,4 +1,4 @@
-//! A client for zbar, a relationship-based access control server: async
+//! A client for tupl, a relationship-based access control server: async
 //! ([`Client`]) and, with the `blocking` feature, blocking
 //! ([`blocking::Client`]), over the server's HTTP/JSON API.
 //!

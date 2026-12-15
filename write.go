@@ -1,4 +1,4 @@
-package zbar
+package tupl
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/schema"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/schema"
 )
 
 // Grant writes relationships, leaving existing ones in place.

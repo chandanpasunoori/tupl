@@ -10,12 +10,12 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/eval"
-	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
-	"github.com/chandanpasunoori/zbar/schema"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/eval"
+	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
+	"github.com/chandanpasunoori/tupl/schema"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 func limitErr(format string, args ...any) error {
@@ -34,7 +34,7 @@ func needScope(ctx context.Context, scope Scope, what string) error {
 
 type permissions struct{ s *Server }
 
-func (p *permissions) Check(ctx context.Context, req *connect.Request[zbarv1.CheckRequest]) (*connect.Response[zbarv1.CheckResponse], error) {
+func (p *permissions) Check(ctx context.Context, req *connect.Request[tuplv1.CheckRequest]) (*connect.Response[tuplv1.CheckResponse], error) {
 	s, m := p.s, req.Msg
 	if m.GetExplain() {
 		// An explanation shows stored relationships, not just yes or no.
@@ -53,7 +53,7 @@ func (p *permissions) Check(ctx context.Context, req *connect.Request[zbarv1.Che
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.CheckResponse{
+	return connect.NewResponse(&tuplv1.CheckResponse{
 		Result: resultOut(allowed), Allowed: allowed, CheckedAt: s.tokens.encode(rev), Explanation: explanationOut(exp),
 	}), nil
 }
@@ -104,9 +104,9 @@ func (s *Server) observe(ctx context.Context, start time.Time, rev datastore.Rev
 	default:
 		s.metrics.checks.WithLabelValues("denied").Inc()
 	}
-	var outcome zbar.Outcome
+	var outcome tupl.Outcome
 	if legacy != nil {
-		outcome = zbar.CompareOutcome(allowed, err, *legacy)
+		outcome = tupl.CompareOutcome(allowed, err, *legacy)
 		// A failed check's names may not be in the schema, and would make
 		// the labels unbounded.
 		typ, perm := er.Resource.Type, er.Permission
@@ -115,7 +115,7 @@ func (s *Server) observe(ctx context.Context, start time.Time, rev datastore.Rev
 		}
 		s.metrics.compared.WithLabelValues(string(outcome), typ, perm).Inc()
 	}
-	mismatch := outcome == zbar.ZbarAllows || outcome == zbar.ZbarDenies
+	mismatch := outcome == tupl.TuplAllows || outcome == tupl.TuplDenies
 	if mismatch {
 		if !s.dlog.on() || !s.mismatches.allow() {
 			s.metrics.mismatchesUnlogged.Inc()
@@ -159,7 +159,7 @@ func (s *Server) explainForLog(ctx context.Context, rev datastore.Revision, er e
 	return cause, exp.String()
 }
 
-func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[zbarv1.BulkCheckRequest]) (*connect.Response[zbarv1.BulkCheckResponse], error) {
+func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[tuplv1.BulkCheckRequest]) (*connect.Response[tuplv1.BulkCheckResponse], error) {
 	s, m := p.s, req.Msg
 	if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit {
 		return nil, s.toConnect(ctx, limitErr("bulk check has %d items; the limit is %d", n, limit))
@@ -168,13 +168,13 @@ func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[zbarv1
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	resp := &zbarv1.BulkCheckResponse{CheckedAt: s.tokens.encode(rev)}
+	resp := &tuplv1.BulkCheckResponse{CheckedAt: s.tokens.encode(rev)}
 	for _, it := range m.GetItems() {
 		start := time.Now()
 		er := eval.Request{Resource: objectIn(it.GetResource()), Permission: it.GetPermission(), Subject: subjectIn(it.GetSubject())}
 		allowed, _, cached, err := s.check(ctx, rev, er, false)
 		s.observe(ctx, start, rev, er, allowed, cached, err, it.LegacyAllowed)
-		r := &zbarv1.BulkCheckResult{Result: resultOut(allowed && err == nil), Allowed: allowed && err == nil}
+		r := &tuplv1.BulkCheckResult{Result: resultOut(allowed && err == nil), Allowed: allowed && err == nil}
 		if err != nil {
 			var ce *connect.Error
 			if !errors.As(s.toConnect(ctx, err), &ce) {
@@ -185,14 +185,14 @@ func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[zbarv1
 			if ce.Code() == connect.CodeUnavailable || ce.Code() == connect.CodeCanceled || ce.Code() == connect.CodeDeadlineExceeded {
 				return nil, ce
 			}
-			r.Error = &zbarv1.ItemError{Code: ce.Code().String(), Message: ce.Message(), Reason: ce.Meta().Get(zbar.ReasonHeader)}
+			r.Error = &tuplv1.ItemError{Code: ce.Code().String(), Message: ce.Message(), Reason: ce.Meta().Get(tupl.ReasonHeader)}
 		}
 		resp.Results = append(resp.Results, r)
 	}
 	return connect.NewResponse(resp), nil
 }
 
-func (p *permissions) Expand(ctx context.Context, req *connect.Request[zbarv1.ExpandRequest]) (*connect.Response[zbarv1.ExpandResponse], error) {
+func (p *permissions) Expand(ctx context.Context, req *connect.Request[tuplv1.ExpandRequest]) (*connect.Response[tuplv1.ExpandResponse], error) {
 	s, m := p.s, req.Msg
 	rev, err := s.resolve(ctx, m.GetConsistency())
 	if err != nil {
@@ -206,12 +206,12 @@ func (p *permissions) Expand(ctx context.Context, req *connect.Request[zbarv1.Ex
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.ExpandResponse{Tree: treeOut(tree), ReadAt: s.tokens.encode(rev)}), nil
+	return connect.NewResponse(&tuplv1.ExpandResponse{Tree: treeOut(tree), ReadAt: s.tokens.encode(rev)}), nil
 }
 
 // page resolves a paged read: the cursor's revision and position, or the
 // request's consistency from the start.
-func (s *Server) page(ctx context.Context, cursor string, c *zbarv1.Consistency, limit int32) (datastore.Revision, string, int, error) {
+func (s *Server) page(ctx context.Context, cursor string, c *tuplv1.Consistency, limit int32) (datastore.Revision, string, int, error) {
 	n, err := s.pageSize(limit)
 	if err != nil {
 		return 0, "", 0, err
@@ -224,7 +224,7 @@ func (s *Server) page(ctx context.Context, cursor string, c *zbarv1.Consistency,
 	return rev, "", n, err
 }
 
-func (p *permissions) LookupResources(ctx context.Context, req *connect.Request[zbarv1.LookupResourcesRequest]) (*connect.Response[zbarv1.LookupResourcesResponse], error) {
+func (p *permissions) LookupResources(ctx context.Context, req *connect.Request[tuplv1.LookupResourcesRequest]) (*connect.Response[tuplv1.LookupResourcesResponse], error) {
 	s, m := p.s, req.Msg
 	rev, after, limit, err := s.page(ctx, m.GetCursor(), m.GetConsistency(), m.GetLimit())
 	if err != nil {
@@ -238,14 +238,14 @@ func (p *permissions) LookupResources(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	resp := &zbarv1.LookupResourcesResponse{ResourceIds: ids, ReadAt: s.tokens.encode(rev)}
+	resp := &tuplv1.LookupResourcesResponse{ResourceIds: ids, ReadAt: s.tokens.encode(rev)}
 	if next != "" {
 		resp.NextCursor = s.cursorOut(rev, next)
 	}
 	return connect.NewResponse(resp), nil
 }
 
-func (p *permissions) LookupSubjects(ctx context.Context, req *connect.Request[zbarv1.LookupSubjectsRequest]) (*connect.Response[zbarv1.LookupSubjectsResponse], error) {
+func (p *permissions) LookupSubjects(ctx context.Context, req *connect.Request[tuplv1.LookupSubjectsRequest]) (*connect.Response[tuplv1.LookupSubjectsResponse], error) {
 	s, m := p.s, req.Msg
 	rev, after, limit, err := s.page(ctx, m.GetCursor(), m.GetConsistency(), m.GetLimit())
 	if err != nil {
@@ -265,7 +265,7 @@ func (p *permissions) LookupSubjects(ctx context.Context, req *connect.Request[z
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	resp := &zbarv1.LookupSubjectsResponse{SubjectIds: ids, ReadAt: s.tokens.encode(rev), EveryoneElse: everyone}
+	resp := &tuplv1.LookupSubjectsResponse{SubjectIds: ids, ReadAt: s.tokens.encode(rev), EveryoneElse: everyone}
 	if next != "" {
 		resp.NextCursor = s.cursorOut(rev, next)
 	}
@@ -274,22 +274,22 @@ func (p *permissions) LookupSubjects(ctx context.Context, req *connect.Request[z
 
 type relationships struct{ s *Server }
 
-func (h *relationships) WriteRelationships(ctx context.Context, req *connect.Request[zbarv1.WriteRelationshipsRequest]) (*connect.Response[zbarv1.WriteRelationshipsResponse], error) {
+func (h *relationships) WriteRelationships(ctx context.Context, req *connect.Request[tuplv1.WriteRelationshipsRequest]) (*connect.Response[tuplv1.WriteRelationshipsResponse], error) {
 	s, m := h.s, req.Msg
 	n := len(m.GetUpdates()) + len(m.GetPreconditions()) + len(m.GetPostconditions())
 	if limit := s.cfg.Limits.MaxWriteUpdates; n > limit {
 		return nil, s.toConnect(ctx, limitErr("write has %d updates and conditions; the limit is %d", n, limit))
 	}
-	var ops []zbar.WriteOp
+	var ops []tupl.WriteOp
 	for i, u := range m.GetUpdates() {
 		r := relIn(u.GetRelationship())
 		switch u.GetOp() {
-		case zbarv1.Update_OP_TOUCH:
-			ops = append(ops, zbar.Touch(r))
-		case zbarv1.Update_OP_CREATE:
-			ops = append(ops, zbar.Create(r))
-		case zbarv1.Update_OP_DELETE:
-			ops = append(ops, zbar.Delete(r))
+		case tuplv1.Update_OP_TOUCH:
+			ops = append(ops, tupl.Touch(r))
+		case tuplv1.Update_OP_CREATE:
+			ops = append(ops, tupl.Create(r))
+		case tuplv1.Update_OP_DELETE:
+			ops = append(ops, tupl.Delete(r))
 		default:
 			return nil, s.toConnect(ctx, datastore.Invalid("update %d: set op to OP_TOUCH, OP_CREATE or OP_DELETE", i))
 		}
@@ -306,10 +306,10 @@ func (h *relationships) WriteRelationships(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.WriteRelationshipsResponse{WrittenAt: string(tok)}), nil
+	return connect.NewResponse(&tuplv1.WriteRelationshipsResponse{WrittenAt: string(tok)}), nil
 }
 
-func (h *relationships) DeleteRelationships(ctx context.Context, req *connect.Request[zbarv1.DeleteRelationshipsRequest]) (*connect.Response[zbarv1.DeleteRelationshipsResponse], error) {
+func (h *relationships) DeleteRelationships(ctx context.Context, req *connect.Request[tuplv1.DeleteRelationshipsRequest]) (*connect.Response[tuplv1.DeleteRelationshipsResponse], error) {
 	s, m := h.s, req.Msg
 	pre, err := preconditionsIn(m.GetPreconditions())
 	if err != nil {
@@ -326,7 +326,7 @@ func (h *relationships) DeleteRelationships(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.DeleteRelationshipsResponse{
+	return connect.NewResponse(&tuplv1.DeleteRelationshipsResponse{
 		DeletedAt: s.tokens.encode(res.Revision), Count: int32(res.Count), More: res.More,
 	}), nil
 }
@@ -359,13 +359,13 @@ func (s *Server) pageSize(n int32) (int, error) {
 	return int(n), nil
 }
 
-func (h *relationships) ReadRelationships(ctx context.Context, req *connect.Request[zbarv1.ReadRelationshipsRequest]) (*connect.Response[zbarv1.ReadRelationshipsResponse], error) {
+func (h *relationships) ReadRelationships(ctx context.Context, req *connect.Request[tuplv1.ReadRelationshipsRequest]) (*connect.Response[tuplv1.ReadRelationshipsResponse], error) {
 	s, m := h.s, req.Msg
 	rev, after, limit, err := s.page(ctx, m.GetCursor(), m.GetConsistency(), m.GetLimit())
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	resp := &zbarv1.ReadRelationshipsResponse{ReadAt: s.tokens.encode(rev)}
+	resp := &tuplv1.ReadRelationshipsResponse{ReadAt: s.tokens.encode(rev)}
 	var last string
 	for r, err := range s.cfg.Datastore.At(rev).Query(ctx, filterIn(m.GetFilter()), datastore.Page{After: after, Limit: limit + 1}) {
 		if err != nil {
@@ -381,7 +381,7 @@ func (h *relationships) ReadRelationships(ctx context.Context, req *connect.Requ
 	return connect.NewResponse(resp), nil
 }
 
-func (h *relationships) ImportRelationships(ctx context.Context, req *connect.Request[zbarv1.ImportRelationshipsRequest]) (*connect.Response[zbarv1.ImportRelationshipsResponse], error) {
+func (h *relationships) ImportRelationships(ctx context.Context, req *connect.Request[tuplv1.ImportRelationshipsRequest]) (*connect.Response[tuplv1.ImportRelationshipsResponse], error) {
 	s, m := h.s, req.Msg
 	if n, limit := len(m.GetRelationships()), s.cfg.Limits.MaxImportBatch; n > limit {
 		return nil, s.toConnect(ctx, limitErr("import batch has %d relationships; the limit is %d", n, limit))
@@ -390,21 +390,21 @@ func (h *relationships) ImportRelationships(ctx context.Context, req *connect.Re
 	for i, r := range m.GetRelationships() {
 		rels[i] = relIn(r)
 	}
-	tok, err := s.engine.Write(ctx, zbar.Touch(rels...))
+	tok, err := s.engine.Write(ctx, tupl.Touch(rels...))
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.ImportRelationshipsResponse{WrittenAt: string(tok), Count: int32(len(rels))}), nil
+	return connect.NewResponse(&tuplv1.ImportRelationshipsResponse{WrittenAt: string(tok), Count: int32(len(rels))}), nil
 }
 
-func (h *relationships) ExportRelationships(ctx context.Context, req *connect.Request[zbarv1.ExportRelationshipsRequest], stream *connect.ServerStream[zbarv1.ExportRelationshipsResponse]) error {
+func (h *relationships) ExportRelationships(ctx context.Context, req *connect.Request[tuplv1.ExportRelationshipsRequest], stream *connect.ServerStream[tuplv1.ExportRelationshipsResponse]) error {
 	s := h.s
 	rev, err := s.resolve(ctx, req.Msg.GetConsistency())
 	if err != nil {
 		return s.toConnect(ctx, err)
 	}
 	token := s.tokens.encode(rev)
-	batch := &zbarv1.ExportRelationshipsResponse{ReadAt: token}
+	batch := &tuplv1.ExportRelationshipsResponse{ReadAt: token}
 	for r, err := range s.cfg.Datastore.At(rev).Query(ctx, datastore.Filter{All: true}, datastore.Page{}) {
 		if err != nil {
 			return s.toConnect(ctx, err)
@@ -414,7 +414,7 @@ func (h *relationships) ExportRelationships(ctx context.Context, req *connect.Re
 			if err := stream.Send(batch); err != nil {
 				return err
 			}
-			batch = &zbarv1.ExportRelationshipsResponse{ReadAt: token}
+			batch = &tuplv1.ExportRelationshipsResponse{ReadAt: token}
 		}
 	}
 	if len(batch.Relationships) > 0 {
@@ -425,7 +425,7 @@ func (h *relationships) ExportRelationships(ctx context.Context, req *connect.Re
 
 type schemas struct{ s *Server }
 
-func (h *schemas) ReadSchema(ctx context.Context, req *connect.Request[zbarv1.ReadSchemaRequest]) (*connect.Response[zbarv1.ReadSchemaResponse], error) {
+func (h *schemas) ReadSchema(ctx context.Context, req *connect.Request[tuplv1.ReadSchemaRequest]) (*connect.Response[tuplv1.ReadSchemaResponse], error) {
 	s := h.s
 	rev, err := s.resolve(ctx, req.Msg.GetConsistency())
 	if err != nil {
@@ -433,12 +433,12 @@ func (h *schemas) ReadSchema(ctx context.Context, req *connect.Request[zbarv1.Re
 	}
 	stored, err := s.cfg.Datastore.At(rev).Schema(ctx)
 	if err == nil && stored.Revision == 0 {
-		err = zbar.ErrNoSchema
+		err = tupl.ErrNoSchema
 	}
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.ReadSchemaResponse{Schema: stored.Text, ReadAt: s.tokens.encode(rev)}), nil
+	return connect.NewResponse(&tuplv1.ReadSchemaResponse{Schema: stored.Text, ReadAt: s.tokens.encode(rev)}), nil
 }
 
 // schemaSize refuses a schema over the size limit before it's read: the
@@ -451,27 +451,27 @@ func (s *Server) schemaSize(text string) error {
 	return nil
 }
 
-func (h *schemas) WriteSchema(ctx context.Context, req *connect.Request[zbarv1.WriteSchemaRequest]) (*connect.Response[zbarv1.WriteSchemaResponse], error) {
+func (h *schemas) WriteSchema(ctx context.Context, req *connect.Request[tuplv1.WriteSchemaRequest]) (*connect.Response[tuplv1.WriteSchemaResponse], error) {
 	s, m := h.s, req.Msg
 	if err := s.schemaSize(m.GetSchema()); err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	var opts []zbar.SchemaOption
+	var opts []tupl.SchemaOption
 	if m.GetForce() {
-		opts = append(opts, zbar.Force())
+		opts = append(opts, tupl.Force())
 	}
 	if m.GetDryRun() {
-		opts = append(opts, zbar.DryRun())
+		opts = append(opts, tupl.DryRun())
 	}
 	res, err := s.engine.WriteSchema(ctx, m.GetSchema(), opts...)
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	resp := &zbarv1.WriteSchemaResponse{Warnings: res.Warnings, Orphans: orphansOut(res.Orphans), WrittenAt: string(res.Token)}
+	resp := &tuplv1.WriteSchemaResponse{Warnings: res.Warnings, Orphans: orphansOut(res.Orphans), WrittenAt: string(res.Token)}
 	return connect.NewResponse(resp), nil
 }
 
-func problemsOut(err error) []*zbarv1.SchemaProblem {
+func problemsOut(err error) []*tuplv1.SchemaProblem {
 	var es schema.Errors
 	var e *schema.Error
 	switch {
@@ -479,20 +479,20 @@ func problemsOut(err error) []*zbarv1.SchemaProblem {
 	case errors.As(err, &e):
 		es = schema.Errors{e}
 	default:
-		return []*zbarv1.SchemaProblem{{Message: err.Error()}}
+		return []*tuplv1.SchemaProblem{{Message: err.Error()}}
 	}
-	out := make([]*zbarv1.SchemaProblem, len(es))
+	out := make([]*tuplv1.SchemaProblem, len(es))
 	for i, x := range es {
-		out[i] = &zbarv1.SchemaProblem{Line: int32(x.Pos.Line), Column: int32(x.Pos.Col), Message: x.Msg}
+		out[i] = &tuplv1.SchemaProblem{Line: int32(x.Pos.Line), Column: int32(x.Pos.Col), Message: x.Msg}
 	}
 	return out
 }
 
-func (h *schemas) ValidateSchema(ctx context.Context, req *connect.Request[zbarv1.ValidateSchemaRequest]) (*connect.Response[zbarv1.ValidateSchemaResponse], error) {
+func (h *schemas) ValidateSchema(ctx context.Context, req *connect.Request[tuplv1.ValidateSchemaRequest]) (*connect.Response[tuplv1.ValidateSchemaResponse], error) {
 	if err := h.s.schemaSize(req.Msg.GetSchema()); err != nil {
 		return nil, h.s.toConnect(ctx, err)
 	}
-	resp := &zbarv1.ValidateSchemaResponse{}
+	resp := &tuplv1.ValidateSchemaResponse{}
 	sch, err := schema.Load(req.Msg.GetSchema())
 	if err != nil {
 		resp.Errors = problemsOut(err)
@@ -505,7 +505,7 @@ func (h *schemas) ValidateSchema(ctx context.Context, req *connect.Request[zbarv
 	return connect.NewResponse(resp), nil
 }
 
-func (h *schemas) DiffSchema(ctx context.Context, req *connect.Request[zbarv1.DiffSchemaRequest]) (*connect.Response[zbarv1.DiffSchemaResponse], error) {
+func (h *schemas) DiffSchema(ctx context.Context, req *connect.Request[tuplv1.DiffSchemaRequest]) (*connect.Response[tuplv1.DiffSchemaResponse], error) {
 	s := h.s
 	if err := s.schemaSize(req.Msg.GetSchema()); err != nil {
 		return nil, s.toConnect(ctx, err)
@@ -515,24 +515,24 @@ func (h *schemas) DiffSchema(ctx context.Context, req *connect.Request[zbarv1.Di
 		return nil, s.toConnect(ctx, fmt.Errorf("%w: %w", datastore.ErrInvalid, err))
 	}
 	cur, _, err := s.engine.Schema(ctx)
-	if err != nil && !errors.Is(err, zbar.ErrNoSchema) {
+	if err != nil && !errors.Is(err, tupl.ErrNoSchema) {
 		return nil, s.toConnect(ctx, err)
 	}
-	res, err := s.engine.WriteSchema(ctx, req.Msg.GetSchema(), zbar.DryRun())
+	res, err := s.engine.WriteSchema(ctx, req.Msg.GetSchema(), tupl.DryRun())
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	return connect.NewResponse(&zbarv1.DiffSchemaResponse{Changes: zbar.DiffSchemas(cur, next), Orphans: orphansOut(res.Orphans)}), nil
+	return connect.NewResponse(&tuplv1.DiffSchemaResponse{Changes: tupl.DiffSchemas(cur, next), Orphans: orphansOut(res.Orphans)}), nil
 }
 
 type watcher struct{ s *Server }
 
-func (h *watcher) Watch(ctx context.Context, req *connect.Request[zbarv1.WatchRequest], stream *connect.ServerStream[zbarv1.WatchResponse]) error {
+func (h *watcher) Watch(ctx context.Context, req *connect.Request[tuplv1.WatchRequest], stream *connect.ServerStream[tuplv1.WatchResponse]) error {
 	s := h.s
 	var after datastore.Revision
 	var err error
 	if tok := req.Msg.GetAfter(); tok != "" {
-		after, err = s.resolve(ctx, &zbarv1.Consistency{Requirement: &zbarv1.Consistency_AtExactSnapshot{AtExactSnapshot: tok}})
+		after, err = s.resolve(ctx, &tuplv1.Consistency{Requirement: &tuplv1.Consistency_AtExactSnapshot{AtExactSnapshot: tok}})
 	} else {
 		after, err = s.cfg.Datastore.Head(ctx)
 	}
@@ -546,7 +546,7 @@ func (h *watcher) Watch(ctx context.Context, req *connect.Request[zbarv1.WatchRe
 			}
 			return s.toConnect(ctx, err)
 		}
-		msg := &zbarv1.WatchResponse{Revision: s.tokens.encode(c.Revision), Created: relsOut(c.Created), Deleted: relsOut(c.Deleted), Schema: c.Schema}
+		msg := &tuplv1.WatchResponse{Revision: s.tokens.encode(c.Revision), Created: relsOut(c.Created), Deleted: relsOut(c.Deleted), Schema: c.Schema}
 		if err := stream.Send(msg); err != nil {
 			return err
 		}

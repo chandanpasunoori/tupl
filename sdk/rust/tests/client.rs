@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use serde_json::{Value, json};
-use zbar::*;
+use tupl::*;
 
-const KEY: &str = "zbar_THISKEYMUSTNEVERBEPRINTED";
+const KEY: &str = "tupl_THISKEYMUSTNEVERBEPRINTED";
 
 fn alice_edits() -> CheckRequest {
     user("alice").can("edit").on("document", "readme")
@@ -42,7 +42,7 @@ fn unavailable() -> Reply {
 fn aborted() -> Reply {
     with_header(
         json(409, json!({"code": "aborted", "message": "schema changed"})),
-        "Zbar-Error-Reason",
+        "Tupl-Error-Reason",
         "schema_changed",
     )
 }
@@ -113,7 +113,7 @@ fn key_never_printed() {
     let mut printed = vec![
         format!("{:?}", Client::builder("http://x").key(KEY)),
         format!("{:#?}", Client::builder("http://x").key(KEY)),
-        format!("{:?}", zbar::blocking::Client::builder("http://x").key(KEY)),
+        format!("{:?}", tupl::blocking::Client::builder("http://x").key(KEY)),
     ];
     for (kind, z) in both(&denied.url, &opts()) {
         printed.extend(z.printed());
@@ -205,7 +205,7 @@ fn run(
         ..opts()
     };
     for (kind, z) in both(
-        &format!("http://zbar.test:{}", f.url.rsplit(':').next().unwrap()),
+        &format!("http://tupl.test:{}", f.url.rsplit(':').next().unwrap()),
         &o,
     ) {
         let before = f.count();
@@ -308,7 +308,7 @@ fn never_sent_is_retried() {
                 dns: Some(d.clone()),
                 ..opts()
             };
-            let (_, z) = both(&format!("http://zbar.test:{port}"), &o)
+            let (_, z) = both(&format!("http://tupl.test:{port}"), &o)
                 .into_iter()
                 .find(|(k, _)| *k == kind)
                 .unwrap();
@@ -456,14 +456,14 @@ fn a_very_long_timeout_works() {
 fn a_key_at_the_edges_is_sent_as_it_is() {
     let f = fake(|_, _| json(200, json!({})));
     let o = Opts {
-        key: Some("zbar_!x~".into()),
+        key: Some("tupl_!x~".into()),
         ..opts()
     };
     for (kind, z) in both(&f.url, &o) {
         z.check(&alice_edits()).unwrap();
         assert_eq!(
             f.request(f.count() - 1).header("authorization"),
-            Some("Bearer zbar_!x~"),
+            Some("Bearer tupl_!x~"),
             "{kind}"
         );
     }
@@ -486,7 +486,7 @@ fn zero_durations_are_refused() {
             (Code::InvalidArgument, "invalid"),
             "{t:?} {b:?}"
         );
-        let e = zbar::blocking::Client::builder("http://127.0.0.1:1")
+        let e = tupl::blocking::Client::builder("http://127.0.0.1:1")
             .timeout(t)
             .retry_backoff(b)
             .build()
@@ -530,7 +530,7 @@ fn a_repeated_cursor_ends_the_read() {
             .map(|r| r.unwrap_or_else(|e| e.code().to_string()))
             .collect()
     };
-    let b = zbar::blocking::Client::new(&f.url, None).unwrap();
+    let b = tupl::blocking::Client::new(&f.url, None).unwrap();
     let got: Vec<Result<String>> = b.lookup(&req).take(10).collect();
     assert_eq!(shown(got), ["x", "y", "internal"], "blocking");
     assert_eq!(f.count(), 3, "blocking");
@@ -560,7 +560,7 @@ fn trailing_slash_is_trimmed() {
         z.check(&alice_edits()).unwrap();
         assert_eq!(
             f.request(f.count() - 1).path,
-            "/zbar.v1.PermissionsService/Check",
+            "/tupl.v1.PermissionsService/Check",
             "{kind}"
         );
     }
@@ -588,7 +588,7 @@ fn user_agent() {
     for i in 0..2 {
         assert_eq!(
             f.request(i).header("user-agent"),
-            Some(concat!("zbar-rust/", env!("CARGO_PKG_VERSION")))
+            Some(concat!("tupl-rust/", env!("CARGO_PKG_VERSION")))
         );
     }
 }
@@ -602,10 +602,10 @@ fn error_fields() {
                     400,
                     json!({"code": "failed_precondition", "message": "no schema"}),
                 ),
-                "Zbar-Error-Reason",
+                "Tupl-Error-Reason",
                 "no_schema",
             ),
-            "Zbar-Request-Id",
+            "Tupl-Request-Id",
             "R1",
         )
     });
@@ -730,7 +730,7 @@ fn closed_port_is_retried() {
             dns: Some(d.clone()),
             ..opts()
         };
-        let (_, z) = both(&format!("http://zbar.test:{}", addr.port()), &o)
+        let (_, z) = both(&format!("http://tupl.test:{}", addr.port()), &o)
             .into_iter()
             .find(|(k, _)| *k == kind)
             .unwrap();
@@ -847,7 +847,7 @@ fn blocking_works_in_spawn_blocking() {
     let ok = rt
         .block_on(async move {
             tokio::task::spawn_blocking(move || {
-                let z = zbar::blocking::Client::new(&url, Some(KEY))?;
+                let z = tupl::blocking::Client::new(&url, Some(KEY))?;
                 let ok = z.check(&alice_edits());
                 drop(z);
                 ok
@@ -868,7 +868,7 @@ fn pages_end_after_an_error() {
         .enable_all()
         .build()
         .unwrap();
-    let blocking = zbar::blocking::Client::new(&f.url, Some(KEY)).unwrap();
+    let blocking = tupl::blocking::Client::new(&f.url, Some(KEY)).unwrap();
     let got: Vec<_> = blocking.read(&match_("document", "", "")).take(5).collect();
     assert!(matches!(got.as_slice(), [Err(_)]), "blocking: {got:?}");
     let z = Client::new(&f.url, Some(KEY)).unwrap();
@@ -900,7 +900,7 @@ fn nothing_is_sent_after_the_deadline() {
         );
     });
     let addr: std::net::SocketAddr = r.url.trim_start_matches("http://").parse().unwrap();
-    let url = format!("http://slow.zbar.test:{}", addr.port());
+    let url = format!("http://slow.tupl.test:{}", addr.port());
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -916,7 +916,7 @@ fn nothing_is_sent_after_the_deadline() {
         )
         .build()
         .unwrap();
-    let b = zbar::blocking::Client::builder(&url)
+    let b = tupl::blocking::Client::builder(&url)
         .timeout(Duration::from_millis(500))
         .http_client(
             reqwest::blocking::Client::builder()
@@ -974,7 +974,7 @@ fn bad_urls_are_refused() {
             (Code::InvalidArgument, "invalid"),
             "{url:?}: {e}"
         );
-        let b = zbar::blocking::Client::new(url, Some(KEY)).unwrap_err();
+        let b = tupl::blocking::Client::new(url, Some(KEY)).unwrap_err();
         assert_eq!(b.code(), Code::InvalidArgument, "blocking {url:?}: {b}");
         // A user or password in the URL is shown nowhere.
         for p in [
@@ -1001,7 +1001,7 @@ fn url_forms() {
         "http://127.0.0.1:1/at@path",
     ] {
         Client::new(url, None).unwrap();
-        zbar::blocking::Client::new(url, None).unwrap();
+        tupl::blocking::Client::new(url, None).unwrap();
     }
 }
 
@@ -1021,8 +1021,8 @@ fn bad_keys_are_refused() {
         "sekrit\u{7f}key-456",
     ] {
         for e in [
-            Client::new("http://zbar.test", Some(key)).unwrap_err(),
-            zbar::blocking::Client::new("http://zbar.test", Some(key)).unwrap_err(),
+            Client::new("http://tupl.test", Some(key)).unwrap_err(),
+            tupl::blocking::Client::new("http://tupl.test", Some(key)).unwrap_err(),
         ] {
             assert_eq!(
                 (e.code(), e.reason()),

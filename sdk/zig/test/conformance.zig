@@ -2,7 +2,7 @@
 //! through the Zig API. See sdk/conformance/README.md. The server is
 //! started by sdk/c's helper; cases are read with std.json.
 const std = @import("std");
-const zbar = @import("zbar");
+const tupl = @import("tupl");
 const ct = @import("ct");
 const Value = std.json.Value;
 const Allocator = std.mem.Allocator;
@@ -31,13 +31,13 @@ fn items(o: Value, k: []const u8) []const Value {
 }
 
 /// "document:readme": the first ':' splits.
-fn object(s: []const u8) zbar.Object {
+fn object(s: []const u8) tupl.Object {
     const i = std.mem.indexOfScalar(u8, s, ':') orelse return .{ .typ = s, .id = "" };
     return .{ .typ = s[0..i], .id = s[i + 1 ..] };
 }
 
 /// "team:eng#member": then '#', which ids never hold.
-fn subject(s: []const u8) zbar.Subject {
+fn subject(s: []const u8) tupl.Subject {
     const o = object(s);
     const h = std.mem.indexOfScalar(u8, o.id, '#') orelse return .{ .typ = o.typ, .id = o.id };
     return .{ .typ = o.typ, .id = o.id[0..h], .relation = o.id[h + 1 ..] };
@@ -45,20 +45,20 @@ fn subject(s: []const u8) zbar.Subject {
 
 /// "document:readme#owner@user:alice": '@' may be in a subject id, but not
 /// before the relation ends.
-fn relationship(s: []const u8) zbar.Relationship {
+fn relationship(s: []const u8) tupl.Relationship {
     const h = std.mem.indexOfScalar(u8, s, '#').?;
     const at = h + std.mem.indexOfScalar(u8, s[h..], '@').?;
     return .{ .resource = object(s[0..h]), .relation = s[h + 1 .. at], .subject = subject(s[at + 1 ..]) };
 }
 
-fn relationships(a: Allocator, vs: []const Value) ![]zbar.Relationship {
-    const out = try a.alloc(zbar.Relationship, vs.len);
+fn relationships(a: Allocator, vs: []const Value) ![]tupl.Relationship {
+    const out = try a.alloc(tupl.Relationship, vs.len);
     for (vs, out) |v, *r| r.* = relationship(v.string);
     return out;
 }
 
-fn filter(f: Value) zbar.Filter {
-    var out: zbar.Filter = .{ .resource_type = str(f, "resource_type"), .resource_id = str(f, "resource_id"), .relation = str(f, "relation") };
+fn filter(f: Value) tupl.Filter {
+    var out: tupl.Filter = .{ .resource_type = str(f, "resource_type"), .resource_id = str(f, "resource_id"), .relation = str(f, "relation") };
     if (f.object.get("subject")) |s| {
         out.subject = .{
             .typ = str(s, "type"),
@@ -70,16 +70,16 @@ fn filter(f: Value) zbar.Filter {
     return out;
 }
 
-fn checkOf(o: Value) zbar.CheckRequest {
+fn checkOf(o: Value) tupl.CheckRequest {
     return .{ .resource = object(str(o, "resource")), .permission = str(o, "permission"), .subject = subject(str(o, "subject")) };
 }
 
-fn walkExplanation(e: zbar.Explanation, found: *std.StringHashMap(void)) !void {
+fn walkExplanation(e: tupl.Explanation, found: *std.StringHashMap(void)) !void {
     if (e.relationship().len > 0) try found.put(e.relationship(), {});
     for (0..e.childCount()) |i| try walkExplanation(e.child(i), found);
 }
 
-fn walkTree(a: Allocator, t: zbar.Tree, found: *std.StringHashMap(void)) !void {
+fn walkTree(a: Allocator, t: tupl.Tree, found: *std.StringHashMap(void)) !void {
     for (0..t.subjectCount()) |i| try found.put(try std.fmt.allocPrint(a, "{f}", .{t.subject(i)}), {});
     for (0..t.childCount()) |i| try walkTree(a, t.child(i), found);
 }
@@ -95,13 +95,13 @@ fn strings(a: Allocator, list: []const []const u8) !Value {
 }
 
 /// What a step's op gave, as JSON (null for nothing), and its token.
-fn call(a: Allocator, where: []const u8, z: zbar.Client, s: Value, tok: *zbar.Token, diag: *zbar.Diagnostics) !?Value {
+fn call(a: Allocator, where: []const u8, z: tupl.Client, s: Value, tok: *tupl.Token, diag: *tupl.Diagnostics) !?Value {
     const op = str(s, "op");
-    const o: zbar.CallOptions = .{ .diag = diag };
+    const o: tupl.CallOptions = .{ .diag = diag };
     if (std.mem.eql(u8, op, "check")) return .{ .bool = try z.check(checkOf(s), o) };
     if (std.mem.eql(u8, op, "check_all")) {
         const cs = items(s, "checks");
-        const reqs = try a.alloc(zbar.CheckRequest, cs.len);
+        const reqs = try a.alloc(tupl.CheckRequest, cs.len);
         for (cs, reqs) |v, *r| r.* = checkOf(v);
         const allowed = try a.alloc(bool, cs.len);
         try z.checkAll(reqs, allowed, o);
@@ -128,17 +128,17 @@ fn call(a: Allocator, where: []const u8, z: zbar.Client, s: Value, tok: *zbar.To
         return null;
     }
     if (std.mem.eql(u8, op, "write")) {
-        var ops: std.ArrayList(zbar.WriteOp) = .empty;
+        var ops: std.ArrayList(tupl.WriteOp) = .empty;
         const touch = try relationships(a, items(s, "touch"));
-        if (touch.len > 0) try ops.append(a, zbar.touch(touch));
+        if (touch.len > 0) try ops.append(a, tupl.touch(touch));
         const create = try relationships(a, items(s, "create"));
-        if (create.len > 0) try ops.append(a, zbar.create(create));
+        if (create.len > 0) try ops.append(a, tupl.create(create));
         const delete = try relationships(a, items(s, "delete"));
-        if (delete.len > 0) try ops.append(a, zbar.delete(delete));
-        for (items(s, "require")) |f| try ops.append(a, zbar.require(filter(f)));
-        for (items(s, "forbid")) |f| try ops.append(a, zbar.forbid(filter(f)));
-        for (items(s, "ensure")) |f| try ops.append(a, zbar.ensure(filter(f)));
-        for (items(s, "ensure_none")) |f| try ops.append(a, zbar.ensureNone(filter(f)));
+        if (delete.len > 0) try ops.append(a, tupl.delete(delete));
+        for (items(s, "require")) |f| try ops.append(a, tupl.require(filter(f)));
+        for (items(s, "forbid")) |f| try ops.append(a, tupl.forbid(filter(f)));
+        for (items(s, "ensure")) |f| try ops.append(a, tupl.ensure(filter(f)));
+        for (items(s, "ensure_none")) |f| try ops.append(a, tupl.ensureNone(filter(f)));
         tok.* = try z.write(ops.items, o);
         return null;
     }
@@ -223,14 +223,14 @@ fn keyOf(srv: *ct.test_server, scope: []const u8, buf: []u8) ?[]const u8 {
 }
 
 fn run(a: Allocator, gpa: Allocator, file: []const u8, cs: Value, srv: *ct.test_server) !void {
-    var tokens = std.StringHashMap(zbar.Token).init(a);
+    var tokens = std.StringHashMap(tupl.Token).init(a);
     const url = std.mem.sliceTo(&srv.url, 0);
     const schema = str(cs, "schema");
     var kb: [32]u8 = undefined;
     {
         const where = try std.fmt.allocPrint(a, "{s} setup", .{file});
-        var diag: zbar.Diagnostics = .{};
-        var admin = try zbar.Client.init(gpa, url, keyOf(srv, "admin", &kb), .{});
+        var diag: tupl.Diagnostics = .{};
+        var admin = try tupl.Client.init(gpa, url, keyOf(srv, "admin", &kb), .{});
         defer admin.deinit();
         if (schema.len > 0) {
             if (admin.writeSchema(schema, .{}, .{ .diag = &diag })) |r| {
@@ -253,7 +253,7 @@ fn run(a: Allocator, gpa: Allocator, file: []const u8, cs: Value, srv: *ct.test_
         const cons = str(s, "consistency");
         const colon = std.mem.indexOfScalar(u8, cons, ':');
         const mode = cons[0 .. colon orelse cons.len];
-        var token: zbar.Token = .{};
+        var token: tupl.Token = .{};
         if (colon) |c| {
             const t = cons[c + 1 ..];
             if (t.len > 0 and t[0] == '$') {
@@ -262,10 +262,10 @@ fn run(a: Allocator, gpa: Allocator, file: []const u8, cs: Value, srv: *ct.test_
                     break :blk .{};
                 };
             } else {
-                token = try zbar.Token.of(t);
+                token = try tupl.Token.of(t);
             }
         }
-        const k: zbar.Consistency = if (std.mem.eql(u8, mode, "latest"))
+        const k: tupl.Consistency = if (std.mem.eql(u8, mode, "latest"))
             .latest
         else if (std.mem.eql(u8, mode, "at_least"))
             .{ .at_least = token }
@@ -276,12 +276,12 @@ fn run(a: Allocator, gpa: Allocator, file: []const u8, cs: Value, srv: *ct.test_
         if (mode.len > 0 and !std.mem.eql(u8, mode, "latest") and !std.mem.eql(u8, mode, "at_least") and
             !std.mem.eql(u8, mode, "exact") and !std.mem.eql(u8, mode, "full")) fail(where, "unknown consistency {s}", .{mode});
 
-        var z = try zbar.Client.init(gpa, url, keyOf(srv, key, &kb), .{ .page_size = ps });
+        var z = try tupl.Client.init(gpa, url, keyOf(srv, key, &kb), .{ .page_size = ps });
         defer z.deinit();
         var v = z.using(k);
-        if (flag(s, "expired_deadline")) v = v.withDeadline(zbar.nowMs() - 1000);
-        var diag: zbar.Diagnostics = .{};
-        var tok: zbar.Token = .{};
+        if (flag(s, "expired_deadline")) v = v.withDeadline(tupl.nowMs() - 1000);
+        var diag: tupl.Diagnostics = .{};
+        var tok: tupl.Token = .{};
         const want_error = str(s, "error");
         if (call(a, where, v, s, &tok, &diag)) |got| {
             if (want_error.len > 0) {
@@ -323,7 +323,7 @@ pub fn main(init: std.process.Init) !u8 {
         return if (good) 0 else 1;
     }
     if (args.len != 2) {
-        std.debug.print("usage: zbar-conformance <cases dir> | --quickstart <binary>\n", .{});
+        std.debug.print("usage: tupl-conformance <cases dir> | --quickstart <binary>\n", .{});
         return 2;
     }
     var names: [256][*c]u8 = undefined;

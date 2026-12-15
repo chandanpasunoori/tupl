@@ -4,8 +4,8 @@ import (
 	"container/list"
 	"sync"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // WalkCache keeps the candidates a lookup's walk found, sorted, by

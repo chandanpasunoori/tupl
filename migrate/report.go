@@ -10,13 +10,13 @@ import (
 )
 
 // Directions of a difference. Replay compares another system's records
-// (the legacy side) with zbar; Compare compares source A with source B.
+// (the legacy side) with tupl; Compare compares source A with source B.
 const (
-	ZbarAllows = "zbar_allows" // replay: zbar allows what the records deny
-	ZbarDenies = "zbar_denies" // replay: zbar denies what the records allow
+	TuplAllows = "tupl_allows" // replay: tupl allows what the records deny
+	TuplDenies = "tupl_denies" // replay: tupl denies what the records allow
 	OnlyA      = "only_a"      // compare: A allows, B denies
 	OnlyB      = "only_b"      // compare: B allows, A denies
-	Failed     = "error"       // zbar couldn't answer
+	Failed     = "error"       // tupl couldn't answer
 )
 
 // Report is what Replay or Compare found.
@@ -26,7 +26,7 @@ type Report struct {
 	B    string `json:"b"`
 	// Total counts records replayed, or for Compare the accesses either
 	// side allows. Agree and Differ split them, and Errors counts those
-	// zbar couldn't answer.
+	// tupl couldn't answer.
 	Total  int `json:"total"`
 	Agree  int `json:"agree"`
 	Differ int `json:"differ"`
@@ -53,7 +53,7 @@ type Group struct {
 	Permission   string `json:"permission"`
 	// Cause is the allowing side's reason, as eval.Evaluator.Cause words
 	// it, or for an error its kind. Denial is the denying side's, when it
-	// is a snapshot: in Compare, or in Replay when zbar denies.
+	// is a snapshot: in Compare, or in Replay when tupl denies.
 	Cause    string    `json:"cause"`
 	Denial   string    `json:"denial,omitempty"`
 	Count    int       `json:"count"`
@@ -135,7 +135,7 @@ func count(r *Report, direction string) int {
 }
 
 // directionOrder puts the differences that widen access first.
-var directionOrder = map[string]int{ZbarAllows: 0, OnlyB: 0, OnlyA: 1, ZbarDenies: 1, Failed: 2}
+var directionOrder = map[string]int{TuplAllows: 0, OnlyB: 0, OnlyA: 1, TuplDenies: 1, Failed: 2}
 
 // sorted returns the groups by direction, then largest first.
 func (g *groups) sorted() []*Group {
@@ -180,11 +180,11 @@ func (r *Report) WriteText(w io.Writer) error {
 		}
 	}
 	writeGroups(&b, r.Groups, map[string]string{
-		ZbarAllows: "zbar allows, the records deny",
-		ZbarDenies: "zbar denies, the records allow",
+		TuplAllows: "tupl allows, the records deny",
+		TuplDenies: "tupl denies, the records allow",
 		OnlyA:      "A allows, B denies",
 		OnlyB:      "B allows, A denies",
-		Failed:     "zbar couldn't answer",
+		Failed:     "tupl couldn't answer",
 	})
 	fmt.Fprintf(&b, "control, every permission stripped: %d differences, as there must be %d\n", r.Control.Found, r.Control.Expected)
 	if c := r.CrossCheck; c != nil {

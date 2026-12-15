@@ -1,7 +1,7 @@
 /* The conformance test server (sdk/conformance/testserver) and the shared
  * cases, for the C and C++ runners. */
-#ifndef ZBAR_TEST_HELPER_H
-#define ZBAR_TEST_HELPER_H
+#ifndef TUPL_TEST_HELPER_H
+#define TUPL_TEST_HELPER_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -24,7 +24,7 @@ typedef struct test_server {
     cJSON *keys;
 } test_server;
 
-/* Starts $ZBAR_TESTSERVER with a case's server and limits entries as flags
+/* Starts $TUPL_TESTSERVER with a case's server and limits entries as flags
  * (c may be NULL); false, with why, if it can't. */
 bool test_server_start(test_server *s, const cJSON *c, char *why, size_t n);
 /* The same, from a case's JSON text (NULL for none), for a runner that
@@ -42,7 +42,7 @@ char *test_slurp(const char *path);
 /* The *.json files in dir, sorted, into names (the caller frees each); their
  * number, or -1 if dir can't be read. */
 int test_case_files(const char *dir, char **names, int most);
-/* Runs bin against a fresh server, with ZBAR_URL and ZBAR_KEY (admin), and
+/* Runs bin against a fresh server, with TUPL_URL and TUPL_KEY (admin), and
  * checks it exits 0 printing want; false, with why, if not. */
 bool test_example(const char *bin, const char *want, char *why, size_t n);
 

@@ -9,44 +9,44 @@ from typing import Any
 
 import pytest
 
-import zbar
-from zbar import ZbarError
+import tupl
+from tupl import TuplError
 
 from .conftest import CONFORMANCE
 
 CASES = sorted((CONFORMANCE / "cases").glob("*.json"))
 
 
-def parse_object(s: str) -> zbar.ObjectRef:
+def parse_object(s: str) -> tupl.ObjectRef:
     t, sep, i = s.partition(":")
     if not sep:
         raise ValueError(f"object {s}: no ':'")
-    return zbar.ObjectRef(t, i)
+    return tupl.ObjectRef(t, i)
 
 
-def parse_subject(s: str) -> zbar.Subject:
+def parse_subject(s: str) -> tupl.Subject:
     # Split like the Go parser: the first ':', then '#' (never in ids).
     o = parse_object(s)
     i, _, rel = o.id.partition("#")
-    return zbar.Subject(o.type, i, rel)
+    return tupl.Subject(o.type, i, rel)
 
 
-def parse_relationship(s: str) -> zbar.Relationship:
+def parse_relationship(s: str) -> tupl.Relationship:
     # '@' may appear in a subject id, but not before the relation ends.
     at = s.index("@", s.index("#"))
     res, _, rel = s[:at].partition("#")
-    return zbar.Relationship(parse_object(res), rel, parse_subject(s[at + 1 :]))
+    return tupl.Relationship(parse_object(res), rel, parse_subject(s[at + 1 :]))
 
 
-def filter_of(f: dict[str, Any]) -> zbar.Filter:
+def filter_of(f: dict[str, Any]) -> tupl.Filter:
     sub = None
     if "subject" in f:
         s = f["subject"]
-        sub = zbar.SubjectFilter(s["type"], s.get("id", ""), s.get("relation"), s.get("non_wildcard", False))
-    return zbar.Filter(f.get("resource_type", ""), f.get("resource_id", ""), f.get("relation", ""), sub)
+        sub = tupl.SubjectFilter(s["type"], s.get("id", ""), s.get("relation"), s.get("non_wildcard", False))
+    return tupl.Filter(f.get("resource_type", ""), f.get("resource_id", ""), f.get("relation", ""), sub)
 
 
-def check_of(x: dict[str, Any]) -> zbar.CheckRequest:
+def check_of(x: dict[str, Any]) -> tupl.CheckRequest:
     res = parse_object(x["resource"])
     return parse_subject(x["subject"]).can(x["permission"]).on(res.type, res.id)
 
@@ -61,7 +61,7 @@ def call(z: Any, s: dict[str, Any], kw: dict[str, Any]) -> tuple[Any, str]:
         allowed, exp = z.explain(check_of(s), **kw)
         found: set[str] = set()
 
-        def walk(e: zbar.Explanation | None) -> None:
+        def walk(e: tupl.Explanation | None) -> None:
             if e is None:
                 return
             if e.relationship:
@@ -78,15 +78,15 @@ def call(z: Any, s: dict[str, Any], kw: dict[str, Any]) -> tuple[Any, str]:
         rels = [parse_relationship(r) for r in s["relationships"]]
         return None, (z.grant if op == "grant" else z.revoke)(*rels, **kw)
     if op == "write":
-        ops: list[zbar.WriteOp] = []
-        for key, make in (("touch", zbar.touch), ("create", zbar.create), ("delete", zbar.delete)):
+        ops: list[tupl.WriteOp] = []
+        for key, make in (("touch", tupl.touch), ("create", tupl.create), ("delete", tupl.delete)):
             if s.get(key):
                 ops.append(make(*[parse_relationship(r) for r in s[key]]))
         for key, cond in (
-            ("require", zbar.require),
-            ("forbid", zbar.forbid),
-            ("ensure", zbar.ensure),
-            ("ensure_none", zbar.ensure_none),
+            ("require", tupl.require),
+            ("forbid", tupl.forbid),
+            ("ensure", tupl.ensure),
+            ("ensure_none", tupl.ensure_none),
         ):
             ops.extend(cond(filter_of(f)) for f in s.get(key, []))
         return None, z.write(*ops, **kw)
@@ -98,14 +98,14 @@ def call(z: Any, s: dict[str, Any], kw: dict[str, Any]) -> tuple[Any, str]:
         res = parse_object(s["resource"])
         return [
             str(x)
-            for x in z.lookup_subjects(zbar.subjects(s["subject_type"]).can(s["permission"]).on(res.type, res.id), **kw)
+            for x in z.lookup_subjects(tupl.subjects(s["subject_type"]).can(s["permission"]).on(res.type, res.id), **kw)
         ], ""
     if op == "expand":
         res = parse_object(s["resource"])
         tree = z.expand(res.type, res.id, s["relation"], **kw)
         subs: set[str] = set()
 
-        def walk_tree(n: zbar.Tree) -> None:
+        def walk_tree(n: tupl.Tree) -> None:
             subs.update(str(x) for x in n.subjects)
             for c in n.children:
                 walk_tree(c)
@@ -128,15 +128,15 @@ def run_case(path: str, case: dict[str, Any], make: Any) -> None:
     if case.get("relationships"):
         tokens["setup"] = admin.grant(*[parse_relationship(r) for r in case["relationships"]])
 
-    def consistency(s: str) -> zbar.Consistency:
+    def consistency(s: str) -> tupl.Consistency:
         mode, _, tok = s.partition(":")
         if tok.startswith("$"):
             tok = tokens[tok[1:]]
         if mode in ("", "full"):
-            return zbar.full()
+            return tupl.full()
         if mode == "latest":
-            return zbar.latest()
-        return {"at_least": zbar.at_least, "exact": zbar.exact}[mode](tok)
+            return tupl.latest()
+        return {"at_least": tupl.at_least, "exact": tupl.exact}[mode](tok)
 
     for i, s in enumerate(case["steps"]):
         where = f"{path} step {i} ({s['op']})"
@@ -144,7 +144,7 @@ def run_case(path: str, case: dict[str, Any], make: Any) -> None:
         kw = {"deadline": time.time() - 1} if s.get("expired_deadline") else {}
         try:
             got, tok = call(z, s, kw)
-        except ZbarError as e:
+        except TuplError as e:
             if not s.get("error"):
                 raise AssertionError(f"{where}: {e}") from e
             assert e.code == s["error"], f"{where}: {e}"

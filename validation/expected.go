@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // Expected is one entry of the validation section: a resource#permission and
@@ -101,7 +101,7 @@ func withExclusions(subject string, excluded []string) string {
 // meets, and keeps each subject found that a check allows, with the relations
 // that named it. A wildcard is kept when it grants the permission, with the
 // known subjects that still lack it listed as exclusions.
-func computeExpected(ctx context.Context, snap *zbar.Snapshot, res tuple.Object, perm string) (map[string]*expectation, error) {
+func computeExpected(ctx context.Context, snap *tupl.Snapshot, res tuple.Object, perm string) (map[string]*expectation, error) {
 	ev := snap.Evaluator()
 	via := map[string]map[string]bool{}
 	subjects := map[string]tuple.Subject{}

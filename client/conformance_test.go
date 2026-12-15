@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/client"
-	"github.com/chandanpasunoori/zbar/sdk/conformance"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/client"
+	"github.com/chandanpasunoori/tupl/sdk/conformance"
 )
 
-// helper is the conformance test server: $ZBAR_TESTSERVER, as make sets
+// helper is the conformance test server: $TUPL_TESTSERVER, as make sets
 // it, or else one built here, so these tests never skip.
 var helper string
 
@@ -30,28 +30,28 @@ func TestMain(m *testing.M) {
 }
 
 func run(m *testing.M) (int, error) {
-	helper = os.Getenv("ZBAR_TESTSERVER")
+	helper = os.Getenv("TUPL_TESTSERVER")
 	if helper == "" {
-		dir, err := os.MkdirTemp("", "zbar-client-test-")
+		dir, err := os.MkdirTemp("", "tupl-client-test-")
 		if err != nil {
 			return 0, err
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
-		for _, b := range [][2]string{{"zbar", "../cmd/zbar"}, {"zbar-testserver", "../sdk/conformance/testserver"}} {
+		for _, b := range [][2]string{{"tupl", "../cmd/tupl"}, {"tupl-testserver", "../sdk/conformance/testserver"}} {
 			if out, err := exec.Command("go", "build", "-o", filepath.Join(dir, b[0]), b[1]).CombinedOutput(); err != nil {
 				return 0, fmt.Errorf("%s: build failed: %w\n%s", b[1], err, out)
 			}
 		}
-		helper = filepath.Join(dir, "zbar-testserver")
+		helper = filepath.Join(dir, "tupl-testserver")
 	}
 	return m.Run(), nil
 }
 
-// The SDK conformance cases against a real `zbar serve`.
+// The SDK conformance cases against a real `tupl serve`.
 func TestConformance(t *testing.T) {
-	conformance.Run(t, conformance.Target{Name: "remote", Open: func(t *testing.T, c conformance.Case) func(string, int) zbar.API {
+	conformance.Run(t, conformance.Target{Name: "remote", Open: func(t *testing.T, c conformance.Case) func(string, int) tupl.API {
 		s := conformance.Start(t, helper, c)
-		return func(key string, n int) zbar.API {
+		return func(key string, n int) tupl.API {
 			k, ok := s.Keys[key]
 			if !ok {
 				t.Fatalf("%s: no key %q", c.File, key)

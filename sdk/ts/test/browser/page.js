@@ -1,7 +1,7 @@
 // The page browser.test.ts opens: the quickstart's steps, run by the client
-// in the browser, against the zbar that config.json names. It sends what they
+// in the browser, against the tupl that config.json names. It sends what they
 // print, or the error that stopped them, back to the server it came from.
-import { Client, atLeast, user } from "./zbar.js";
+import { Client, atLeast, user } from "./tupl.js";
 
 const config = await (await fetch("./config.json")).json();
 const out = [];

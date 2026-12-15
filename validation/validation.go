@@ -15,10 +15,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/schema"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/schema"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // Item is a value and the line it came from.
@@ -242,7 +242,7 @@ func Run(ctx context.Context, f *File, opts Options) (*Result, error) {
 	at := func(e *schema.Error) Problem {
 		return Problem{File: schemaPath, Line: line0 + e.Pos.Line - 1, Col: e.Pos.Col + col0, Msg: e.Msg}
 	}
-	z := zbar.New(memory.New())
+	z := tupl.New(memory.New())
 	if _, err := z.WriteSchema(ctx, text); err != nil {
 		var es schema.Errors
 		var e *schema.Error
@@ -268,7 +268,7 @@ func Run(ctx context.Context, f *File, opts Options) (*Result, error) {
 	}
 
 	seen := map[string]int{}
-	var rels []zbar.Relationship
+	var rels []tupl.Relationship
 	for _, it := range f.Relationships {
 		line := strings.TrimSpace(it.Text)
 		if line == "" || strings.HasPrefix(line, "//") {
@@ -276,7 +276,7 @@ func Run(ctx context.Context, f *File, opts Options) (*Result, error) {
 		}
 		r, err := tuple.Parse(line)
 		if err == nil {
-			err = zbar.ValidateRelationship(s, r)
+			err = tupl.ValidateRelationship(s, r)
 		}
 		if err != nil {
 			fail(f.Path, it.Line, 0, "", "%v", err)
@@ -312,7 +312,7 @@ func Run(ctx context.Context, f *File, opts Options) (*Result, error) {
 				fail(f.Path, it.Line, 0, "", "%s: %v", kind, err)
 				continue
 			}
-			c := zbar.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject}
+			c := tupl.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject}
 			ok, exp, err := z.Explain(ctx, c)
 			switch {
 			case err != nil:
@@ -351,7 +351,7 @@ func Run(ctx context.Context, f *File, opts Options) (*Result, error) {
 // checkExpected compares one entry of the validation section with what the
 // store computes: the subjects must match exactly, and so must the relations
 // each was found through.
-func checkExpected(ctx context.Context, snap *zbar.Snapshot, e Expected) []Problem {
+func checkExpected(ctx context.Context, snap *tupl.Snapshot, e Expected) []Problem {
 	var out []Problem
 	fail := func(line int, format string, args ...any) {
 		out = append(out, Problem{Line: line, Msg: fmt.Sprintf(format, args...)})

@@ -12,7 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/chandanpasunoori/zbar/gen/zbar/v1/zbarv1connect"
+	"github.com/chandanpasunoori/tupl/gen/tupl/v1/tuplv1connect"
 )
 
 // Scope is what an API key may do. Each scope includes the ones below it.
@@ -42,21 +42,21 @@ func ParseScope(name string) (Scope, error) {
 // procedureScopes is the scope each procedure needs. A procedure missing from
 // it needs admin.
 var procedureScopes = map[string]Scope{
-	zbarv1connect.PermissionsServiceCheckProcedure:                 ScopeCheck,
-	zbarv1connect.PermissionsServiceBulkCheckProcedure:             ScopeCheck,
-	zbarv1connect.PermissionsServiceExpandProcedure:                ScopeRead,
-	zbarv1connect.PermissionsServiceLookupResourcesProcedure:       ScopeRead,
-	zbarv1connect.PermissionsServiceLookupSubjectsProcedure:        ScopeRead,
-	zbarv1connect.RelationshipsServiceReadRelationshipsProcedure:   ScopeRead,
-	zbarv1connect.RelationshipsServiceExportRelationshipsProcedure: ScopeRead,
-	zbarv1connect.SchemaServiceReadSchemaProcedure:                 ScopeRead,
-	zbarv1connect.SchemaServiceValidateSchemaProcedure:             ScopeRead,
-	zbarv1connect.SchemaServiceDiffSchemaProcedure:                 ScopeRead,
-	zbarv1connect.WatchServiceWatchProcedure:                       ScopeRead,
-	zbarv1connect.RelationshipsServiceWriteRelationshipsProcedure:  ScopeWrite,
-	zbarv1connect.RelationshipsServiceDeleteRelationshipsProcedure: ScopeAdmin,
-	zbarv1connect.RelationshipsServiceImportRelationshipsProcedure: ScopeAdmin,
-	zbarv1connect.SchemaServiceWriteSchemaProcedure:                ScopeAdmin,
+	tuplv1connect.PermissionsServiceCheckProcedure:                 ScopeCheck,
+	tuplv1connect.PermissionsServiceBulkCheckProcedure:             ScopeCheck,
+	tuplv1connect.PermissionsServiceExpandProcedure:                ScopeRead,
+	tuplv1connect.PermissionsServiceLookupResourcesProcedure:       ScopeRead,
+	tuplv1connect.PermissionsServiceLookupSubjectsProcedure:        ScopeRead,
+	tuplv1connect.RelationshipsServiceReadRelationshipsProcedure:   ScopeRead,
+	tuplv1connect.RelationshipsServiceExportRelationshipsProcedure: ScopeRead,
+	tuplv1connect.SchemaServiceReadSchemaProcedure:                 ScopeRead,
+	tuplv1connect.SchemaServiceValidateSchemaProcedure:             ScopeRead,
+	tuplv1connect.SchemaServiceDiffSchemaProcedure:                 ScopeRead,
+	tuplv1connect.WatchServiceWatchProcedure:                       ScopeRead,
+	tuplv1connect.RelationshipsServiceWriteRelationshipsProcedure:  ScopeWrite,
+	tuplv1connect.RelationshipsServiceDeleteRelationshipsProcedure: ScopeAdmin,
+	tuplv1connect.RelationshipsServiceImportRelationshipsProcedure: ScopeAdmin,
+	tuplv1connect.SchemaServiceWriteSchemaProcedure:                ScopeAdmin,
 }
 
 // Key is an API key as the config holds it: the SHA-256 of the secret, never
@@ -67,7 +67,7 @@ type Key struct {
 	Scope Scope
 }
 
-const keyPrefix = "zbar_"
+const keyPrefix = "tupl_"
 
 // NewKey makes a random secret and its config line. Print the secret once.
 func NewKey(name string, scope Scope) (secret, line string) {

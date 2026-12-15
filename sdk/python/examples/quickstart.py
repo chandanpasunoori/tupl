@@ -1,13 +1,13 @@
 """Write a schema, grant, check and look up. Run it against a server:
 
-ZBAR_URL=http://localhost:8080 ZBAR_KEY=zbar_... uv run python examples/quickstart.py
+TUPL_URL=http://localhost:8080 TUPL_KEY=tupl_... uv run python examples/quickstart.py
 """
 
 import os
 
-from zbar import Client, at_least, user
+from tupl import Client, at_least, user
 
-with Client(os.environ.get("ZBAR_URL", "http://localhost:8080"), key=os.environ.get("ZBAR_KEY")) as z:
+with Client(os.environ.get("TUPL_URL", "http://localhost:8080"), key=os.environ.get("TUPL_KEY")) as z:
     z.write_schema("""
 definition user {}
 

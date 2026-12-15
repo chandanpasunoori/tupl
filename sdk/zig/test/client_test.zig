@@ -2,12 +2,12 @@
 //! per code, Diagnostics, slices and NULs, views, iterators, zero-copy
 //! results), and the shared tables every SDK reads.
 const std = @import("std");
-const zbar = @import("zbar");
+const tupl = @import("tupl");
 const ct = @import("ct");
 const testing = std.testing;
 
-const alice_edits = zbar.user("alice").can("edit").on("document", "readme");
-const bob_edits = zbar.user("bob").as("editor").on("document", "readme");
+const alice_edits = tupl.user("alice").can("edit").on("document", "readme");
+const bob_edits = tupl.user("bob").as("editor").on("document", "readme");
 const allowed_reply = "{\"result\":\"RESULT_HAS_PERMISSION\"}";
 
 const Server = struct {
@@ -65,8 +65,8 @@ fn replyRow(_: [*c]const ct.fs_request, r: [*c]ct.fs_reply, arg: ?*anyopaque) ca
     r.*.len = row.body.len;
 }
 
-fn client(s: Server) !zbar.Client {
-    return zbar.Client.init(testing.allocator, s.url(), null, .{ .retry_backoff_ms = 1 });
+fn client(s: Server) !tupl.Client {
+    return tupl.Client.init(testing.allocator, s.url(), null, .{ .retry_backoff_ms = 1 });
 }
 
 fn jsonEql(a: std.json.Value, b: std.json.Value) bool {
@@ -102,16 +102,16 @@ fn sameJson(got: []const u8, want: []const u8) !bool {
 test "errors are one per code, with what went wrong in Diagnostics" {
     var row: Row = .{
         .status = 400,
-        .headers = "Content-Type: application/json\r\nZbar-Error-Reason: no_schema\r\nZbar-Request-Id: R1\r\n",
+        .headers = "Content-Type: application/json\r\nTupl-Error-Reason: no_schema\r\nTupl-Request-Id: R1\r\n",
         .body = "{\"code\":\"failed_precondition\",\"message\":\"no schema\"}",
     };
     const s = Server.start(&replyRow, &row);
     defer s.stop();
     var z = try client(s);
     defer z.deinit();
-    var d: zbar.Diagnostics = .{};
+    var d: tupl.Diagnostics = .{};
     try testing.expectError(error.FailedPrecondition, z.check(alice_edits, .{ .diag = &d }));
-    try testing.expectEqual(zbar.Code.failed_precondition, d.code());
+    try testing.expectEqual(tupl.Code.failed_precondition, d.code());
     try testing.expectEqualStrings("failed_precondition", d.code().name());
     try testing.expectEqualStrings("no_schema", d.reason());
     try testing.expectEqualStrings("R1", d.requestId());
@@ -134,8 +134,8 @@ test "bad URLs and keys are refused, and the key or password is shown nowhere" {
         .{ .url = s.url(), .key = "sekritkey-456\n" },
     };
     for (cases) |c| {
-        var d: zbar.Diagnostics = .{};
-        try testing.expectError(error.InvalidArgument, zbar.Client.init(testing.allocator, c.url, c.key, .{ .diag = &d }));
+        var d: tupl.Diagnostics = .{};
+        try testing.expectError(error.InvalidArgument, tupl.Client.init(testing.allocator, c.url, c.key, .{ .diag = &d }));
         try testing.expectEqualStrings("invalid", d.reason());
         for ([_][]const u8{ "sekrit", "key-456", "zpass" }) |part| {
             try testing.expect(std.mem.indexOf(u8, d.message(), part) == null);
@@ -150,26 +150,26 @@ test "a NUL in any input is refused before anything is sent" {
     var z = try client(s);
     defer z.deinit();
     const id = "al\x00ice";
-    var d: zbar.Diagnostics = .{};
-    try testing.expectError(error.InvalidArgument, z.check(zbar.user(id).can("edit").on("document", "readme"), .{ .diag = &d }));
+    var d: tupl.Diagnostics = .{};
+    try testing.expectError(error.InvalidArgument, z.check(tupl.user(id).can("edit").on("document", "readme"), .{ .diag = &d }));
     try testing.expectEqualStrings("invalid", d.reason());
-    try testing.expectError(error.InvalidArgument, z.grant(&.{zbar.user(id).as("editor").on("document", "readme")}, .{}));
-    try testing.expectError(error.InvalidArgument, z.lookup(zbar.user(id).can("view").all("document"), .{}));
-    try testing.expectError(error.InvalidArgument, z.read(zbar.match("document", id, ""), .{}));
+    try testing.expectError(error.InvalidArgument, z.grant(&.{tupl.user(id).as("editor").on("document", "readme")}, .{}));
+    try testing.expectError(error.InvalidArgument, z.lookup(tupl.user(id).can("view").all("document"), .{}));
+    try testing.expectError(error.InvalidArgument, z.read(tupl.match("document", id, ""), .{}));
     try testing.expectError(error.InvalidArgument, z.expand("document", id, "view", .{}));
     try testing.expectError(error.InvalidArgument, z.writeSchema("definition user {}\x00x", .{}, .{}));
-    try testing.expectError(error.InvalidArgument, zbar.Token.of("t\x00x"));
+    try testing.expectError(error.InvalidArgument, tupl.Token.of("t\x00x"));
     try testing.expectEqual(@as(c_int, 0), s.count());
 }
 
 test "a key at the edges of the range is sent as it is" {
     const s = Server.start(&replyJson, body(allowed_reply));
     defer s.stop();
-    var z = try zbar.Client.init(testing.allocator, s.url(), "zbar_!x~", .{});
+    var z = try tupl.Client.init(testing.allocator, s.url(), "tupl_!x~", .{});
     defer z.deinit();
     try testing.expect(try z.check(alice_edits, .{}));
     var buf: [64]u8 = undefined;
-    try testing.expectEqualStrings("Bearer zbar_!x~", s.header(0, "Authorization", &buf));
+    try testing.expectEqualStrings("Bearer tupl_!x~", s.header(0, "Authorization", &buf));
 }
 
 test "views hold their token by value, and deadlines are time left" {
@@ -179,16 +179,16 @@ test "views hold their token by value, and deadlines are time left" {
     defer z.deinit();
     var tok = try z.grant(&.{bob_edits}, .{});
     const v = z.using(.{ .at_least = tok });
-    tok = try zbar.Token.of("something else");
+    tok = try tupl.Token.of("something else");
     try testing.expect(try v.check(alice_edits, .{}));
     const b = try s.body(1);
     defer testing.allocator.free(b);
     try testing.expect(std.mem.indexOf(u8, b, "\"atLeastAsFresh\":\"t9\"") != null);
 
-    var d: zbar.Diagnostics = .{};
-    try testing.expectError(error.DeadlineExceeded, z.withDeadline(zbar.nowMs() - 1).check(alice_edits, .{ .diag = &d }));
+    var d: tupl.Diagnostics = .{};
+    try testing.expectError(error.DeadlineExceeded, z.withDeadline(tupl.nowMs() - 1).check(alice_edits, .{ .diag = &d }));
     try testing.expectEqual(@as(c_int, 2), s.count());
-    try testing.expect(try z.withDeadline(zbar.nowMs() + 2000).check(alice_edits, .{}));
+    try testing.expect(try z.withDeadline(tupl.nowMs() + 2000).check(alice_edits, .{}));
     var buf: [32]u8 = undefined;
     const ms = try std.fmt.parseInt(i64, s.header(2, "Connect-Timeout-Ms", &buf), 10);
     try testing.expect(ms > 1000 and ms <= 2000);
@@ -197,9 +197,9 @@ test "views hold their token by value, and deadlines are time left" {
 test "options: zero is the default, a negative one is refused, a huge one is fine" {
     const s = Server.start(&replyJson, body(allowed_reply));
     defer s.stop();
-    try testing.expectError(error.InvalidArgument, zbar.Client.init(testing.allocator, s.url(), null, .{ .timeout_ms = -1 }));
-    try testing.expectError(error.InvalidArgument, zbar.Client.init(testing.allocator, s.url(), null, .{ .page_size = -1 }));
-    var z = try zbar.Client.init(testing.allocator, s.url(), null, .{ .timeout_ms = std.math.maxInt(i64) });
+    try testing.expectError(error.InvalidArgument, tupl.Client.init(testing.allocator, s.url(), null, .{ .timeout_ms = -1 }));
+    try testing.expectError(error.InvalidArgument, tupl.Client.init(testing.allocator, s.url(), null, .{ .page_size = -1 }));
+    var z = try tupl.Client.init(testing.allocator, s.url(), null, .{ .timeout_ms = std.math.maxInt(i64) });
     defer z.deinit();
     try testing.expect(try z.check(alice_edits, .{}));
     var buf: [32]u8 = undefined;
@@ -223,16 +223,16 @@ test "an iterator ends after an error, and sends nothing more" {
     defer s.stop();
     var z = try client(s);
     defer z.deinit();
-    var d: zbar.Diagnostics = .{};
-    var it = try z.read(zbar.match("document", "", ""), .{ .diag = &d });
+    var d: tupl.Diagnostics = .{};
+    var it = try z.read(tupl.match("document", "", ""), .{ .diag = &d });
     defer it.deinit();
     const r = (try it.next()).?;
     var buf: [128]u8 = undefined;
     try testing.expectEqualStrings("document:readme#owner@team:eng#member", try std.fmt.bufPrint(&buf, "{f}", .{r}));
     try testing.expectError(error.Unavailable, it.next());
-    try testing.expectEqual(zbar.Code.unavailable, d.code());
+    try testing.expectEqual(tupl.Code.unavailable, d.code());
     const sent = s.count();
-    try testing.expectEqual(@as(?zbar.Relationship, null), try it.next());
+    try testing.expectEqual(@as(?tupl.Relationship, null), try it.next());
     try testing.expectEqual(sent, s.count());
     try testing.expectEqual(@as(c_int, 4), sent);
 }
@@ -250,11 +250,11 @@ fn pages(req: [*c]const ct.fs_request, r: [*c]ct.fs_reply, _: ?*anyopaque) callc
 test "items point into the page, and pages are fetched as the iterator goes" {
     const s = Server.start(&pages, null);
     defer s.stop();
-    var z = try zbar.Client.init(testing.allocator, s.url(), null, .{ .page_size = 2 });
+    var z = try tupl.Client.init(testing.allocator, s.url(), null, .{ .page_size = 2 });
     defer z.deinit();
     var got: std.ArrayList(u8) = .empty;
     defer got.deinit(testing.allocator);
-    var it = try z.lookup(zbar.user("alice").can("view").all("document"), .{});
+    var it = try z.lookup(tupl.user("alice").can("view").all("document"), .{});
     defer it.deinit();
     while (try it.next()) |id| try got.print(testing.allocator, "{s} ", .{id});
     try testing.expectEqualStrings("a b c ", got.items);
@@ -263,7 +263,7 @@ test "items point into the page, and pages are fetched as the iterator goes" {
     try testing.expect(std.mem.indexOf(u8, first, "\"limit\":2") != null);
 
     got.clearRetainingCapacity();
-    var subs = try z.lookupSubjects(zbar.subjects("user").can("view").on("document", "readme"), .{});
+    var subs = try z.lookupSubjects(tupl.subjects("user").can("view").on("document", "readme"), .{});
     defer subs.deinit();
     while (try subs.next()) |sub| try got.print(testing.allocator, "{f} ", .{sub});
     try testing.expectEqualStrings("user:alice user:bob user:* ", got.items);
@@ -329,13 +329,13 @@ test "builders send what every SDK sends" {
     defer s.stop();
     var z = try client(s);
     defer z.deinit();
-    const team = zbar.object("team", "eng").rel("member").as("editor").on("document", "readme");
-    const f2: zbar.Filter = .{ .resource_type = "document", .subject = .{ .typ = "user", .relation = "", .non_wildcard = true } };
-    const f1 = zbar.match("document", "readme", "owner");
+    const team = tupl.object("team", "eng").rel("member").as("editor").on("document", "readme");
+    const f2: tupl.Filter = .{ .resource_type = "document", .subject = .{ .typ = "user", .relation = "", .non_wildcard = true } };
+    const f1 = tupl.match("document", "readme", "owner");
     const tok = try z.write(&.{
-        zbar.touch(&.{bob_edits}),      zbar.create(&.{team}), zbar.delete(&.{bob_edits}),
-        zbar.require(f1),               zbar.forbid(f2),       zbar.ensure(f1),
-        zbar.ensureNone(f2),
+        tupl.touch(&.{bob_edits}),      tupl.create(&.{team}), tupl.delete(&.{bob_edits}),
+        tupl.require(f1),               tupl.forbid(f2),       tupl.ensure(f1),
+        tupl.ensureNone(f2),
     }, .{});
     try testing.expectEqualStrings("t9", tok.slice());
     const bob = "{\"resource\":{\"type\":\"document\",\"id\":\"readme\"},\"relation\":\"editor\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"}}";
@@ -384,7 +384,7 @@ test "the shared table of replies that aren't successes (sdk/conformance/http-er
             defer s.stop();
             var z = try client(s);
             defer z.deinit();
-            var d: zbar.Diagnostics = .{};
+            var d: tupl.Diagnostics = .{};
             const failed = if (k == 0)
                 (if (z.grant(&.{bob_edits}, .{ .diag = &d })) |_| false else |_| true)
             else
@@ -422,7 +422,7 @@ test "the shared table of replies every SDK must deny (sdk/conformance/deny.json
     }
 }
 
-fn checks(z: zbar.Client, ok: *usize) void {
+fn checks(z: tupl.Client, ok: *usize) void {
     for (0..25) |_| {
         if (z.check(alice_edits, .{}) catch false) ok.* += 1;
     }

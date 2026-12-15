@@ -1,4 +1,4 @@
-package zbar
+package tupl
 
 import (
 	"context"
@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"iter"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/eval"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/eval"
 )
 
 // API is what an application uses, embedded or remote: *Engine runs in the
@@ -98,10 +98,10 @@ const (
 // Headers the server sets on its responses.
 const (
 	// RequestIDHeader ties a response to the server's logs.
-	RequestIDHeader = "Zbar-Request-Id"
+	RequestIDHeader = "Tupl-Request-Id"
 	// ReasonHeader names the specific error, such as "precondition", when
 	// a code covers several; see ReasonOf.
-	ReasonHeader = "Zbar-Error-Reason"
+	ReasonHeader = "Tupl-Error-Reason"
 )
 
 // reasons maps each error the engine returns to a stable name and a code.
@@ -138,7 +138,7 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	msg := fmt.Sprintf("zbar: %s: %s", e.Code, e.Message)
+	msg := fmt.Sprintf("tupl: %s: %s", e.Code, e.Message)
 	if e.RequestID != "" {
 		msg += " (request " + e.RequestID + ")"
 	}

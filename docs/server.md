@@ -1,20 +1,20 @@
 # Server
 
-`zbar serve` runs the API. One set of handlers speaks gRPC, gRPC-Web and the Connect protocol, so any language can call it with a plain HTTP POST of JSON. Health, readiness and metrics are on a separate listener.
+`tupl serve` runs the API. One set of handlers speaks gRPC, gRPC-Web and the Connect protocol, so any language can call it with a plain HTTP POST of JSON. Health, readiness and metrics are on a separate listener.
 
 ```
-zbar key new --scope admin --name ops        # prints the key once, and its keys-file line
-zbar serve --datastore sqlite:/var/lib/zbar/zbar.db --keys-file /etc/zbar/keys
+tupl key new --scope admin --name ops        # prints the key once, and its keys-file line
+tupl serve --datastore sqlite:/var/lib/tupl/tupl.db --keys-file /etc/tupl/keys
 ```
 
 ## Calling it
 
-Every RPC is a POST to `/zbar.v1.<Service>/<Method>`. With `Content-Type: application/json` the body and the reply are JSON. Field names are lowerCamelCase in replies, and snake_case is also accepted in requests.
+Every RPC is a POST to `/tupl.v1.<Service>/<Method>`. With `Content-Type: application/json` the body and the reply are JSON. Field names are lowerCamelCase in replies, and snake_case is also accepted in requests.
 
 ```
-POST /zbar.v1.PermissionsService/Check
+POST /tupl.v1.PermissionsService/Check
 Content-Type: application/json
-Authorization: Bearer zbar_...
+Authorization: Bearer tupl_...
 
 {"resource":{"type":"document","id":"readme"},"permission":"view","subject":{"type":"user","id":"alice"}}
 ```
@@ -26,11 +26,11 @@ Authorization: Bearer zbar_...
 
 A failure has an HTTP error status and a body of `{"code":"invalid_argument","message":"..."}`. Ids travel only in JSON bodies, never in URL paths. gRPC clients use the same paths over HTTP/2; the public listener accepts unencrypted HTTP/2 for plaintext gRPC.
 
-**Browsers:** zbar doesn't answer CORS, so a page can call it only on the page's own origin: route `/zbar.v1.*` to zbar in the reverse proxy that serves the page. A browser refuses a page on any other origin at the preflight, before the request reaches zbar. Keep API keys out of pages served to the public: anyone can read them there.
+**Browsers:** tupl doesn't answer CORS, so a page can call it only on the page's own origin: route `/tupl.v1.*` to tupl in the reverse proxy that serves the page. A browser refuses a page on any other origin at the preflight, before the request reaches tupl. Keep API keys out of pages served to the public: anyone can read them there.
 
 **The client rule:** treat anything except an explicit `RESULT_HAS_PERMISSION` as a denial. That includes `RESULT_UNSPECIFIED`, a value your client doesn't know, a missing field and any error. `allowed` is true exactly when the result is `RESULT_HAS_PERMISSION`.
 
-Services: PermissionsService (Check, BulkCheck, Expand, LookupResources, LookupSubjects), RelationshipsService (WriteRelationships, DeleteRelationships, ReadRelationships, ImportRelationships, ExportRelationships), SchemaService (ReadSchema, WriteSchema, ValidateSchema, DiffSchema) and WatchService (Watch). The protos are in `proto/zbar/v1`.
+Services: PermissionsService (Check, BulkCheck, Expand, LookupResources, LookupSubjects), RelationshipsService (WriteRelationships, DeleteRelationships, ReadRelationships, ImportRelationships, ExportRelationships), SchemaService (ReadSchema, WriteSchema, ValidateSchema, DiffSchema) and WatchService (Watch). The protos are in `proto/tupl/v1`.
 
 ## Lookups
 
@@ -59,7 +59,7 @@ Writes on one instance reach the others through the change feed. A minimize_late
 
 ## API keys
 
-The keys file holds one key per line: `sha256:<hex> <scope> <name>`. It holds only the SHA-256 of each key, never the key itself. The server compares hashes in constant time and logs only key names. `zbar key new` makes a key and prints it once, with its line for the keys file.
+The keys file holds one key per line: `sha256:<hex> <scope> <name>`. It holds only the SHA-256 of each key, never the key itself. The server compares hashes in constant time and logs only key names. `tupl key new` makes a key and prints it once, with its line for the keys file.
 
 | Scope | Allows |
 | :-- | :-- |
@@ -72,9 +72,9 @@ An explanation reveals stored relationships such as memberships and bans, so a c
 
 ## Errors
 
-Errors about the request keep their message. When the datastore fails, the reply is `unavailable` with a fixed message, and the real error goes to the server log with a request id. Every reply carries that id in the `Zbar-Request-Id` header.
+Errors about the request keep their message. When the datastore fails, the reply is `unavailable` with a fixed message, and the real error goes to the server log with a request id. Every reply carries that id in the `Tupl-Request-Id` header.
 
-Several errors share a code, so an error reply also says which one it is in the `Zbar-Error-Reason` header:
+Several errors share a code, so an error reply also says which one it is in the `Tupl-Error-Reason` header:
 
 | Reason | Code | Meaning |
 |---|---|---|
@@ -112,14 +112,14 @@ An explanation lists at most 10 children under a node and 10,000 nodes in all, t
 
 `/healthz` answers while the process runs. `/readyz` fails while the datastore doesn't answer. `/metrics` serves Prometheus metrics:
 
-- `zbar_checks_total{result}`, with results allowed, denied and error;
-- `zbar_check_duration_seconds`;
-- `zbar_check_cache_requests_total{outcome}`, with outcomes hit and miss;
-- `zbar_datastore_errors_total`;
-- `zbar_feed_resets_total`;
-- `zbar_feed_revision`;
-- `zbar_walk_cache_requests_total{outcome}` (hit or miss), `zbar_walk_cache_evictions_total` and `zbar_walk_cache_bytes`, for the lookups' walk cache;
-- `zbar_compared_checks_total{outcome, resource_type, permission}` and `zbar_mismatches_unlogged_total`, for checks compared with another system's decision ([below](#comparing-with-another-system));
+- `tupl_checks_total{result}`, with results allowed, denied and error;
+- `tupl_check_duration_seconds`;
+- `tupl_check_cache_requests_total{outcome}`, with outcomes hit and miss;
+- `tupl_datastore_errors_total`;
+- `tupl_feed_resets_total`;
+- `tupl_feed_revision`;
+- `tupl_walk_cache_requests_total{outcome}` (hit or miss), `tupl_walk_cache_evictions_total` and `tupl_walk_cache_bytes`, for the lookups' walk cache;
+- `tupl_compared_checks_total{outcome, resource_type, permission}` and `tupl_mismatches_unlogged_total`, for checks compared with another system's decision ([below](#comparing-with-another-system));
 - the Go and process metrics.
 
 The public listener doesn't serve these paths.
@@ -130,33 +130,33 @@ With `decision_log` set (a file, or `-` for stderr), the server writes sampled c
 
 ## Comparing with another system
 
-Before you switch an application over to zbar, and for as long as the old system still runs after the switch, send its decision with each check: `legacy_allowed` in a `Check` request or a `BulkCheck` item (`.ComparedWith(allowed)` in Go). zbar's answer doesn't change, and zbar enforces nothing: your application decides which answer to act on. The server compares the two and counts the outcome in `zbar_compared_checks_total`:
+Before you switch an application over to tupl, and for as long as the old system still runs after the switch, send its decision with each check: `legacy_allowed` in a `Check` request or a `BulkCheck` item (`.ComparedWith(allowed)` in Go). tupl's answer doesn't change, and tupl enforces nothing: your application decides which answer to act on. The server compares the two and counts the outcome in `tupl_compared_checks_total`:
 
 | `outcome` | Meaning |
 | :-- | :-- |
 | `agree` | both allow, or both deny |
-| `zbar_allows` | zbar allows what the old system denies: zbar is wider |
-| `zbar_denies` | zbar denies what the old system allows: zbar is narrower |
-| `error` | zbar failed to answer; `resource_type` and `permission` are empty, so a request can't add series |
+| `tupl_allows` | tupl allows what the old system denies: tupl is wider |
+| `tupl_denies` | tupl denies what the old system allows: tupl is narrower |
+| `error` | tupl failed to answer; `resource_type` and `permission` are empty, so a request can't add series |
 
-Every disagreement is written to the decision log, whatever the sampling rates, up to `mismatch_log_per_second` (100 by default) so that a broken schema can't flood it. A disagreement left out counts in `zbar_mismatches_unlogged_total`, as does every disagreement when no decision log is set. Its explanation is computed only once its line is admitted, so a flood costs no explanations. A line has the usual fields, plus `legacy_allowed`, `outcome`, and `cause`, a one-line reason in a form that groups alike disagreements:
+Every disagreement is written to the decision log, whatever the sampling rates, up to `mismatch_log_per_second` (100 by default) so that a broken schema can't flood it. A disagreement left out counts in `tupl_mismatches_unlogged_total`, as does every disagreement when no decision log is set. Its explanation is computed only once its line is admitted, so a flood costs no explanations. A line has the usual fields, plus `legacy_allowed`, `outcome`, and `cause`, a one-line reason in a form that groups alike disagreements:
 
-- when zbar allows, `via` and the shape of the path that grants access: the relationships on it, with ids left out and a repeated step written once, such as `via document#parent@folder > folder#viewer@group#member > group#member@user`. A wildcard shows as `user:*`;
-- when zbar denies, the first that fits: `unknown_subject` (no relationship names the subject, so it was likely never imported), `unknown_resource` (no relationship is about the resource), `excluded document#banned` (an exclusion took away what its base gave), `intersection document#approved` (an intersection had the terms before this one, but not this one), or `no_grant`.
+- when tupl allows, `via` and the shape of the path that grants access: the relationships on it, with ids left out and a repeated step written once, such as `via document#parent@folder > folder#viewer@group#member > group#member@user`. A wildcard shows as `user:*`;
+- when tupl denies, the first that fits: `unknown_subject` (no relationship names the subject, so it was likely never imported), `unknown_resource` (no relationship is about the resource), `excluded document#banned` (an exclusion took away what its base gave), `intersection document#approved` (an intersection had the terms before this one, but not this one), or `no_grant`.
 
-Alert on any `zbar_allows`, for example `increase(zbar_compared_checks_total{outcome="zbar_allows"}[10m]) > 0`, and watch the share of `zbar_denies` fall as the import completes.
+Alert on any `tupl_allows`, for example `increase(tupl_compared_checks_total{outcome="tupl_allows"}[10m]) > 0`, and watch the share of `tupl_denies` fall as the import completes.
 
 ## The playground
 
-With `playground` set, the public listener also serves the browser playground at `/playground/`. It is static files only: the playground runs zbar's engine, compiled to WebAssembly, in the browser, and calls nothing on the server. Its replies carry the same content security policy as the website, as a header. The engine is sent gzipped when the browser accepts that. It is off by default, so a public listener serves only the API unless asked.
+With `playground` set, the public listener also serves the browser playground at `/playground/`. It is static files only: the playground runs tupl's engine, compiled to WebAssembly, in the browser, and calls nothing on the server. Its replies carry the same content security policy as the website, as a header. The engine is sent gzipped when the browser accepts that. It is off by default, so a public listener serves only the API unless asked.
 
-Only a zbar built with `make zbar` has it, because the playground's files are embedded with a build tag after the website build makes them: about 2 MB more (41,128,786 bytes against 39,129,010 on darwin/arm64, or 27.8 against 25.8 MB stripped). A plain `go build` or `go install` leaves it out. Such a zbar refuses `playground: true` at startup, and `zbar playground`, with exit status 2 and "this zbar was built without the playground; build it with make zbar".
+Only a tupl built with `make tupl` has it, because the playground's files are embedded with a build tag after the website build makes them: about 2 MB more (41,128,786 bytes against 39,129,010 on darwin/arm64, or 27.8 against 25.8 MB stripped). A plain `go build` or `go install` leaves it out. Such a tupl refuses `playground: true` at startup, and `tupl playground`, with exit status 2 and "this tupl was built without the playground; build it with make tupl".
 
-`zbar playground [file.yaml]` serves the same playground on its own, on 127.0.0.1 and a free port (`--addr` to choose), and prints its address. Given a validation file, the address carries the file's schema, relationships and assertions after the `#`, as a share link does, so they never reach the server.
+`tupl playground [file.yaml]` serves the same playground on its own, on 127.0.0.1 and a free port (`--addr` to choose), and prints its address. Given a validation file, the address carries the file's schema, relationships and assertions after the `#`, as a share link does, so they never reach the server.
 
 ## Configuration
 
-Settings come from a YAML file (`--config`), then `ZBAR_*` environment variables, then flags. Each source overrides the one before. The names are the same in all three: `listen` in YAML is `ZBAR_LISTEN` in the environment and `--listen` as a flag.
+Settings come from a YAML file (`--config`), then `TUPL_*` environment variables, then flags. Each source overrides the one before. The names are the same in all three: `listen` in YAML is `TUPL_LISTEN` in the environment and `--listen` as a flag.
 
 | Setting | Default |
 | :-- | :-- |

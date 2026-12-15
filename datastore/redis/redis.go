@@ -25,8 +25,8 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // MaxDelete is the most relationships one Delete removes. A script blocks
@@ -79,7 +79,7 @@ type config struct {
 	log       *slog.Logger
 }
 
-// WithPrefix sets the name all of the store's keys share. Default "zbar".
+// WithPrefix sets the name all of the store's keys share. Default "tupl".
 func WithPrefix(name string) Option { return func(c *config) { c.prefix = name } }
 
 // WithRetention sets how long a superseded revision stays readable. Default
@@ -116,7 +116,7 @@ var _ datastore.Datastore = (*Store)(nil)
 // Open connects to url (redis://host:port/db) and logs the server's
 // durability settings.
 func Open(ctx context.Context, url string, opts ...Option) (*Store, error) {
-	cfg := config{prefix: "zbar", retention: time.Hour, poll: time.Second, log: slog.Default()}
+	cfg := config{prefix: "tupl", retention: time.Hour, poll: time.Second, log: slog.Default()}
 	for _, o := range opts {
 		o(&cfg)
 	}

@@ -46,45 +46,45 @@ static const char *str(const cJSON *o, const char *k) {
 }
 
 /* "document:readme": the first ':' splits. */
-static zbar_object object(const char *s) {
+static tupl_object object(const char *s) {
     char *c = keep(strdup(s));
     char *colon = strchr(c, ':');
     if (!colon) {
         failf("%s has no ':'", s);
-        return (zbar_object){"", ""};
+        return (tupl_object){"", ""};
     }
     *colon = '\0';
-    return (zbar_object){c, colon + 1};
+    return (tupl_object){c, colon + 1};
 }
 
 /* "team:eng#member": then '#', which ids never hold. */
-static zbar_subject subject(const char *s) {
-    zbar_object o = object(s);
+static tupl_subject subject(const char *s) {
+    tupl_object o = object(s);
     char *h = strchr(o.id, '#');
     if (h) {
         *h = '\0';
     }
-    return (zbar_subject){o.type, o.id, h ? h + 1 : NULL};
+    return (tupl_subject){o.type, o.id, h ? h + 1 : NULL};
 }
 
 /* "document:readme#owner@user:alice": '@' may be in a subject id, but not
  * before the relation ends. */
-static zbar_relationship relationship(const char *s) {
+static tupl_relationship relationship(const char *s) {
     char *c = keep(strdup(s));
     char *h = strchr(c, '#');
     char *at = h ? strchr(h, '@') : NULL;
     if (!at) {
         failf("%s isn't a relationship", s);
-        return (zbar_relationship){{"", ""}, "", {"", "", NULL}};
+        return (tupl_relationship){{"", ""}, "", {"", "", NULL}};
     }
     *h = '\0';
     *at = '\0';
-    return (zbar_relationship){object(c), h + 1, subject(at + 1)};
+    return (tupl_relationship){object(c), h + 1, subject(at + 1)};
 }
 
-static zbar_relationship *relationships(const cJSON *a, size_t *n) {
+static tupl_relationship *relationships(const cJSON *a, size_t *n) {
     *n = (size_t)cJSON_GetArraySize(a);
-    zbar_relationship *rs = (zbar_relationship *)keep(calloc(*n + 1, sizeof *rs));
+    tupl_relationship *rs = (tupl_relationship *)keep(calloc(*n + 1, sizeof *rs));
     size_t i = 0;
     const cJSON *v;
     cJSON_ArrayForEach(v, a) {
@@ -93,14 +93,14 @@ static zbar_relationship *relationships(const cJSON *a, size_t *n) {
     return rs;
 }
 
-static zbar_filter *filter(const cJSON *f) {
-    zbar_filter *out = (zbar_filter *)keep(calloc(1, sizeof *out));
+static tupl_filter *filter(const cJSON *f) {
+    tupl_filter *out = (tupl_filter *)keep(calloc(1, sizeof *out));
     out->resource_type = str(f, "resource_type");
     out->resource_id = str(f, "resource_id");
     out->relation = str(f, "relation");
     const cJSON *s = cJSON_GetObjectItemCaseSensitive(f, "subject");
     if (s) {
-        zbar_subject_filter *sf = (zbar_subject_filter *)keep(calloc(1, sizeof *sf));
+        tupl_subject_filter *sf = (tupl_subject_filter *)keep(calloc(1, sizeof *sf));
         sf->type = str(s, "type");
         sf->id = str(s, "id");
         const cJSON *rel = cJSON_GetObjectItemCaseSensitive(s, "relation");
@@ -111,14 +111,14 @@ static zbar_filter *filter(const cJSON *f) {
     return out;
 }
 
-static zbar_check_request check_of(const cJSON *o) {
-    zbar_object r = object(str(o, "resource"));
-    return (zbar_check_request){r, str(o, "permission"), subject(str(o, "subject"))};
+static tupl_check_request check_of(const cJSON *o) {
+    tupl_object r = object(str(o, "resource"));
+    return (tupl_check_request){r, str(o, "permission"), subject(str(o, "subject"))};
 }
 
 /* Ops. Each returns what the call gave, as JSON (NULL for nothing). */
 
-static void walk_explanation(const zbar_explanation *e, cJSON *found) {
+static void walk_explanation(const tupl_explanation *e, cJSON *found) {
     if (*e->relationship) {
         cJSON_AddItemToArray(found, cJSON_CreateString(e->relationship));
     }
@@ -127,9 +127,9 @@ static void walk_explanation(const zbar_explanation *e, cJSON *found) {
     }
 }
 
-static void walk_tree(const zbar_tree *t, cJSON *found) {
+static void walk_tree(const tupl_tree *t, cJSON *found) {
     for (size_t i = 0; i < t->n_subjects; i++) {
-        const zbar_subject *s = &t->subjects[i];
+        const tupl_subject *s = &t->subjects[i];
         char buf[512];
         snprintf(buf, sizeof buf, "%s:%s%s%s", s->type, s->id, *s->relation ? "#" : "", s->relation);
         bool seen = false;
@@ -166,52 +166,52 @@ static cJSON *sorted(cJSON *a) {
     return out;
 }
 
-static zbar_code drain(zbar_iter *it, cJSON **got, zbar_error *err) {
+static tupl_code drain(tupl_iter *it, cJSON **got, tupl_error *err) {
     *got = cJSON_CreateArray();
     const char *item;
-    zbar_code c;
-    while ((c = zbar_next(it, &item, err)) == ZBAR_OK && item) {
+    tupl_code c;
+    while ((c = tupl_next(it, &item, err)) == TUPL_OK && item) {
         cJSON_AddItemToArray(*got, cJSON_CreateString(item));
     }
-    zbar_iter_free(it);
-    if (c != ZBAR_OK) {
+    tupl_iter_free(it);
+    if (c != TUPL_OK) {
         cJSON_Delete(*got);
         *got = NULL;
     }
     return c;
 }
 
-static zbar_code call(zbar_client *z, const zbar_call *k, const cJSON *s, cJSON **got, zbar_token *tok, zbar_error *err) {
+static tupl_code call(tupl_client *z, const tupl_call *k, const cJSON *s, cJSON **got, tupl_token *tok, tupl_error *err) {
     const char *op = str(s, "op");
     *got = NULL;
     tok->s[0] = '\0';
-    zbar_code c;
+    tupl_code c;
     if (strcmp(op, "check") == 0) {
-        zbar_check_request r = check_of(s);
+        tupl_check_request r = check_of(s);
         bool allowed;
-        if ((c = zbar_check(z, k, &r, &allowed, err)) == ZBAR_OK) {
+        if ((c = tupl_check(z, k, &r, &allowed, err)) == TUPL_OK) {
             *got = cJSON_CreateBool(allowed);
         }
     } else if (strcmp(op, "check_all") == 0) {
         const cJSON *cs = cJSON_GetObjectItemCaseSensitive(s, "checks");
         size_t n = (size_t)cJSON_GetArraySize(cs), i = 0;
-        zbar_check_request *rs = (zbar_check_request *)keep(calloc(n + 1, sizeof *rs));
+        tupl_check_request *rs = (tupl_check_request *)keep(calloc(n + 1, sizeof *rs));
         bool *allowed = (bool *)keep(calloc(n + 1, sizeof *allowed));
         const cJSON *v;
         cJSON_ArrayForEach(v, cs) {
             rs[i++] = check_of(v);
         }
-        if ((c = zbar_check_all(z, k, rs, n, allowed, err)) == ZBAR_OK) {
+        if ((c = tupl_check_all(z, k, rs, n, allowed, err)) == TUPL_OK) {
             *got = cJSON_CreateArray();
             for (i = 0; i < n; i++) {
                 cJSON_AddItemToArray(*got, cJSON_CreateBool(allowed[i]));
             }
         }
     } else if (strcmp(op, "explain") == 0) {
-        zbar_check_request r = check_of(s);
+        tupl_check_request r = check_of(s);
         bool allowed;
-        zbar_explanation *e = NULL;
-        if ((c = zbar_explain(z, k, &r, &allowed, &e, err)) == ZBAR_OK) {
+        tupl_explanation *e = NULL;
+        if ((c = tupl_explain(z, k, &r, &allowed, &e, err)) == TUPL_OK) {
             *got = cJSON_CreateBool(allowed);
             cJSON *found = cJSON_CreateArray();
             if (e) {
@@ -231,81 +231,81 @@ static zbar_code call(zbar_client *z, const zbar_call *k, const cJSON *s, cJSON 
                 }
             }
             cJSON_Delete(found);
-            zbar_explanation_free(e);
+            tupl_explanation_free(e);
         }
     } else if (strcmp(op, "grant") == 0 || strcmp(op, "revoke") == 0) {
         size_t n;
-        zbar_relationship *rs = relationships(cJSON_GetObjectItemCaseSensitive(s, "relationships"), &n);
-        c = op[0] == 'g' ? zbar_grant(z, k, rs, n, tok, err) : zbar_revoke(z, k, rs, n, tok, err);
+        tupl_relationship *rs = relationships(cJSON_GetObjectItemCaseSensitive(s, "relationships"), &n);
+        c = op[0] == 'g' ? tupl_grant(z, k, rs, n, tok, err) : tupl_revoke(z, k, rs, n, tok, err);
     } else if (strcmp(op, "write") == 0) {
-        zbar_write_op ops[64];
+        tupl_write_op ops[64];
         size_t n = 0;
         const char *updates[] = {"touch", "create", "delete"};
-        const zbar_op_kind ukinds[] = {ZBAR_TOUCH, ZBAR_CREATE, ZBAR_DELETE};
+        const tupl_op_kind ukinds[] = {TUPL_TOUCH, TUPL_CREATE, TUPL_DELETE};
         for (int i = 0; i < 3; i++) {
             const cJSON *a = cJSON_GetObjectItemCaseSensitive(s, updates[i]);
             if (cJSON_GetArraySize(a) > 0) {
                 size_t m;
-                zbar_relationship *rs = relationships(a, &m);
-                ops[n++] = (zbar_write_op){ukinds[i], rs, m, NULL};
+                tupl_relationship *rs = relationships(a, &m);
+                ops[n++] = (tupl_write_op){ukinds[i], rs, m, NULL};
             }
         }
         const char *conds[] = {"require", "forbid", "ensure", "ensure_none"};
-        const zbar_op_kind ckinds[] = {ZBAR_REQUIRE, ZBAR_FORBID, ZBAR_ENSURE, ZBAR_ENSURE_NONE};
+        const tupl_op_kind ckinds[] = {TUPL_REQUIRE, TUPL_FORBID, TUPL_ENSURE, TUPL_ENSURE_NONE};
         for (int i = 0; i < 4; i++) {
             const cJSON *f;
             cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(s, conds[i])) {
                 if (n < 64) {
-                    ops[n++] = (zbar_write_op){ckinds[i], NULL, 0, filter(f)};
+                    ops[n++] = (tupl_write_op){ckinds[i], NULL, 0, filter(f)};
                 }
             }
         }
-        c = zbar_write(z, k, ops, n, tok, err);
+        c = tupl_write(z, k, ops, n, tok, err);
     } else if (strcmp(op, "read") == 0) {
-        c = drain(zbar_read(z, k, filter(cJSON_GetObjectItemCaseSensitive(s, "filter"))), got, err);
+        c = drain(tupl_read(z, k, filter(cJSON_GetObjectItemCaseSensitive(s, "filter"))), got, err);
     } else if (strcmp(op, "lookup") == 0) {
-        zbar_lookup_request r = {str(s, "resource_type"), str(s, "permission"), subject(str(s, "subject"))};
-        c = drain(zbar_lookup(z, k, &r), got, err);
+        tupl_lookup_request r = {str(s, "resource_type"), str(s, "permission"), subject(str(s, "subject"))};
+        c = drain(tupl_lookup(z, k, &r), got, err);
     } else if (strcmp(op, "lookup_subjects") == 0) {
-        zbar_subjects_request r = {object(str(s, "resource")), str(s, "permission"), str(s, "subject_type")};
-        c = drain(zbar_lookup_subjects(z, k, &r), got, err);
+        tupl_subjects_request r = {object(str(s, "resource")), str(s, "permission"), str(s, "subject_type")};
+        c = drain(tupl_lookup_subjects(z, k, &r), got, err);
     } else if (strcmp(op, "expand") == 0) {
-        zbar_object r = object(str(s, "resource"));
-        zbar_tree *tree = NULL;
-        if ((c = zbar_expand(z, k, r.type, r.id, str(s, "relation"), &tree, err)) == ZBAR_OK) {
+        tupl_object r = object(str(s, "resource"));
+        tupl_tree *tree = NULL;
+        if ((c = tupl_expand(z, k, r.type, r.id, str(s, "relation"), &tree, err)) == TUPL_OK) {
             cJSON *found = cJSON_CreateArray();
             walk_tree(tree, found);
             *got = sorted(found);
-            zbar_tree_free(tree);
+            tupl_tree_free(tree);
         }
     } else if (strcmp(op, "read_schema") == 0) {
         char *schema = NULL;
-        if ((c = zbar_read_schema(z, k, &schema, tok, err)) == ZBAR_OK) {
+        if ((c = tupl_read_schema(z, k, &schema, tok, err)) == TUPL_OK) {
             *got = cJSON_CreateString(schema);
-            zbar_free(schema);
+            tupl_free(schema);
         }
     } else if (strcmp(op, "write_schema") == 0) {
-        zbar_schema_result *r;
-        if ((c = zbar_write_schema(z, k, str(s, "schema"), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "force")),
-                                   cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "dry_run")), &r, err)) == ZBAR_OK) {
+        tupl_schema_result *r;
+        if ((c = tupl_write_schema(z, k, str(s, "schema"), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "force")),
+                                   cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "dry_run")), &r, err)) == TUPL_OK) {
             *got = cJSON_CreateObject();
             cJSON_AddNumberToObject(*got, "orphans", (double)r->total_orphans);
             cJSON_AddNumberToObject(*got, "warnings", (double)r->n_warnings);
             *tok = r->token;
-            zbar_schema_result_free(r);
+            tupl_schema_result_free(r);
         }
     } else {
         failf("unknown op %s", op);
-        c = ZBAR_INTERNAL;
+        c = TUPL_INTERNAL;
     }
     return c;
 }
 
-static zbar_client *client(const test_server *srv, const char *key, int page_size) {
+static tupl_client *client(const test_server *srv, const char *key, int page_size) {
     const char *k = test_server_key(srv, key);
-    zbar_options o = {0, page_size, 0};
-    zbar_error err;
-    zbar_client *z = zbar_client_new(srv->url, k, &o, &err);
+    tupl_options o = {0, page_size, 0};
+    tupl_error err;
+    tupl_client *z = tupl_client_new(srv->url, k, &o, &err);
     if (!z) {
         failf("no client: %s", err.message);
     }
@@ -316,31 +316,31 @@ static int steps_run;
 
 static void run(const char *file, const cJSON *c, const test_server *srv) {
     cJSON *tokens = cJSON_CreateObject();
-    zbar_client *admin = client(srv, "admin", 0);
+    tupl_client *admin = client(srv, "admin", 0);
     const char *schema = str(c, "schema");
-    zbar_error err;
+    tupl_error err;
     snprintf(where, sizeof where, "%s setup", file);
     if (*schema) {
-        zbar_schema_result *r;
-        if (zbar_write_schema(admin, NULL, schema, false, false, &r, &err) != ZBAR_OK) {
+        tupl_schema_result *r;
+        if (tupl_write_schema(admin, NULL, schema, false, false, &r, &err) != TUPL_OK) {
             failf("write_schema: %s", err.message);
         } else {
             cJSON_AddStringToObject(tokens, "schema", r->token.s);
-            zbar_schema_result_free(r);
+            tupl_schema_result_free(r);
         }
     }
     const cJSON *setup = cJSON_GetObjectItemCaseSensitive(c, "relationships");
     if (cJSON_GetArraySize(setup) > 0) {
         size_t n;
-        zbar_relationship *rs = relationships(setup, &n);
-        zbar_token tok;
-        if (zbar_grant(admin, NULL, rs, n, &tok, &err) != ZBAR_OK) {
+        tupl_relationship *rs = relationships(setup, &n);
+        tupl_token tok;
+        if (tupl_grant(admin, NULL, rs, n, &tok, &err) != TUPL_OK) {
             failf("grant: %s", err.message);
         }
         cJSON_AddStringToObject(tokens, "setup", tok.s);
         arena_free();
     }
-    zbar_client_free(admin);
+    tupl_client_free(admin);
 
     int i = 0;
     const cJSON *s;
@@ -348,7 +348,7 @@ static void run(const char *file, const cJSON *c, const test_server *srv) {
         snprintf(where, sizeof where, "%s step %d (%s)", file, i++, str(s, "op"));
         const char *key = *str(s, "key") ? str(s, "key") : "admin";
         const cJSON *ps = cJSON_GetObjectItemCaseSensitive(s, "page_size");
-        zbar_client *z = client(srv, key, ps ? (int)ps->valuedouble : 0);
+        tupl_client *z = client(srv, key, ps ? (int)ps->valuedouble : 0);
         if (!z) {
             continue;
         }
@@ -364,28 +364,28 @@ static void run(const char *file, const cJSON *c, const test_server *srv) {
             }
             token = cJSON_IsString(t) ? t->valuestring : "";
         }
-        zbar_call k = {ZBAR_FULL, token, 0};
+        tupl_call k = {TUPL_FULL, token, 0};
         if (strcmp(mode, "latest") == 0) {
-            k.consistency = ZBAR_LATEST;
+            k.consistency = TUPL_LATEST;
         } else if (strcmp(mode, "at_least") == 0) {
-            k.consistency = ZBAR_AT_LEAST;
+            k.consistency = TUPL_AT_LEAST;
         } else if (strcmp(mode, "exact") == 0) {
-            k.consistency = ZBAR_EXACT;
+            k.consistency = TUPL_EXACT;
         } else if (*mode && strcmp(mode, "full") != 0) {
             failf("unknown consistency %s", mode);
         }
         if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "expired_deadline"))) {
-            k.deadline_ms = zbar_now_ms() - 1;
+            k.deadline_ms = tupl_now_ms() - 1;
         }
         cJSON *got;
-        zbar_token tok;
-        zbar_code code = call(z, &k, s, &got, &tok, &err);
+        tupl_token tok;
+        tupl_code code = call(z, &k, s, &got, &tok, &err);
         const char *want_error = str(s, "error");
-        if (code != ZBAR_OK) {
+        if (code != TUPL_OK) {
             if (!*want_error) {
-                failf("%s: %s", zbar_code_name(code), err.message);
-            } else if (strcmp(zbar_code_name(code), want_error) != 0) {
-                failf("got %s (%s), want %s", zbar_code_name(code), err.message, want_error);
+                failf("%s: %s", tupl_code_name(code), err.message);
+            } else if (strcmp(tupl_code_name(code), want_error) != 0) {
+                failf("got %s (%s), want %s", tupl_code_name(code), err.message, want_error);
             } else if (*str(s, "reason") && strcmp(err.reason, str(s, "reason")) != 0) {
                 failf("got reason %s (%s), want %s", err.reason, err.message, str(s, "reason"));
             }
@@ -408,7 +408,7 @@ static void run(const char *file, const cJSON *c, const test_server *srv) {
             cJSON_Delete(want);
         }
         cJSON_Delete(got);
-        zbar_client_free(z);
+        tupl_client_free(z);
         arena_free();
         steps_run++;
     }

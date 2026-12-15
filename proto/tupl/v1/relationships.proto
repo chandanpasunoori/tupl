@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package tupl.v1;
+
+import "tupl/v1/core.proto";
+
+option go_package = "github.com/chandanpasunoori/tupl/gen/tupl/v1;tuplv1";
+
+// Writes and reads of relationships.
+service RelationshipsService {
+  rpc WriteRelationships(WriteRelationshipsRequest) returns (WriteRelationshipsResponse);
+  rpc DeleteRelationships(DeleteRelationshipsRequest) returns (DeleteRelationshipsResponse);
+  rpc ReadRelationships(ReadRelationshipsRequest) returns (ReadRelationshipsResponse);
+  rpc ImportRelationships(ImportRelationshipsRequest) returns (ImportRelationshipsResponse);
+  rpc ExportRelationships(ExportRelationshipsRequest) returns (stream ExportRelationshipsResponse);
+}
+
+message Update {
+  enum Op {
+    OP_UNSPECIFIED = 0;
+    OP_TOUCH = 1;
+    OP_CREATE = 2;
+    OP_DELETE = 3;
+  }
+  Op op = 1;
+  Relationship relationship = 2;
+}
+
+// An atomic write: every update and condition, or nothing.
+message WriteRelationshipsRequest {
+  repeated Update updates = 1;
+  // Checked against the state before the write.
+  repeated Condition preconditions = 2;
+  // Checked against the state the write produces.
+  repeated Condition postconditions = 3;
+}
+
+message WriteRelationshipsResponse {
+  string written_at = 1;
+}
+
+message DeleteRelationshipsRequest {
+  RelationshipFilter filter = 1;
+  // With more matches than limit, nothing is deleted unless allow_partial.
+  int32 limit = 2;
+  bool allow_partial = 3;
+  bool dry_run = 4;
+  repeated Condition preconditions = 5;
+  repeated Condition postconditions = 6;
+}
+
+message DeleteRelationshipsResponse {
+  string deleted_at = 1;
+  int32 count = 2;
+  bool more = 3;
+}
+
+message ReadRelationshipsRequest {
+  Consistency consistency = 1;
+  RelationshipFilter filter = 2;
+  int32 limit = 3;
+  string cursor = 4;
+}
+
+message ReadRelationshipsResponse {
+  repeated Relationship relationships = 1;
+  string next_cursor = 2;
+  string read_at = 3;
+}
+
+// One batch of an idempotent import: every relationship is touched.
+message ImportRelationshipsRequest {
+  repeated Relationship relationships = 1;
+}
+
+message ImportRelationshipsResponse {
+  string written_at = 1;
+  int32 count = 2;
+}
+
+message ExportRelationshipsRequest {
+  Consistency consistency = 1;
+}
+
+message ExportRelationshipsResponse {
+  repeated Relationship relationships = 1;
+  string read_at = 2;
+}

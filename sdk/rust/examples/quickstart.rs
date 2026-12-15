@@ -1,15 +1,15 @@
 //! Write a schema, grant, check and look up. Run it against a server:
 //!
-//!     ZBAR_URL=http://localhost:8080 ZBAR_KEY=zbar_... cargo run --example quickstart
+//!     TUPL_URL=http://localhost:8080 TUPL_KEY=tupl_... cargo run --example quickstart
 
 use std::pin::pin;
 
-use zbar::{Client, Consistency, SchemaOptions, user};
+use tupl::{Client, Consistency, SchemaOptions, user};
 
 #[tokio::main]
-async fn main() -> zbar::Result<()> {
-    let url = std::env::var("ZBAR_URL").unwrap_or_else(|_| "http://localhost:8080".into());
-    let z = Client::new(&url, std::env::var("ZBAR_KEY").ok().as_deref())?;
+async fn main() -> tupl::Result<()> {
+    let url = std::env::var("TUPL_URL").unwrap_or_else(|_| "http://localhost:8080".into());
+    let z = Client::new(&url, std::env::var("TUPL_KEY").ok().as_deref())?;
     z.write_schema(
         "definition user {}
 

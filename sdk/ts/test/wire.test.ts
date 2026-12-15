@@ -8,7 +8,7 @@ import { inspect, format } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Client, ZbarError, atLeast, match, op, user } from "../dist/esm/index.js";
+import { Client, TuplError, atLeast, match, op, user } from "../dist/esm/index.js";
 
 const rel = user("a").as("owner").on("document", "x");
 const check = user("alice").can("edit").on("document", "readme");
@@ -41,9 +41,9 @@ test("HTTP replies that aren't successes (sdk/conformance/http-errors.json)", as
           n++;
           return new Response(r.body, { status: r.status, headers: r.headers });
         };
-        const c = new Client({ url: "http://zbar.test", fetch: fetchFn, retryBackoffMs: 1 });
-        await assert.rejects(call(c), (e: ZbarError) => {
-          assert.ok(e instanceof ZbarError, String(e));
+        const c = new Client({ url: "http://tupl.test", fetch: fetchFn, retryBackoffMs: 1 });
+        await assert.rejects(call(c), (e: TuplError) => {
+          assert.ok(e instanceof TuplError, String(e));
           assert.equal(e.code, r.code, `${what}: ${e.message}`);
           assert.equal(e.reason, r.reason, `${what}: reason`);
           return true;
@@ -64,7 +64,7 @@ test("replies every SDK must deny (sdk/conformance/deny.json)", async () => {
     const fetchFn: typeof fetch = async () => new Response(r.body, { status: 200, headers: { "Content-Type": "application/json" } });
     let allowed: boolean;
     try {
-      allowed = await new Client({ url: "http://zbar.test", fetch: fetchFn, retryBackoffMs: 1 }).check(check);
+      allowed = await new Client({ url: "http://tupl.test", fetch: fetchFn, retryBackoffMs: 1 }).check(check);
     } catch {
       allowed = false;
     }
@@ -78,7 +78,7 @@ test("inputs are checked before anything is sent", async (t) => {
     sends++;
     return new Response("{}", { headers: { "Content-Type": "application/json" } });
   };
-  const c = new Client({ url: "http://zbar.test", fetch: fetchFn });
+  const c = new Client({ url: "http://tupl.test", fetch: fetchFn });
   // Each of these, in a call without types, used to be ignored.
   const bad: Record<string, () => unknown> = {
     "an unknown op kind drops a revoke": () => c.write([op.touch(rel), { kind: "remove", relationships: [rel] } as never]),
@@ -94,7 +94,7 @@ test("inputs are checked before anything is sent", async (t) => {
     "a consistency without its token": () => c.using({ mode: "atLeast" } as never),
     "a token on latest": () => c.using({ mode: "latest", token: "t" } as never),
     "an unknown call option": () => c.check(check, { timeout: 5 } as never),
-    "an unknown client option": () => new Client({ url: "http://zbar.test", timeout: 5 } as never),
+    "an unknown client option": () => new Client({ url: "http://tupl.test", timeout: 5 } as never),
     "an unknown field in a lookup": () => c.lookup({ ...user("a").can("view").all("document"), limit: 2 } as never),
     "a filter that isn't an object": () => c.read("document" as never),
   };
@@ -106,7 +106,7 @@ test("inputs are checked before anything is sent", async (t) => {
           if (r && typeof (r as AsyncIterable<unknown>)[Symbol.asyncIterator] === "function") for await (const _ of r as AsyncIterable<unknown>);
           await r;
         },
-        (e: ZbarError) => e instanceof ZbarError && e.code === "invalid_argument" && e.reason === "invalid",
+        (e: TuplError) => e instanceof TuplError && e.code === "invalid_argument" && e.reason === "invalid",
       );
     });
   }
@@ -119,8 +119,8 @@ test("inputs are checked before anything is sent", async (t) => {
 
 test("a call whose signal is already aborted is canceled, and not sent", async () => {
   let sends = 0;
-  const c = new Client({ url: "http://zbar.test", fetch: async () => (sends++, new Response("{}")) });
-  await assert.rejects(c.check(check, { signal: AbortSignal.abort() }), (e: ZbarError) => e.code === "canceled");
+  const c = new Client({ url: "http://tupl.test", fetch: async () => (sends++, new Response("{}")) });
+  await assert.rejects(c.check(check, { signal: AbortSignal.abort() }), (e: TuplError) => e.code === "canceled");
   assert.equal(sends, 0);
 });
 
@@ -161,16 +161,16 @@ test("retries on real sockets", async (t) => {
       attempts++;
       return fetch(input, init);
     };
-    await assert.rejects(new Client({ url: `http://127.0.0.1:${port}`, fetch: counting, retryBackoffMs: 1 }).grant(rel), (e: ZbarError) => e.code === "unavailable");
+    await assert.rejects(new Client({ url: `http://127.0.0.1:${port}`, fetch: counting, retryBackoffMs: 1 }).grant(rel), (e: TuplError) => e.code === "unavailable");
     assert.equal(attempts, 3);
   });
 
   await t.test("a server that reads the request and hangs up", async () => {
     const w = await raw(t, (s) => s.destroy());
-    await assert.rejects(new Client({ url: w.url, retryBackoffMs: 1 }).grant(rel), (e: ZbarError) => e.code === "unavailable");
+    await assert.rejects(new Client({ url: w.url, retryBackoffMs: 1 }).grant(rel), (e: TuplError) => e.code === "unavailable");
     assert.equal(w.requests(), 1, "a write is sent once: it may have been applied");
     const r = await raw(t, (s) => s.destroy());
-    await assert.rejects(new Client({ url: r.url, retryBackoffMs: 1 }).check(check), (e: ZbarError) => e.code === "unavailable");
+    await assert.rejects(new Client({ url: r.url, retryBackoffMs: 1 }).check(check), (e: TuplError) => e.code === "unavailable");
     assert.equal(r.requests(), 3, "a read is retried");
   });
 
@@ -180,10 +180,10 @@ test("retries on real sockets", async (t) => {
       setTimeout(() => s.destroy(), 10);
     };
     const w = await raw(t, cut);
-    await assert.rejects(new Client({ url: w.url, retryBackoffMs: 1 }).grant(rel), (e: ZbarError) => e.code === "unavailable");
+    await assert.rejects(new Client({ url: w.url, retryBackoffMs: 1 }).grant(rel), (e: TuplError) => e.code === "unavailable");
     assert.equal(w.requests(), 1, "a write isn't retried after a cut-off reply");
     const r = await raw(t, cut);
-    await assert.rejects(new Client({ url: r.url, retryBackoffMs: 1 }).check(check), (e: ZbarError) => e.code === "unavailable");
+    await assert.rejects(new Client({ url: r.url, retryBackoffMs: 1 }).check(check), (e: TuplError) => e.code === "unavailable");
     assert.equal(r.requests(), 3, "a read is");
   });
 });
@@ -208,7 +208,7 @@ test("the deadline holds against a slow reply", async (t) => {
     await t.test(`a reply that drips ${name}`, async () => {
       const s = await raw(t, answer);
       const start = performance.now();
-      await assert.rejects(new Client({ url: s.url, timeoutMs: 500 }).check(check), (e: ZbarError) => e.code === "deadline_exceeded");
+      await assert.rejects(new Client({ url: s.url, timeoutMs: 500 }).check(check), (e: TuplError) => e.code === "deadline_exceeded");
       const took = performance.now() - start;
       assert.ok(took < 800, `took ${took}ms for a 500ms timeout`);
     });
@@ -223,8 +223,8 @@ test("a paged read ends after an error", async () => {
     sends++;
     return new Response('{"code":"permission_denied","message":"no"}', { status: 403, headers: { "Content-Type": "application/json" } });
   };
-  const it = new Client({ url: "http://zbar.test", fetch: fetchFn }).read(match("document"));
-  await assert.rejects(it.next(), (e: ZbarError) => e.code === "permission_denied");
+  const it = new Client({ url: "http://tupl.test", fetch: fetchFn }).read(match("document"));
+  await assert.rejects(it.next(), (e: TuplError) => e.code === "permission_denied");
   assert.deepEqual(await it.next(), { done: true, value: undefined });
   assert.equal(sends, 1);
 });
@@ -236,7 +236,7 @@ test("nothing is sent after the deadline", async (t) => {
   // Patched for one host only.
   (dns as { lookup: unknown }).lookup = (host: string, ...rest: unknown[]) => {
     const cb = rest[rest.length - 1] as (...a: unknown[]) => void;
-    if (host !== "slow.zbar.test") return (real as (...a: unknown[]) => void)(host, ...rest);
+    if (host !== "slow.tupl.test") return (real as (...a: unknown[]) => void)(host, ...rest);
     setTimeout(() => (real as (...a: unknown[]) => void)("127.0.0.1", ...rest.slice(0, -1), cb), 800);
   };
   t.after(() => {
@@ -245,7 +245,7 @@ test("nothing is sent after the deadline", async (t) => {
   const s = await raw(t, (sock) => sock.end("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"));
   const port = new URL(s.url).port;
   const start = performance.now();
-  await assert.rejects(new Client({ url: `http://slow.zbar.test:${port}`, timeoutMs: 500 }).revoke(rel), (e: ZbarError) => e.code === "deadline_exceeded");
+  await assert.rejects(new Client({ url: `http://slow.tupl.test:${port}`, timeoutMs: 500 }).revoke(rel), (e: TuplError) => e.code === "deadline_exceeded");
   assert.ok(performance.now() - start < 800);
   await new Promise((r) => setTimeout(r, 1000));
   assert.equal(s.requests(), 0, "the revoke was sent after its deadline");
@@ -263,7 +263,7 @@ test("bad URLs are refused", () => {
     } catch (e) {
       err = e;
     }
-    assert.ok(err instanceof ZbarError && err.code === "invalid_argument" && err.reason === "invalid", `${url}: ${err}`);
+    assert.ok(err instanceof TuplError && err.code === "invalid_argument" && err.reason === "invalid", `${url}: ${err}`);
     // A user or password in the URL is shown nowhere.
     for (const p of [err.message, String(err), inspect(err), format("%o", err), JSON.stringify(err)]) {
       assert.ok(!p.includes("zuser") && !p.includes("zpass"), `${url}: the credentials are printed: ${p}`);
@@ -285,11 +285,11 @@ test("bad keys are refused", async () => {
   for (const key of ["sekrit\nkey-456", "sekrit\rkey-456", "sekrit\u0000key-456", "sekritkey-456\n", "sekrit\tkey-456", "sekrit key-456", "sekrit€key-456", "sekritékey-456", "sekrit\u007fkey-456"]) {
     let err: unknown;
     try {
-      new Client({ url: "http://zbar.test", key, fetch: fetchFn });
+      new Client({ url: "http://tupl.test", key, fetch: fetchFn });
     } catch (e) {
       err = e;
     }
-    assert.ok(err instanceof ZbarError, `${JSON.stringify(key)}: ${err}`);
+    assert.ok(err instanceof TuplError, `${JSON.stringify(key)}: ${err}`);
     assert.equal(err.code, "invalid_argument");
     assert.equal(err.reason, "invalid");
     for (const p of [String(err), err.stack ?? "", JSON.stringify(err), (await import("node:util")).inspect(err, { showHidden: true, depth: Infinity })]) {

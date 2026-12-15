@@ -1,7 +1,7 @@
 //go:build js && wasm
 
-// Command engine is zbar's playground engine, compiled to WebAssembly. It
-// registers globalThis.zbar, whose functions take strings and return JSON,
+// Command engine is tupl's playground engine, compiled to WebAssembly. It
+// registers globalThis.tupl, whose functions take strings and return JSON,
 // then waits: the page calls it.
 package main
 
@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"syscall/js"
 
-	"github.com/chandanpasunoori/zbar/site/engine/playground"
+	"github.com/chandanpasunoori/tupl/site/engine/playground"
 )
 
 func main() {
@@ -26,7 +26,7 @@ func main() {
 		"importYAML":     call(func(a []string) any { return playground.ImportYAML(a[0]) }),
 		"exportYAML":     call(func(a []string) any { return playground.ExportYAML(a[0], a[1], a[2]) }),
 	}
-	js.Global().Set("zbar", js.ValueOf(api))
+	js.Global().Set("tupl", js.ValueOf(api))
 	select {}
 }
 

@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/client"
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/internal/randgen"
-	"github.com/chandanpasunoori/zbar/schema"
-	"github.com/chandanpasunoori/zbar/server"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/client"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/internal/randgen"
+	"github.com/chandanpasunoori/tupl/schema"
+	"github.com/chandanpasunoori/tupl/server"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 const v1 = `definition user {}
@@ -147,10 +147,10 @@ func TestReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `replayed 11 records of records.txt against fixture: 4 agree, 6 differ, 1 errors
-zbar allows, the records deny: 1
+tupl allows, the records deny: 1
        1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@group#member > group#member@user
           e.g. line 1: user:carol document:q3
-zbar denies, the records allow: 5
+tupl denies, the records allow: 5
        1  document view  excluded document#banned
           e.g. line 2: user:mallory document:q3
        1  document view  intersection document#approved
@@ -161,7 +161,7 @@ zbar denies, the records allow: 5
           e.g. line 5: user:carol document:missing
        1  document view  unknown_subject
           e.g. line 4: user:nobody document:solo
-zbar couldn't answer: 1
+tupl couldn't answer: 1
        1  document nope  not_in_schema
           e.g. line 7: user:carol document:q3
 control, every permission stripped: 8 differences, as there must be 8
@@ -176,8 +176,8 @@ control, every permission stripped: 8 differences, as there must be 8
 
 // A comparer that always agrees finds nothing, and the control says so.
 func TestReplayControlCatchesABrokenComparer(t *testing.T) {
-	defer func(f func(bool, error, bool) zbar.Outcome) { compareOutcome = f }(compareOutcome)
-	compareOutcome = func(bool, error, bool) zbar.Outcome { return zbar.Agree }
+	defer func(f func(bool, error, bool) tupl.Outcome) { compareOutcome = f }(compareOutcome)
+	compareOutcome = func(bool, error, bool) tupl.Outcome { return tupl.Agree }
 	rep, err := Replay(context.Background(), snapshot(t, "fixture", v1), ReadRecords(strings.NewReader(records)), ReplayOptions{})
 	if !errors.Is(err, ErrControl) || rep == nil || rep.Differ != 0 {
 		t.Fatalf("got %v, with %+v", err, rep)
@@ -185,11 +185,11 @@ func TestReplayControlCatchesABrokenComparer(t *testing.T) {
 	t.Log(err)
 }
 
-// With no allowed records, an empty zbar would agree with every one.
+// With no allowed records, an empty tupl would agree with every one.
 func TestReplayNeedsAnAllow(t *testing.T) {
 	_, err := Replay(context.Background(), snapshot(t, "fixture", v1),
 		ReadRecords(strings.NewReader("document:q3#view@user:dan deny\ndocument:q3#nope@user:dan allow\n")), ReplayOptions{})
-	if !errors.Is(err, ErrControl) || !strings.Contains(err.Error(), "no record that zbar could check was allowed") {
+	if !errors.Is(err, ErrControl) || !strings.Contains(err.Error(), "no record that tupl could check was allowed") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -217,7 +217,7 @@ func TestReplayCrossCheck(t *testing.T) {
 	if _, err := c.WriteSchema(ctx, v1); err != nil {
 		t.Fatal(err)
 	}
-	var all []zbar.Relationship
+	var all []tupl.Relationship
 	for _, s := range fixture {
 		all = append(all, tuple.MustParse(s))
 	}
@@ -268,7 +268,7 @@ B allows, A denies: 6
           e.g. user:dan document:pub
           e.g. user:erin document:pub
        1  document view  via document#public@user:*; denied: unknown_subject
-          e.g. user:zbar-unseen document:pub
+          e.g. user:tupl-unseen document:pub
 A allows, B denies: 1
        1  document view  via (document#editor@user & document#approved@user); denied: no_grant
           e.g. user:fay document:d
@@ -572,7 +572,7 @@ func TestPlanImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `import of import.txt into v1: 2 relationships, 1 new, 1 already stored
-access the import gives: 3; takes away: 0; checks zbar couldn't answer: 0
+access the import gives: 3; takes away: 0; checks tupl couldn't answer: 0
 gives: 3
        1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@user; denied: unknown_subject
           e.g. user:zed document:q3
@@ -580,7 +580,7 @@ gives: 3
           e.g. user:zed folder:q
        1  folder view  via folder#viewer@user; denied: unknown_subject
           e.g. user:zed folder:root
-after the import, against legacy.txt: 1 accesses it doesn't allow (widening); 0 it allows that zbar doesn't give; 0 checks zbar couldn't answer
+after the import, against legacy.txt: 1 accesses it doesn't allow (widening); 0 it allows that tupl doesn't give; 0 checks tupl couldn't answer
 widens beyond legacy.txt: 1
        1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@user; denied: not listed
           e.g. user:zed document:q3
@@ -655,7 +655,7 @@ func TestPlanImportRepeatedLine(t *testing.T) {
 	}
 }
 
-// A check zbar can't answer shows in both parts of the plan and their
+// A check tupl can't answer shows in both parts of the plan and their
 // counts. It denies when it happens, so it doesn't refuse the import.
 func TestPlanImportShowsUnanswerableChecks(t *testing.T) {
 	ctx := context.Background()
@@ -686,15 +686,15 @@ definition doc {
 		t.Fatal(err)
 	}
 	want := `import of odd.txt into odd: 2 relationships, 2 new, 0 already stored
-access the import gives: 0; takes away: 0; checks zbar couldn't answer: 1
-zbar couldn't answer: 1
+access the import gives: 0; takes away: 0; checks tupl couldn't answer: 1
+tupl couldn't answer: 1
        1  doc outside  A: cycle
           e.g. user:a doc:x
-after the import, against legacy.txt: 0 accesses it doesn't allow (widening); 1 it allows that zbar doesn't give; 1 checks zbar couldn't answer
+after the import, against legacy.txt: 0 accesses it doesn't allow (widening); 1 it allows that tupl doesn't give; 1 checks tupl couldn't answer
 allowed by legacy.txt, not given: 1
        1  doc outside  listed; denied: cycle
           e.g. user:a doc:x
-zbar couldn't answer: 1
+tupl couldn't answer: 1
        1  doc outside  A: cycle
           e.g. user:a doc:x
 `

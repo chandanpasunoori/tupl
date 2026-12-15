@@ -11,11 +11,11 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	zbarv1 "github.com/chandanpasunoori/zbar/gen/zbar/v1"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
 )
 
-// comparedCounts returns zbar_compared_checks_total by "outcome type
+// comparedCounts returns tupl_compared_checks_total by "outcome type
 // permission", every series of it.
 func comparedCounts(t *testing.T, s *Server) map[string]float64 {
 	t.Helper()
@@ -25,7 +25,7 @@ func comparedCounts(t *testing.T, s *Server) map[string]float64 {
 	}
 	out := map[string]float64{}
 	for _, f := range fams {
-		if f.GetName() != "zbar_compared_checks_total" {
+		if f.GetName() != "tupl_compared_checks_total" {
 			continue
 		}
 		for _, m := range f.GetMetric() {
@@ -39,11 +39,11 @@ func comparedCounts(t *testing.T, s *Server) map[string]float64 {
 	return out
 }
 
-// unlogged returns zbar_mismatches_unlogged_total, or -1 if it isn't there.
+// unlogged returns tupl_mismatches_unlogged_total, or -1 if it isn't there.
 func unlogged(s *Server) float64 {
 	fams, _ := s.metrics.registry.Gather()
 	for _, f := range fams {
-		if f.GetName() == "zbar_mismatches_unlogged_total" {
+		if f.GetName() == "tupl_mismatches_unlogged_total" {
 			return f.GetMetric()[0].GetCounter().GetValue()
 		}
 	}
@@ -87,9 +87,9 @@ func TestCompareWithLegacy(t *testing.T) {
 	}{
 		{"edit", "user:olga", yes}, // agree
 		{"edit", "user:zed", no},   // agree
-		{"view", "user:tim", no},   // zbar allows, through the team
-		{"view", "user:bob", yes},  // zbar denies: bob is banned
-		{"view", "user:zed", yes},  // zbar denies: no relationship names zed
+		{"view", "user:tim", no},   // tupl allows, through the team
+		{"view", "user:bob", yes},  // tupl denies: bob is banned
+		{"view", "user:zed", yes},  // tupl denies: no relationship names zed
 		{"view", "user:olga", nil}, // not compared
 	} {
 		if err := h.compare(c.perm, c.subject, c.legacy); err != nil {
@@ -99,25 +99,25 @@ func TestCompareWithLegacy(t *testing.T) {
 	if err := h.compare("nope", "user:olga", yes); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("an unknown permission: %v", err)
 	}
-	items := []*zbarv1.BulkCheckItem{
-		{Resource: obj("document", "d"), Permission: "edit", Subject: sub("user:olga"), LegacyAllowed: no}, // zbar allows
+	items := []*tuplv1.BulkCheckItem{
+		{Resource: obj("document", "d"), Permission: "edit", Subject: sub("user:olga"), LegacyAllowed: no}, // tupl allows
 		{Resource: obj("document", "d"), Permission: "edit", Subject: sub("user:tim"), LegacyAllowed: no},  // agree
 		{Resource: obj("document", "d"), Permission: "edit", Subject: sub("user:tim")},                     // not compared
 	}
-	if _, err := h.as(ScopeCheck).perms.BulkCheck(context.Background(), connect.NewRequest(&zbarv1.BulkCheckRequest{Items: items})); err != nil {
+	if _, err := h.as(ScopeCheck).perms.BulkCheck(context.Background(), connect.NewRequest(&tuplv1.BulkCheckRequest{Items: items})); err != nil {
 		t.Fatal(err)
 	}
 
 	want := map[string]float64{
 		"agree document edit":       3,
-		"zbar_allows document view": 1,
-		"zbar_allows document edit": 1,
-		"zbar_denies document view": 2,
+		"tupl_allows document view": 1,
+		"tupl_allows document edit": 1,
+		"tupl_denies document view": 2,
 		// A failed check's names stay out of the labels.
 		"error  ": 1,
 	}
 	if got := comparedCounts(t, h.srv); !maps.Equal(got, want) {
-		t.Fatalf("zbar_compared_checks_total:\n got %v\nwant %v", got, want)
+		t.Fatalf("tupl_compared_checks_total:\n got %v\nwant %v", got, want)
 	}
 	if n := unlogged(h.srv); n != 0 {
 		t.Fatalf("%v mismatches unlogged, want 0", n)
@@ -129,15 +129,15 @@ func TestCompareWithLegacy(t *testing.T) {
 		if d.LegacyAllowed != nil {
 			legacy = fmt.Sprint(*d.LegacyAllowed)
 		}
-		got = append(got, fmt.Sprintf("%s %s %s zbar=%v legacy=%s cause=%q explained=%v error=%v",
+		got = append(got, fmt.Sprintf("%s %s %s tupl=%v legacy=%s cause=%q explained=%v error=%v",
 			d.Subject, d.Permission, d.Outcome, d.Allowed, legacy, d.Cause, d.Explanation != "", d.Error != ""))
 	}
 	wantLines := []string{
-		`user:tim view zbar_allows zbar=true legacy=false cause="via document#viewer@team#member > team#member@user" explained=true error=false`,
-		`user:bob view zbar_denies zbar=false legacy=true cause="excluded document#banned" explained=true error=false`,
-		`user:zed view zbar_denies zbar=false legacy=true cause="unknown_subject" explained=true error=false`,
-		`user:olga nope error zbar=false legacy=true cause="" explained=false error=true`,
-		`user:olga edit zbar_allows zbar=true legacy=false cause="via document#owner@user" explained=true error=false`,
+		`user:tim view tupl_allows tupl=true legacy=false cause="via document#viewer@team#member > team#member@user" explained=true error=false`,
+		`user:bob view tupl_denies tupl=false legacy=true cause="excluded document#banned" explained=true error=false`,
+		`user:zed view tupl_denies tupl=false legacy=true cause="unknown_subject" explained=true error=false`,
+		`user:olga nope error tupl=false legacy=true cause="" explained=false error=true`,
+		`user:olga edit tupl_allows tupl=true legacy=false cause="via document#owner@user" explained=true error=false`,
 	}
 	if strings.Join(got, "\n") != strings.Join(wantLines, "\n") {
 		t.Fatalf("decision log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantLines, "\n"))

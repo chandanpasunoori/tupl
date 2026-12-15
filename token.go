@@ -1,4 +1,4 @@
-package zbar
+package tupl
 
 import (
 	"crypto/sha256"

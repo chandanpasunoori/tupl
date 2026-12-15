@@ -4,7 +4,7 @@ package playground
 
 import "embed"
 
-// Built says whether this zbar holds the playground.
+// Built says whether this tupl holds the playground.
 const Built = true
 
 // dist is the standalone playground, as make playground builds it.

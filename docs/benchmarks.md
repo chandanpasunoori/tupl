@@ -1,17 +1,17 @@
 # Benchmarks
 
-`make bench` measures zbar at the spec's target size on every datastore, with throwaway PostgreSQL, MongoDB and Redis, and prints a report like the one below (`scripts/bench`).
+`make bench` measures tupl at the spec's target size on every datastore, with throwaway PostgreSQL, MongoDB and Redis, and prints a report like the one below (`scripts/bench`).
 
 ## Method
 
 - **Dataset**: `internal/workload` at the target size, 199,564 relationships: 5,000 users each in 3 of 250 groups, some groups nested; a tree of 1,000 folders that groups view and edit; and 30,000 documents. Each document has a folder, an owner, three viewers and an editor; one in 60 bans a user, and one in 300 is public. Its `view` permission is `(viewer + edit + parent->view) - banned`, so a check follows the folder tree and subtracts bans. The data is dense: a user can view about 8,600 documents on average, and a few can view nearly all.
 - **Load**: the time to write the schema and every relationship in batches of 1,000, through the datastore's API.
-- **Through a server**: each datastore is served by `zbar serve`'s server, started in the benchmark's own process, and measured through the Go client over loopback HTTP, as an application would call it. Network latency to a real server isn't in the numbers; the HTTP and JSON work is.
+- **Through a server**: each datastore is served by `tupl serve`'s server, started in the benchmark's own process, and measured through the Go client over loopback HTTP, as an application would call it. Network latency to a real server isn't in the numbers; the HTTP and JSON work is.
 - **Check, cold**: 2,000 distinct checks of `document#view`, spread over users and documents (579 of them allowed), each asked once. The server's cache hit counter is read before and after, and must not move.
 - **Check, cached**: the same 2,000 again, every one answered from the server's check cache; the counter confirms all 2,000 hits.
 - **Lookup**: every document 20 users can view (`LookupResources`), read whole in pages of 1,000, the server's default. The p99 of 20 lookups is the slowest of them. **First page** is the time to the first 1,000 documents.
 - **Walk**: the time to walk back from the same users once, in process (`eval.Evaluator.Reach`). This is the part of a lookup that each page repeats; see below.
-- **Compare**: `zbar compare` between the dataset under its schema and under one that no longer subtracts bans, in memory.
+- **Compare**: `tupl compare` between the dataset under its schema and under one that no longer subtracts bans, in memory.
 
 ## Results
 

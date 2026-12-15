@@ -16,14 +16,14 @@ from typing import Any
 import httpx
 import pytest
 
-import zbar
-from zbar import ZbarError
+import tupl
+from tupl import TuplError
 
 from .conftest import CONFORMANCE
 
-KEY = "zbar_THISKEYMUSTNEVERBEPRINTED"
-ALICE_EDITS = zbar.user("alice").can("edit").on("document", "readme")
-REL = zbar.user("a").as_("owner").on("document", "x")
+KEY = "tupl_THISKEYMUSTNEVERBEPRINTED"
+ALICE_EDITS = tupl.user("alice").can("edit").on("document", "readme")
+REL = tupl.user("a").as_("owner").on("document", "x")
 
 
 class Fake:
@@ -53,7 +53,7 @@ def UNAVAILABLE() -> httpx.Response:
 
 
 def ABORTED() -> httpx.Response:
-    return reply({"code": "aborted", "message": "schema changed"}, 409, {"Zbar-Error-Reason": "schema_changed"})
+    return reply({"code": "aborted", "message": "schema changed"}, 409, {"Tupl-Error-Reason": "schema_changed"})
 
 
 def OK() -> httpx.Response:
@@ -63,7 +63,7 @@ def OK() -> httpx.Response:
 
 
 def client(make: Any, fake: Fake, **kw: Any) -> Any:
-    return make("http://zbar.test", KEY, transport=fake.transport, retry_backoff=0.001, **kw)
+    return make("http://tupl.test", KEY, transport=fake.transport, retry_backoff=0.001, **kw)
 
 
 @pytest.mark.parametrize(
@@ -101,12 +101,12 @@ def test_key_never_printed(make: Any) -> None:
     denied = Fake(lambda *_: reply({"code": "unauthenticated", "message": "no such key"}, 401))
     c = client(make, denied)
     printed = []
-    for v in (c, c.using(zbar.full()), {"holder": c}, [c]):
+    for v in (c, c.using(tupl.full()), {"holder": c}, [c]):
         printed += [repr(v), str(v), f"{v!r} {v!s}", pprint.pformat(v), repr(getattr(v, "__dict__", None))]
-    real = c if isinstance(c, zbar.Client) else c._ac
+    real = c if isinstance(c, tupl.Client) else c._ac
     printed.append(repr(vars(real)))
 
-    errors: list[ZbarError] = []
+    errors: list[TuplError] = []
     for call in (
         lambda: c.check(ALICE_EDITS),
         lambda: client(make, Fake(lambda *_: UNAVAILABLE())).grant(REL),
@@ -114,7 +114,7 @@ def test_key_never_printed(make: Any) -> None:
         lambda: c.check(ALICE_EDITS, deadline=time.time() - 1),
         lambda: make(closed_port(), KEY, retry_backoff=0.001).check(ALICE_EDITS),
     ):
-        with pytest.raises(ZbarError) as info:
+        with pytest.raises(TuplError) as info:
             call()
         errors.append(info.value)
     for e in errors:
@@ -133,10 +133,10 @@ def refused(_n: int, _p: str, _b: dict[str, Any]) -> httpx.Response:
 WRITES: dict[str, Callable[[Any], Any]] = {
     "touch": lambda c: c.grant(REL),
     "delete": lambda c: c.revoke(REL),
-    "create": lambda c: c.write(zbar.create(REL)),
-    "require": lambda c: c.write(zbar.touch(REL), zbar.require(zbar.match("document", "x", "owner"))),
-    "forbid": lambda c: c.write(zbar.touch(REL), zbar.forbid(zbar.match("document", "x", "owner"))),
-    "ensure": lambda c: c.write(zbar.delete(REL), zbar.ensure(zbar.match("document", "x", "owner"))),
+    "create": lambda c: c.write(tupl.create(REL)),
+    "require": lambda c: c.write(tupl.touch(REL), tupl.require(tupl.match("document", "x", "owner"))),
+    "forbid": lambda c: c.write(tupl.touch(REL), tupl.forbid(tupl.match("document", "x", "owner"))),
+    "ensure": lambda c: c.write(tupl.delete(REL), tupl.ensure(tupl.match("document", "x", "owner"))),
     "schema": lambda c: c.write_schema("definition user {}"),
 }
 READS: dict[str, Callable[[Any], Any]] = {
@@ -180,7 +180,7 @@ def run_outcome(make: Any, call: Callable[[Any], Any], outcome: Any, received: i
     try:
         call(client(make, fake))
         ok = True
-    except ZbarError:
+    except TuplError:
         ok = False
     assert (len(sent), ok) == (received, succeeds)
 
@@ -198,14 +198,14 @@ def test_write_retries(make: Any, call: Any, name: str, outcome: Any, received: 
 
 
 def test_retry_stops_at_deadline(make: Any) -> None:
-    c = make("http://zbar.test", KEY, transport=Fake(lambda *_: UNAVAILABLE()).transport, retry_backoff=2.0)
+    c = make("http://tupl.test", KEY, transport=Fake(lambda *_: UNAVAILABLE()).transport, retry_backoff=2.0)
     # The first wait is uniform up to 2s, so about 1 call in 20 sleeps less
     # than the 100ms and tries again with almost no time left: then
     # deadline_exceeded is as right as unavailable. What matters is the time,
     # over five calls, as a wait slept anyway shows on most but not all.
     for i in range(5):
         start = time.time()
-        with pytest.raises(ZbarError) as info:
+        with pytest.raises(TuplError) as info:
             c.check(ALICE_EDITS, deadline=time.time() + 0.1)
         assert info.value.code in ("unavailable", "deadline_exceeded")
         assert time.time() - start < 0.3, f"call {i}"
@@ -253,10 +253,10 @@ def test_a_very_long_timeout_works(make: Any, timeout: float) -> None:
 def test_nan_is_refused(make: Any) -> None:
     fake = Fake(lambda *_: reply({}))
     for kw in ({"timeout": float("nan")}, {"retry_backoff": float("nan")}):
-        with pytest.raises(ZbarError) as info:
-            make("http://zbar.test", KEY, transport=fake.transport, **kw)
+        with pytest.raises(TuplError) as info:
+            make("http://tupl.test", KEY, transport=fake.transport, **kw)
         assert (info.value.code, info.value.reason) == ("invalid_argument", "invalid"), kw
-    with pytest.raises(ZbarError) as info:
+    with pytest.raises(TuplError) as info:
         client(make, fake).check(ALICE_EDITS, deadline=float("nan"))
     assert info.value.code == "invalid_argument"
     assert fake.requests == []
@@ -275,10 +275,10 @@ def test_a_repeated_cursor_ends_the_read() -> None:
             return reply({"resourceIds": ["x"], "nextCursor": "b"})
         return reply({"resourceIds": ["y"], "nextCursor": "b"})
 
-    req = zbar.user("alice").can("view").all("document")
+    req = tupl.user("alice").can("view").all("document")
     fake = Fake(answer)
     got: list[str] = []
-    with zbar.Client("http://zbar.test", KEY, transport=fake.transport) as c, pytest.raises(ZbarError) as info:
+    with tupl.Client("http://tupl.test", KEY, transport=fake.transport) as c, pytest.raises(TuplError) as info:
         for x in c.lookup(req):
             got.append(x)
             assert len(got) < 10
@@ -287,8 +287,8 @@ def test_a_repeated_cursor_ends_the_read() -> None:
     async def run() -> tuple[list[str], str, int]:
         afake = Fake(answer)
         agot: list[str] = []
-        async with zbar.AsyncClient("http://zbar.test", KEY, transport=afake.transport) as c:
-            with pytest.raises(ZbarError) as ainfo:
+        async with tupl.AsyncClient("http://tupl.test", KEY, transport=afake.transport) as c:
+            with pytest.raises(TuplError) as ainfo:
                 async for x in c.lookup(req):
                     agot.append(x)
                     assert len(agot) < 10
@@ -300,20 +300,20 @@ def test_a_repeated_cursor_ends_the_read() -> None:
 def test_a_key_at_the_edges_is_sent_as_it_is(make: Any) -> None:
     """A key holding both ends of the range, 0x21 and 0x7E, is sent as it is."""
     fake = Fake(lambda *_: reply({}))
-    make("http://zbar.test", "zbar_!x~", transport=fake.transport).check(ALICE_EDITS)
-    assert fake.requests[0].headers["authorization"] == "Bearer zbar_!x~"
+    make("http://tupl.test", "tupl_!x~", transport=fake.transport).check(ALICE_EDITS)
+    assert fake.requests[0].headers["authorization"] == "Bearer tupl_!x~"
 
 
 def test_trailing_slash_is_trimmed(make: Any) -> None:
     """A trailing slash is trimmed, not doubled before the path."""
     fake = Fake(lambda *_: reply({}))
-    make("http://zbar.test/", KEY, transport=fake.transport).check(ALICE_EDITS)
-    assert fake.requests[0].url.path == "/zbar.v1.PermissionsService/Check"
+    make("http://tupl.test/", KEY, transport=fake.transport).check(ALICE_EDITS)
+    assert fake.requests[0].url.path == "/tupl.v1.PermissionsService/Check"
 
 
 def test_expired_deadline_isnt_sent(make: Any) -> None:
     fake = Fake(lambda *_: reply({}))
-    with pytest.raises(ZbarError) as info:
+    with pytest.raises(TuplError) as info:
         client(make, fake).check(ALICE_EDITS, deadline=time.time() - 1)
     assert info.value.code == "deadline_exceeded"
     assert fake.requests == []
@@ -322,7 +322,7 @@ def test_expired_deadline_isnt_sent(make: Any) -> None:
 def test_user_agent(make: Any) -> None:
     fake = Fake(lambda *_: reply({}))
     client(make, fake).check(ALICE_EDITS)
-    assert fake.requests[0].headers["user-agent"] == f"zbar-python/{zbar.__version__}"
+    assert fake.requests[0].headers["user-agent"] == f"tupl-python/{tupl.__version__}"
 
 
 def test_error_fields(make: Any) -> None:
@@ -330,10 +330,10 @@ def test_error_fields(make: Any) -> None:
         lambda *_: reply(
             {"code": "failed_precondition", "message": "no schema"},
             400,
-            {"Zbar-Error-Reason": "no_schema", "Zbar-Request-Id": "R1"},
+            {"Tupl-Error-Reason": "no_schema", "Tupl-Request-Id": "R1"},
         )
     )
-    with pytest.raises(ZbarError) as info:
+    with pytest.raises(TuplError) as info:
         client(make, fake).check(ALICE_EDITS)
     e = info.value
     assert (e.code, e.reason, e.request_id) == ("failed_precondition", "no_schema", "R1")
@@ -341,23 +341,23 @@ def test_error_fields(make: Any) -> None:
     item = Fake(
         lambda *_: reply({"results": [{"error": {"code": "invalid_argument", "message": "bad", "reason": "invalid"}}]})
     )
-    with pytest.raises(ZbarError) as info:
+    with pytest.raises(TuplError) as info:
         client(make, item).check_all([ALICE_EDITS])
     assert (info.value.code, info.value.reason) == ("invalid_argument", "invalid")
 
 
 def test_short_bulk_reply(make: Any) -> None:
     fake = Fake(lambda *_: reply({"results": [{"result": "RESULT_HAS_PERMISSION"}]}))
-    with pytest.raises(ZbarError) as info:
+    with pytest.raises(TuplError) as info:
         client(make, fake).check_all([ALICE_EDITS, ALICE_EDITS])
     assert info.value.code == "internal"
 
 
 BAD_INPUTS: dict[str, Callable[[Any], Any]] = {
     # Each of these, from a caller without types, would otherwise be ignored.
-    "an unknown op kind drops a revoke": lambda c: c.write(zbar.touch(REL), zbar.WriteOp("remove", (REL,))),
+    "an unknown op kind drops a revoke": lambda c: c.write(tupl.touch(REL), tupl.WriteOp("remove", (REL,))),
     "a misspelled filter field widens a condition": lambda c: c.write(
-        zbar.touch(REL), zbar.require({"resource_type": "document", "resource_ID": "x", "relation": "owner"})
+        tupl.touch(REL), tupl.require({"resource_type": "document", "resource_ID": "x", "relation": "owner"})
     ),
     "an unknown field in a filter's subject": lambda c: c.read(
         {"resource_type": "document", "subject": {"type": "user", "ID": "a"}}
@@ -380,7 +380,7 @@ BAD_INPUTS: dict[str, Callable[[Any], Any]] = {
     "a missing resource id": lambda c: c.grant(
         {"resource": {"type": "d"}, "relation": "owner", "subject": {"type": "user", "id": "a"}}
     ),
-    "a number for an id": lambda c: c.grant(zbar.Relationship(zbar.ObjectRef("d", 1), "owner", zbar.user("a"))),  # type: ignore[arg-type]
+    "a number for an id": lambda c: c.grant(tupl.Relationship(tupl.ObjectRef("d", 1), "owner", tupl.user("a"))),  # type: ignore[arg-type]
     "an unknown field in a check": lambda c: c.check(
         {
             "resource": {"type": "d", "id": "x"},
@@ -390,9 +390,9 @@ BAD_INPUTS: dict[str, Callable[[Any], Any]] = {
         }
     ),
     "a check that isn't one": lambda c: c.check("document:readme#view@user:alice"),
-    "an unknown consistency mode reads at latest": lambda c: c.using(zbar.Consistency("Exact", "t")),
+    "an unknown consistency mode reads at latest": lambda c: c.using(tupl.Consistency("Exact", "t")),
     "a consistency dict with an unknown field": lambda c: c.using({"mode": "exact", "tok": "t"}),
-    "a consistency without its token": lambda c: c.using(zbar.Consistency("at_least")),
+    "a consistency without its token": lambda c: c.using(tupl.Consistency("at_least")),
     "an unknown field in a lookup": lambda c: c.lookup(
         {"resource_type": "d", "permission": "view", "subject": {"type": "user", "id": "a"}, "limit": 2}
     ),
@@ -405,7 +405,7 @@ BAD_INPUTS: dict[str, Callable[[Any], Any]] = {
 def test_inputs_are_checked(make: Any, call: Callable[[Any], Any]) -> None:
     fake = Fake(lambda *_: OK())
     c = client(make, fake)
-    with pytest.raises(ZbarError) as info:
+    with pytest.raises(TuplError) as info:
         r = call(c)
         if isinstance(r, list):
             list(r)
@@ -416,7 +416,7 @@ def test_inputs_are_checked(make: Any, call: Callable[[Any], Any]) -> None:
 def test_good_dict_inputs_pass(make: Any) -> None:
     fake = Fake(lambda *_: OK())
     c = client(make, fake)
-    c.write(zbar.touch(REL), zbar.ensure({"resource_type": "document", "resource_id": "x", "relation": "owner"}))
+    c.write(tupl.touch(REL), tupl.ensure({"resource_type": "document", "resource_id": "x", "relation": "owner"}))
     c.using({"mode": "at_least", "token": "t"}).check(
         {"resource": {"type": "d", "id": "x"}, "permission": "view", "subject": {"type": "user", "id": "a"}}
     )
@@ -430,10 +430,10 @@ def test_good_dict_inputs_pass(make: Any) -> None:
 
 def test_client_options_are_checked() -> None:
     with pytest.raises(TypeError):
-        zbar.Client("http://zbar.test", timout=5)  # type: ignore[call-arg]
+        tupl.Client("http://tupl.test", timout=5)  # type: ignore[call-arg]
     for bad in ({"timeout": "5"}, {"timeout": 0}, {"page_size": -1}, {"retry_backoff": True}):
-        with pytest.raises(ZbarError):
-            zbar.Client("http://zbar.test", **bad)
+        with pytest.raises(TuplError):
+            tupl.Client("http://tupl.test", **bad)
 
 
 TABLE = json.loads((CONFORMANCE / "http-errors.json").read_text())["replies"]
@@ -447,7 +447,7 @@ def test_http_errors(make: Any, row: dict[str, Any]) -> None:
         ("a read", row["read_sends"], READS["check"]),
     ):
         fake = Fake(lambda *_: httpx.Response(row["status"], headers=row["headers"], content=row["body"].encode()))
-        with pytest.raises(ZbarError) as info:
+        with pytest.raises(TuplError) as info:
             call(client(make, fake))
         e = info.value
         assert (e.code, e.reason, len(fake.requests)) == (row["code"], row["reason"], sends), f"{what}: {e}"
@@ -466,7 +466,7 @@ def test_shared_denials(make: Any, row: dict[str, Any]) -> None:
     )
     try:
         allowed = client(make, fake).check(ALICE_EDITS)
-    except ZbarError:
+    except TuplError:
         allowed = False
     assert allowed is False
 
@@ -541,7 +541,7 @@ def test_closed_port_is_retried(make: Any) -> None:
             return await async_t.handle_async_request(request)
 
     c = make(closed_port(), KEY, transport=Count(), retry_backoff=0.001)
-    with pytest.raises(ZbarError) as info:
+    with pytest.raises(TuplError) as info:
         c.grant(REL)
     assert (info.value.code, len(attempts)) == ("unavailable", 3)
 
@@ -554,7 +554,7 @@ def test_real_sockets(make: Any, answer: Callable[[socket.socket], None]) -> Non
     for call, want in ((WRITES["touch"], 1), (READS["check"], 3)):
         server = Raw(answer)
         try:
-            with pytest.raises(ZbarError) as info:
+            with pytest.raises(TuplError) as info:
                 call(make(server.url, KEY, retry_backoff=0.001))
             assert (info.value.code, server.requests) == ("unavailable", want)
         finally:
@@ -593,7 +593,7 @@ def test_deadline_holds_against_a_slow_reply(make: Any, answer: Callable[[socket
     server = Raw(answer)
     try:
         start = time.monotonic()
-        with pytest.raises(ZbarError) as info:
+        with pytest.raises(TuplError) as info:
             make(server.url, KEY, timeout=0.5).check(ALICE_EDITS)
         took = time.monotonic() - start
         assert info.value.code == "deadline_exceeded", str(info.value)
@@ -611,7 +611,7 @@ def test_nothing_is_sent_after_the_deadline(make: Any, monkeypatch: pytest.Monke
     real = socket.getaddrinfo
 
     def slow_lookup(host: Any, *a: Any, **k: Any) -> Any:
-        if host == "slow.zbar.test":
+        if host == "slow.tupl.test":
             time.sleep(0.8)
             return real("127.0.0.1", *a, **k)
         return real(host, *a, **k)
@@ -629,16 +629,16 @@ def test_nothing_is_sent_after_the_deadline(make: Any, monkeypatch: pytest.Monke
             return await async_t.handle_async_request(request)
 
     reply = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
-    is_sync = isinstance(make("http://x"), zbar.Client)
+    is_sync = isinstance(make("http://x"), tupl.Client)
     variants = [("a slow transport", "127.0.0.1", Slow())] + (
-        [("a slow lookup", "slow.zbar.test", None)] if is_sync else []
+        [("a slow lookup", "slow.tupl.test", None)] if is_sync else []
     )
     for name, host, transport in variants:
         server = Raw(lambda conn: conn.sendall(reply))
         try:
             port = server.url.rsplit(":", 1)[1]
             start = time.monotonic()
-            with pytest.raises(ZbarError) as info:
+            with pytest.raises(TuplError) as info:
                 make(f"http://{host}:{port}", KEY, timeout=0.5, transport=transport).revoke(REL)
             assert info.value.code == "deadline_exceeded", f"{name}: {info.value}"
             assert time.monotonic() - start < 0.8, name
@@ -652,16 +652,16 @@ def test_pages_end_after_an_error() -> None:
     """A paged read ends after an error, so a loop that logs errors and goes
     on doesn't send the same page forever."""
     fake = Fake(lambda *_: reply({"code": "permission_denied", "message": "no"}, 403))
-    with zbar.Client("http://zbar.test", KEY, transport=fake.transport) as c:
-        it = c.read(zbar.match("document"))
-        with pytest.raises(ZbarError):
+    with tupl.Client("http://tupl.test", KEY, transport=fake.transport) as c:
+        it = c.read(tupl.match("document"))
+        with pytest.raises(TuplError):
             next(it)
         assert next(it, "ended") == "ended"
 
     async def run() -> None:
-        async with zbar.AsyncClient("http://zbar.test", KEY, transport=fake.transport) as c:
-            it = c.read(zbar.match("document"))
-            with pytest.raises(ZbarError):
+        async with tupl.AsyncClient("http://tupl.test", KEY, transport=fake.transport) as c:
+            it = c.read(tupl.match("document"))
+            with pytest.raises(TuplError):
                 await anext(it)
             assert await anext(it, "ended") == "ended"
 
@@ -690,8 +690,8 @@ def test_bad_urls_are_refused(url: str) -> None:
     """A bad URL is the caller's mistake: invalid_argument when the client is
     built, never a retried unavailable. A user or password in it is shown
     nowhere."""
-    for cls in (zbar.Client, zbar.AsyncClient):
-        with pytest.raises(ZbarError) as info:
+    for cls in (tupl.Client, tupl.AsyncClient):
+        with pytest.raises(TuplError) as info:
             cls(url, KEY)
         assert (info.value.code, info.value.reason) == ("invalid_argument", "invalid"), f"{cls.__name__} {url!r}"
         for p in (str(info.value), repr(info.value), "".join(traceback.format_exception(info.value))):
@@ -702,7 +702,7 @@ def test_url_forms() -> None:
     """Schemes are case-insensitive, and a path prefix is fine."""
     # An @ in the path isn't a user.
     for url in ("HTTP://127.0.0.1:1", "http://127.0.0.1:1/prefix/", "http://127.0.0.1:1/at@path"):
-        zbar.Client(url).close()
+        tupl.Client(url).close()
 
 
 @pytest.mark.parametrize(
@@ -722,9 +722,9 @@ def test_url_forms() -> None:
 def test_bad_keys_are_refused(key: str) -> None:
     """A key with a control character, as a key read from a file may end in a
     newline, is refused at construction, and nothing shows any part of it."""
-    for cls in (zbar.Client, zbar.AsyncClient):
-        with pytest.raises(ZbarError) as info:
-            cls("http://zbar.test", key, transport=Fake(lambda *_: OK()).transport)
+    for cls in (tupl.Client, tupl.AsyncClient):
+        with pytest.raises(TuplError) as info:
+            cls("http://tupl.test", key, transport=Fake(lambda *_: OK()).transport)
         e = info.value
         assert (e.code, e.reason) == ("invalid_argument", "invalid")
         printed = [str(e), repr(e), "".join(traceback.format_exception(e))]
@@ -739,8 +739,8 @@ def test_bad_keys_are_refused(key: str) -> None:
 def test_construction_errors_dont_show_the_key() -> None:
     """Any error from the constructor, a bad URL say, leaves no frame whose
     locals show the (good) key."""
-    for cls in (zbar.Client, zbar.AsyncClient):
-        with pytest.raises(ZbarError) as info:
+    for cls in (tupl.Client, tupl.AsyncClient):
+        with pytest.raises(TuplError) as info:
             cls("ftp://x", KEY)
         tb = traceback.TracebackException(type(info.value), info.value, info.value.__traceback__, capture_locals=True)
         for f in tb.stack:
@@ -767,16 +767,16 @@ def test_timeouts_free_their_connections() -> None:
     slow_server, fast_server = Raw(slow), Raw(lambda conn: conn.sendall(fast_reply))
     pool = httpx.HTTPTransport(limits=httpx.Limits(max_connections=3))
     try:
-        with zbar.Client(slow_server.url, KEY, timeout=0.5, transport=pool) as c:
+        with tupl.Client(slow_server.url, KEY, timeout=0.5, transport=pool) as c:
             for _ in range(3):
-                with pytest.raises(ZbarError) as info:
+                with pytest.raises(TuplError) as info:
                     c.check(ALICE_EDITS)
                 assert info.value.code == "deadline_exceeded"
             deadline = time.monotonic() + 3
             while len(closed) < 3 and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert len(closed) == 3, f"the slow server saw {len(closed)} of 3 connections close"
-        with zbar.Client(fast_server.url, KEY, timeout=0.5, transport=pool) as c:
+        with tupl.Client(fast_server.url, KEY, timeout=0.5, transport=pool) as c:
             assert c.check(ALICE_EDITS) is True
     finally:
         slow_server.close()

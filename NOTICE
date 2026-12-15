@@ -1,4 +1,4 @@
-zbar
+tupl
 Copyright 2026 Chandan Pasunoori
 
 This product is licensed under the Apache License, Version 2.0; see LICENSE.
@@ -7,6 +7,6 @@ It includes cJSON, in sdk/c/third_party/cjson:
 Copyright (c) 2009-2017 Dave Gamble and cJSON contributors,
 under the MIT license; see sdk/c/third_party/cjson/LICENSE.
 
-The website's playground, and a zbar built with it (make zbar), include
+The website's playground, and a tupl built with it (make tupl), include
 wasm_exec.js from the Go distribution, Copyright 2018 The Go Authors, under a
 BSD-style license, which ships beside it as wasm_exec.js.LICENSE.

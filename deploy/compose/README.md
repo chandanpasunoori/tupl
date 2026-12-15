@@ -1,9 +1,9 @@
 # docker-compose files
 
-One file per datastore. Each runs the zbar server from this repository's Dockerfile, with the API on port 8080 and the admin endpoints on 9090, and expects a keys file at `./keys` (make one with `zbar key new`). Database passwords come from the environment; nothing secret is in the files.
+One file per datastore. Each runs the tupl server from this repository's Dockerfile, with the API on port 8080 and the admin endpoints on 9090, and expects a keys file at `./keys` (make one with `tupl key new`). Database passwords come from the environment; nothing secret is in the files.
 
 ```
-zbar key new --scope admin --name ops   # put the printed line in ./keys
+tupl key new --scope admin --name ops   # put the printed line in ./keys
 POSTGRES_PASSWORD=... docker compose -f postgres.yaml up
 ```
 

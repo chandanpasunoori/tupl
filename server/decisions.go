@@ -31,7 +31,7 @@ type Decision struct {
 	Subject    string    `json:"subject"`
 	Allowed    bool      `json:"allowed"`
 	// LegacyAllowed is the other system's decision, when the check carried
-	// one; Outcome compares the two, and Cause says why zbar decided as it
+	// one; Outcome compares the two, and Cause says why tupl decided as it
 	// did when they disagree.
 	LegacyAllowed *bool  `json:"legacy_allowed,omitempty"`
 	Outcome       string `json:"outcome,omitempty"`

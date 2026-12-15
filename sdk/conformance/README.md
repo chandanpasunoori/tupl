@@ -8,13 +8,13 @@ Every SDK runs the JSON files in `cases/` against a real server, and the Go runn
 
 ## Running a server
 
-`testserver` (built by `make sdk-bin`, path in `$ZBAR_TESTSERVER`) starts `zbar serve --datastore memory` on a random loopback port with a fresh key for each scope. It prints one line:
+`testserver` (built by `make sdk-bin`, path in `$TUPL_TESTSERVER`) starts `tupl serve --datastore memory` on a random loopback port with a fresh key for each scope. It prints one line:
 
 ```json
-{"url":"http://127.0.0.1:53121","keys":{"check":"zbar_...","read":"zbar_...","write":"zbar_...","admin":"zbar_...","unknown":"zbar_..."}}
+{"url":"http://127.0.0.1:53121","keys":{"check":"tupl_...","read":"tupl_...","write":"tupl_...","admin":"tupl_...","unknown":"tupl_..."}}
 ```
 
-`unknown` is well-formed but not on the server. The server stops when the helper's stdin closes. Start one helper per case, so every case starts from an empty store, and pass the case's `server` and `limits` entries as flags after `--`: `{"max-page-size": 2}` becomes `-- --max-page-size=2`. A runner skips only when `ZBAR_TESTSERVER` is unset; `make` always sets it.
+`unknown` is well-formed but not on the server. The server stops when the helper's stdin closes. Start one helper per case, so every case starts from an empty store, and pass the case's `server` and `limits` entries as flags after `--`: `{"max-page-size": 2}` becomes `-- --max-page-size=2`. A runner skips only when `TUPL_TESTSERVER` is unset; `make` always sets it.
 
 ## A case
 

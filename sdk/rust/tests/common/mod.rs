@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use zbar::*;
+use tupl::*;
 
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -21,21 +21,21 @@ pub fn root() -> PathBuf {
         .unwrap()
 }
 
-/// The conformance test server: $ZBAR_TESTSERVER as make sets it, or else
+/// The conformance test server: $TUPL_TESTSERVER as make sets it, or else
 /// built here with go, so the tests never skip.
 pub fn helper() -> PathBuf {
     static HELPER: OnceLock<PathBuf> = OnceLock::new();
     HELPER
         .get_or_init(|| {
-            if let Ok(p) = std::env::var("ZBAR_TESTSERVER")
+            if let Ok(p) = std::env::var("TUPL_TESTSERVER")
                 && !p.is_empty()
             {
                 return PathBuf::from(p);
             }
-            let dir = std::env::temp_dir().join(format!("zbar-rust-test-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("tupl-rust-test-{}", std::process::id()));
             for (out, pkg) in [
-                ("zbar", "./cmd/zbar"),
-                ("zbar-testserver", "./sdk/conformance/testserver"),
+                ("tupl", "./cmd/tupl"),
+                ("tupl-testserver", "./sdk/conformance/testserver"),
             ] {
                 let ok = Command::new("go")
                     .args(["build", "-o"])
@@ -47,7 +47,7 @@ pub fn helper() -> PathBuf {
                     .success();
                 assert!(ok, "go build {pkg} failed");
             }
-            dir.join("zbar-testserver")
+            dir.join("tupl-testserver")
         })
         .clone()
 }
@@ -305,48 +305,48 @@ pub trait Api {
     fn printed(&self) -> Vec<String>;
 }
 
-impl Api for zbar::blocking::Client {
+impl Api for tupl::blocking::Client {
     fn check(&self, r: &CheckRequest) -> Result<bool> {
-        zbar::blocking::Client::check(self, r)
+        tupl::blocking::Client::check(self, r)
     }
     fn check_all(&self, r: &[CheckRequest]) -> Result<Vec<bool>> {
-        zbar::blocking::Client::check_all(self, r)
+        tupl::blocking::Client::check_all(self, r)
     }
     fn explain(&self, r: &CheckRequest) -> Result<(bool, Option<Explanation>)> {
-        zbar::blocking::Client::explain(self, r)
+        tupl::blocking::Client::explain(self, r)
     }
     fn grant(&self, r: &[Relationship]) -> Result<Token> {
-        zbar::blocking::Client::grant(self, r)
+        tupl::blocking::Client::grant(self, r)
     }
     fn revoke(&self, r: &[Relationship]) -> Result<Token> {
-        zbar::blocking::Client::revoke(self, r)
+        tupl::blocking::Client::revoke(self, r)
     }
     fn write(&self, ops: &[WriteOp]) -> Result<Token> {
-        zbar::blocking::Client::write(self, ops)
+        tupl::blocking::Client::write(self, ops)
     }
     fn read(&self, f: &Filter) -> Result<Vec<Relationship>> {
-        zbar::blocking::Client::read(self, f).collect()
+        tupl::blocking::Client::read(self, f).collect()
     }
     fn lookup(&self, r: &LookupRequest) -> Result<Vec<String>> {
-        zbar::blocking::Client::lookup(self, r).collect()
+        tupl::blocking::Client::lookup(self, r).collect()
     }
     fn lookup_subjects(&self, r: &SubjectsRequest) -> Result<Vec<Subject>> {
-        zbar::blocking::Client::lookup_subjects(self, r).collect()
+        tupl::blocking::Client::lookup_subjects(self, r).collect()
     }
     fn expand(&self, typ: &str, id: &str, rel: &str) -> Result<Tree> {
-        zbar::blocking::Client::expand(self, typ, id, rel)
+        tupl::blocking::Client::expand(self, typ, id, rel)
     }
     fn read_schema(&self) -> Result<(String, Token)> {
-        zbar::blocking::Client::read_schema(self)
+        tupl::blocking::Client::read_schema(self)
     }
     fn write_schema(&self, s: &str, o: SchemaOptions) -> Result<SchemaResult> {
-        zbar::blocking::Client::write_schema(self, s, o)
+        tupl::blocking::Client::write_schema(self, s, o)
     }
     fn using(&self, c: Consistency) -> Box<dyn Api> {
-        Box::new(zbar::blocking::Client::using(self, c))
+        Box::new(tupl::blocking::Client::using(self, c))
     }
     fn with_deadline(&self, d: Instant) -> Box<dyn Api> {
-        Box::new(zbar::blocking::Client::with_deadline(self, d))
+        Box::new(tupl::blocking::Client::with_deadline(self, d))
     }
     fn printed(&self) -> Vec<String> {
         vec![format!("{self:?}"), format!("{self:#?}")]
@@ -354,7 +354,7 @@ impl Api for zbar::blocking::Client {
 }
 
 pub struct Async {
-    pub c: zbar::Client,
+    pub c: tupl::Client,
     pub rt: Arc<tokio::runtime::Runtime>,
 }
 
@@ -440,10 +440,10 @@ pub fn both(url: &str, o: &Opts) -> Vec<(&'static str, Box<dyn Api>)> {
             .build()
             .unwrap(),
     );
-    let mut a = zbar::Client::builder(url)
+    let mut a = tupl::Client::builder(url)
         .page_size(o.page_size)
         .retry_backoff(o.backoff.unwrap_or(Duration::from_millis(1)));
-    let mut b = zbar::blocking::Client::builder(url)
+    let mut b = tupl::blocking::Client::builder(url)
         .page_size(o.page_size)
         .retry_backoff(o.backoff.unwrap_or(Duration::from_millis(1)));
     if let Some(k) = &o.key {

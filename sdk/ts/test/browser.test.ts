@@ -1,12 +1,12 @@
 // The client in a real browser: the installed Chrome, headless, with a new
-// profile in a temporary folder that is removed afterwards. ZBAR_CHROME names
+// profile in a temporary folder that is removed afterwards. TUPL_CHROME names
 // another Chrome. Without a Chrome the test fails: a skipped browser test
 // would prove nothing.
 //
-// zbar doesn't answer CORS preflights, so a page can call it only on the
+// tupl doesn't answer CORS preflights, so a page can call it only on the
 // page's own origin. The first page comes from a server that also forwards
-// /zbar.v1.* to zbar, as a reverse proxy would, and runs the quickstart's
-// steps. The second is the same page calling zbar on zbar's own origin: the
+// /tupl.v1.* to tupl, as a reverse proxy would, and runs the quickstart's
+// steps. The second is the same page calling tupl on tupl's own origin: the
 // browser must refuse it before anything is written.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -18,10 +18,10 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
-import { Client, ZbarError } from "../dist/esm/index.js";
+import { Client, TuplError } from "../dist/esm/index.js";
 import { quickstartOutput, start } from "./helper.ts";
 
-const chrome = process.env.ZBAR_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chrome = process.env.TUPL_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 // What the page reports: what the quickstart printed, or the error that
 // stopped it.
@@ -40,13 +40,13 @@ interface Page {
 const files: Record<string, [string, URL]> = {
   "/": ["text/html; charset=utf-8", new URL("browser/index.html", import.meta.url)],
   "/page.js": ["text/javascript; charset=utf-8", new URL("browser/page.js", import.meta.url)],
-  "/zbar.js": ["text/javascript; charset=utf-8", new URL("../dist/esm/index.js", import.meta.url)],
+  "/tupl.js": ["text/javascript; charset=utf-8", new URL("../dist/esm/index.js", import.meta.url)],
 };
 
 // serve serves the page on a free local port. With proxy, it also forwards
-// /zbar.v1.* to zbar, and tells the page to call its own origin; without,
-// it tells the page to call zbar directly.
-async function serve(t: TestContext, zbar: string, key: string, proxy: boolean): Promise<Page> {
+// /tupl.v1.* to tupl, and tells the page to call its own origin; without,
+// it tells the page to call tupl directly.
+async function serve(t: TestContext, tupl: string, key: string, proxy: boolean): Promise<Page> {
   const log: string[] = [];
   let report!: (r: Result) => void;
   const result = new Promise<Result>((resolve) => (report = resolve));
@@ -54,8 +54,8 @@ async function serve(t: TestContext, zbar: string, key: string, proxy: boolean):
   const server = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     res.on("finish", () => log.push(`${req.method} ${path} ${res.statusCode}`));
-    if (proxy && path.startsWith("/zbar.v1.")) {
-      forward(req, res, new URL(zbar));
+    if (proxy && path.startsWith("/tupl.v1.")) {
+      forward(req, res, new URL(tupl));
       return;
     }
     if (req.method === "POST" && path === "/result") {
@@ -66,7 +66,7 @@ async function serve(t: TestContext, zbar: string, key: string, proxy: boolean):
       return;
     }
     if (req.method === "GET" && path === "/config.json") {
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ url: proxy ? origin : zbar, key }));
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ url: proxy ? origin : tupl, key }));
       return;
     }
     const file = req.method === "GET" ? files[path] : undefined;
@@ -85,7 +85,7 @@ async function serve(t: TestContext, zbar: string, key: string, proxy: boolean):
   return { url: `${origin}/`, result, log };
 }
 
-// forward sends a request on to zbar and its reply back, as a reverse proxy
+// forward sends a request on to tupl and its reply back, as a reverse proxy
 // would, dropping the hop-by-hop connection header.
 function forward(req: IncomingMessage, res: ServerResponse, to: URL): void {
   const headers = { ...req.headers, host: to.host, connection: "close" };
@@ -103,8 +103,8 @@ function forward(req: IncomingMessage, res: ServerResponse, to: URL): void {
 // open loads the page in a headless Chrome with a new profile, and returns
 // what the page reports.
 async function open(t: TestContext, page: Page): Promise<Result> {
-  assert.ok(existsSync(chrome), `no Chrome at ${chrome}; set ZBAR_CHROME`);
-  const profile = await mkdtemp(join(tmpdir(), "zbar-ts-browser-"));
+  assert.ok(existsSync(chrome), `no Chrome at ${chrome}; set TUPL_CHROME`);
+  const profile = await mkdtemp(join(tmpdir(), "tupl-ts-browser-"));
   const args = ["--headless", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", page.url];
   const child = spawn(chrome, args, { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
@@ -139,18 +139,18 @@ async function open(t: TestContext, page: Page): Promise<Result> {
   }
 }
 
-test("the quickstart in Chrome, with zbar on the page's origin", async (t) => {
+test("the quickstart in Chrome, with tupl on the page's origin", async (t) => {
   const s = await start(t);
   const page = await serve(t, s.url, s.keys.admin ?? "", true);
   assert.deepEqual(await open(t, page), { out: quickstartOutput, error: null });
 });
 
-test("Chrome refuses a page calling zbar on another origin, and nothing is written", async (t) => {
+test("Chrome refuses a page calling tupl on another origin, and nothing is written", async (t) => {
   const s = await start(t);
   const page = await serve(t, s.url, s.keys.admin ?? "", false);
   const r = await open(t, page);
   assert.equal(r.out, "");
   assert.equal(r.error?.code, "unavailable", `the browser should refuse the request, but the page got ${JSON.stringify(r.error)}`);
-  // The browser stopped at the preflight, so the schema never reached zbar.
-  await assert.rejects(new Client({ url: s.url, key: s.keys.admin }).readSchema(), (e) => e instanceof ZbarError && e.reason === "no_schema");
+  // The browser stopped at the preflight, so the schema never reached tupl.
+  await assert.rejects(new Client({ url: s.url, key: s.keys.admin }).readSchema(), (e) => e instanceof TuplError && e.reason === "no_schema");
 });

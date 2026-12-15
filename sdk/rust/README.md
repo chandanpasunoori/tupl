@@ -1,13 +1,13 @@
-# zbar for Rust
+# tupl for Rust
 
-A client for a zbar server, over its HTTP/JSON API: async ([`Client`]) and, with the `blocking` feature, blocking (`zbar::blocking::Client`). Built on reqwest; edition 2024.
+A client for a tupl server, over its HTTP/JSON API: async ([`Client`]) and, with the `blocking` feature, blocking (`tupl::blocking::Client`). Built on reqwest; edition 2024.
 
-The crate isn't published (`publish = false`); `zbar` is a placeholder name.
+The crate isn't published yet (`publish = false`). It will be `tupl-client` on crates.io, where `tupl` is taken, and you import it as `tupl`.
 
 ```rust
-use zbar::{Client, Consistency, ensure, delete, match_, subjects, user};
+use tupl::{Client, Consistency, ensure, delete, match_, subjects, user};
 
-let z = Client::new("http://localhost:8080", std::env::var("ZBAR_KEY").ok().as_deref())?;
+let z = Client::new("http://localhost:8080", std::env::var("TUPL_KEY").ok().as_deref())?;
 let tok = z.grant(&[user("alice").as_("editor").on("document", "readme")]).await?;
 // Read at least as fresh as the grant, so the check sees it.
 let ok = z.using(Consistency::at_least(&tok)).check(&user("alice").can("edit").on("document", "readme")).await?;
@@ -20,7 +20,7 @@ let people = z.lookup_subjects(&subjects("user").can("view").on("document", "rea
 z.write(&[delete(&[user("alice").as_("owner").on("document", "readme")]), ensure(match_("document", "readme", "owner"))]).await?;
 ```
 
-`examples/quickstart.rs` runs against a server: `ZBAR_URL=... ZBAR_KEY=... cargo run --example quickstart`.
+`examples/quickstart.rs` runs against a server: `TUPL_URL=... TUPL_KEY=... cargo run --example quickstart`.
 
 ## The API
 
@@ -38,30 +38,30 @@ z.write(&[delete(&[user("alice").as_("owner").on("document", "readme")]), ensure
 | schema | `let (text, token) = read_schema().await?`; `write_schema(text, SchemaOptions { dry_run, force })` |
 | consistency | `z.using(Consistency::at_least(&tok))`; also `Latest` (the default), `Exact`, `Full` |
 | deadlines | `z.with_deadline(instant)`: the calls end by then, or sooner at the timeout |
-| errors | `zbar::Error` with `code()` (a `zbar::Code`, such as `Code::FailedPrecondition`, shown as `failed_precondition`), `reason()`, `request_id()` |
+| errors | `tupl::Error` with `code()` (a `tupl::Code`, such as `Code::FailedPrecondition`, shown as `failed_precondition`), `reason()`, `request_id()` |
 | options | `Client::builder(url).key(k).timeout(d).page_size(n).retry_backoff(d).http_client(c).build()` |
 
-`as_` and `match_` have their underscores because `as` and `match` are keywords, and fields named for a type are `typ`. In blocking code, `zbar::blocking::Client` has the same methods without `.await`, with `Iterator`s in place of `Stream`s.
+`as_` and `match_` have their underscores because `as` and `match` are keywords, and fields named for a type are `typ`. In blocking code, `tupl::blocking::Client` has the same methods without `.await`, with `Iterator`s in place of `Stream`s.
 
 ## The blocking client and async runtimes
 
-Use `zbar::blocking::Client` from a plain thread, or from async code through `tokio::task::spawn_blocking`, where a test builds, calls and drops one. On an async runtime's worker thread, in an async fn or inside `block_on`, reqwest's blocking client panics; use `zbar::Client` there.
+Use `tupl::blocking::Client` from a plain thread, or from async code through `tokio::task::spawn_blocking`, where a test builds, calls and drops one. On an async runtime's worker thread, in an async fn or inside `block_on`, reqwest's blocking client panics; use `tupl::Client` there.
 
 ## Behaviour
 
-These rules are the same in every zbar SDK.
+These rules are the same in every tupl SDK.
 
 - **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a value the client doesn't know and a missing result.
 - **Timeouts.** Every request has a timeout, 10 seconds by default and applied to each page of a stream. It bounds the whole exchange, however slowly the reply comes: reqwest's per-request timeout covers the body too, and a test drips a reply a byte at a time to prove it. The server is told the time left (`Connect-Timeout-Ms`). A passed deadline is `deadline_exceeded`, and isn't retried; a connect that times out is one too.
 - **Retries.** Reads are retried on `unavailable` and `aborted`. Writes are retried only when nothing was written: the server answered `aborted` because the schema changed, or no connection was made (reqwest's `is_connect()`: a refused connection or a failed lookup). An `unavailable` after a write was sent is returned to you, because a retry could undo a revoke someone made in between. At most 3 attempts, with jittered backoff (100ms doubling, up to 2s), never past the deadline.
 - **Replies that aren't successes** are read as Connect reads them: a proxy's bare 409 is `unknown`, not `aborted`. See docs/sdks.md.
 - **Keys** never appear in `{:?}`, `{:#?}` or `Display` of a client, a builder or an error. `Debug` is written by hand, and the `Authorization` header is marked sensitive, so the HTTP stack never logs it; a test captures reqwest's and hyper's TRACE logs to check.
-- **User-Agent** is `zbar-rust/<version>`.
+- **User-Agent** is `tupl-rust/<version>`.
 
 ## Features
 
 - `rustls` (default): https, with rustls and its default crypto provider, aws-lc-rs.
-- `blocking`: `zbar::blocking`.
+- `blocking`: `tupl::blocking`.
 
 ## Development
 
@@ -69,4 +69,4 @@ These rules are the same in every zbar SDK.
 make sdk-rust      # fmt --check, clippy -D warnings, a build without default features, cargo test --all-features --locked
 ```
 
-The tests include the SDK conformance cases (`sdk/conformance/cases`), for both clients, and the table of error replies (`sdk/conformance/http-errors.json`). They run against a real `zbar serve` that `$ZBAR_TESTSERVER` starts. `make sdk-check` sets it; without it, the tests build the helper with `go`.
+The tests include the SDK conformance cases (`sdk/conformance/cases`), for both clients, and the table of error replies (`sdk/conformance/http-errors.json`). They run against a real `tupl serve` that `$TUPL_TESTSERVER` starts. `make sdk-check` sets it; without it, the tests build the helper with `go`.

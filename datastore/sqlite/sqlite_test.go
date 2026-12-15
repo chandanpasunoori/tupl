@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chandanpasunoori/zbar/datastore"
-	"github.com/chandanpasunoori/zbar/datastore/conformance"
-	"github.com/chandanpasunoori/zbar/datastore/internal/sqlstore"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/datastore/conformance"
+	"github.com/chandanpasunoori/tupl/datastore/internal/sqlstore"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 func BenchmarkConformance(b *testing.B) {
@@ -171,7 +171,7 @@ func TestConformance(t *testing.T) {
 	conformance.Run(t, conformance.Backend{
 		Open: func(t testing.TB) datastore.Datastore {
 			c := &clock{now: time.Unix(1_000_000, 0)}
-			path := filepath.Join(t.TempDir(), "zbar.db")
+			path := filepath.Join(t.TempDir(), "tupl.db")
 			s, err := Open(path, WithClock(c.Now), WithRetention(time.Minute))
 			if err != nil {
 				t.Fatal(err)

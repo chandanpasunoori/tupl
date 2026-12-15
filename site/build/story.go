@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/chandanpasunoori/zbar"
-	"github.com/chandanpasunoori/zbar/datastore/memory"
-	"github.com/chandanpasunoori/zbar/eval"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl"
+	"github.com/chandanpasunoori/tupl/datastore/memory"
+	"github.com/chandanpasunoori/tupl/eval"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // The landing page's example: four people ask to view the readme. Their
@@ -56,16 +56,16 @@ type storyStep struct {
 	Allowed bool     `json:"allowed"`
 	Why     []string `json:"why"`    // the relationships that decided it, or the reason none did
 	Banned  bool     `json:"banned"` // Why holds what excluded the subject
-	Tree    string   `json:"tree"`   // the explanation, as zbar prints it
+	Tree    string   `json:"tree"`   // the explanation, as tupl prints it
 }
 
 func tellStory() (*story, error) {
 	ctx := context.Background()
-	z := zbar.New(memory.New())
+	z := tupl.New(memory.New())
 	if _, err := z.WriteSchema(ctx, storySchema); err != nil {
 		return nil, err
 	}
-	var rels []zbar.Relationship
+	var rels []tupl.Relationship
 	for _, s := range storyRelationships {
 		r, err := tuple.Parse(s)
 		if err != nil {
@@ -78,7 +78,7 @@ func tellStory() (*story, error) {
 	}
 	st := &story{Schema: storySchema, Relationships: storyRelationships}
 	for _, p := range storyPeople {
-		ok, e, err := z.Explain(ctx, zbar.User(p.id).Can("view").On("document", "readme"))
+		ok, e, err := z.Explain(ctx, tupl.User(p.id).Can("view").On("document", "readme"))
 		if err != nil {
 			return nil, err
 		}

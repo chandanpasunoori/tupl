@@ -4,10 +4,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/chandanpasunoori/zbar/internal/randgen"
-	"github.com/chandanpasunoori/zbar/internal/refeval"
-	"github.com/chandanpasunoori/zbar/schema"
-	"github.com/chandanpasunoori/zbar/tuple"
+	"github.com/chandanpasunoori/tupl/internal/randgen"
+	"github.com/chandanpasunoori/tupl/internal/refeval"
+	"github.com/chandanpasunoori/tupl/schema"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 // TestGeneratorCoverage measures how often each kind of edge that Reach
