@@ -71,7 +71,13 @@ type row struct {
 	allowed, hitsBefore, hit int
 	lookup, firstPage, walk  []time.Duration
 	docs, pages              int
-	err                      error
+	// The server's walk cache over the lookups, and the slowest lookup
+	// taken apart: its pages, its first page (a walk and checks), its
+	// later pages (checks only) and its walk alone.
+	walkHits, walkMisses, walkEvictions int
+	slowPages                           int
+	slowFirst, slowRest, slowWalk       time.Duration
+	err                                 error
 }
 
 func run(ctx context.Context) error {
@@ -255,6 +261,10 @@ func measure(ctx context.Context, name string, rels []tuple.Relationship) (*row,
 	if err != nil {
 		return nil, err
 	}
+	h0, m0, e0, err := walkCache(admin.URL)
+	if err != nil {
+		return nil, err
+	}
 	for i := range *lookups {
 		sub := tupl.User(fmt.Sprintf("u%d", (i*97)%workload.Target.Users))
 		lr := sub.Can("view").All("document")
@@ -275,25 +285,58 @@ func measure(ctx context.Context, name string, rels []tuple.Relationship) (*row,
 		}
 		r.lookup, r.firstPage = append(r.lookup, total), append(r.firstPage, first)
 		r.docs += n
-		r.pages += n/1000 + 1
+		pages := n/1000 + 1
+		r.pages += pages
 		t = time.Now()
 		var found atomic.Int64
 		if err := eval.New(s, ds.At(head), eval.Options{}).Reach(ctx, tuple.Subject(sub), func(tuple.Object, string) { found.Add(1) }); err != nil {
 			return nil, err
 		}
-		r.walk = append(r.walk, time.Since(t))
+		walk := time.Since(t)
+		r.walk = append(r.walk, walk)
+		if total > r.slowFirst+r.slowRest {
+			r.slowPages, r.slowFirst, r.slowRest, r.slowWalk = pages, first, total-first, walk
+		}
+	}
+	h1, m1, e1, err := walkCache(admin.URL)
+	if err != nil {
+		return nil, err
+	}
+	r.walkHits, r.walkMisses, r.walkEvictions = h1-h0, m1-m0, e1-e0
+	// Each lookup walks once, on its first page, and its later pages find
+	// that walk in the cache: anything else is a bug, not a slow store.
+	if r.walkMisses != *lookups || r.walkHits != r.pages-*lookups {
+		return nil, fmt.Errorf("the walk cache missed %d times and hit %d times in %d lookups of %d pages; want %d misses and %d hits",
+			r.walkMisses, r.walkHits, *lookups, r.pages, *lookups, r.pages-*lookups)
 	}
 	return r, nil
 }
 
 // cacheHits reads tupl_check_cache_requests_total{outcome="hit"}.
 func cacheHits(admin string) (int, error) {
+	return counter(admin, `tupl_check_cache_requests_total{outcome="hit"}`)
+}
+
+// walkCache reads the walk cache's hits, misses and evictions.
+func walkCache(admin string) (hits, misses, evictions int, err error) {
+	if hits, err = counter(admin, `tupl_walk_cache_requests_total{outcome="hit"}`); err != nil {
+		return
+	}
+	if misses, err = counter(admin, `tupl_walk_cache_requests_total{outcome="miss"}`); err != nil {
+		return
+	}
+	evictions, err = counter(admin, `tupl_walk_cache_evictions_total`)
+	return
+}
+
+// counter reads one series from the server's /metrics.
+func counter(admin, series string) (int, error) {
 	resp, err := httpGet(admin + "/metrics")
 	if err != nil {
 		return 0, err
 	}
 	for line := range strings.Lines(resp) {
-		if v, ok := strings.CutPrefix(line, `tupl_check_cache_requests_total{outcome="hit"} `); ok {
+		if v, ok := strings.CutPrefix(line, series+" "); ok {
 			var n float64
 			if _, err := fmt.Sscan(v, &n); err != nil {
 				return 0, err
@@ -301,7 +344,7 @@ func cacheHits(admin string) (int, error) {
 			return int(n), nil
 		}
 	}
-	return 0, fmt.Errorf("no cache hit counter in /metrics")
+	return 0, fmt.Errorf("no %s in /metrics", series)
 }
 
 func httpGet(url string) (string, error) {
@@ -411,6 +454,16 @@ func write(rows []*row, rels int, cmpLine string) string {
 		r := rows[0]
 		fmt.Fprintf(&b, "\nEach check sample is %d checks, %d of them allowed; the second pass took %d of them from the cache. A lookup returned %.0f documents on average, in %.1f pages.\n",
 			len(r.cold), r.allowed, r.hit, float64(r.docs)/float64(len(r.lookup)), float64(r.pages)/float64(len(r.lookup)))
+	}
+	b.WriteString("\nThe server's walk cache over the lookups, and the slowest lookup taken apart: its first page walks and checks, its later pages only check.\n\n")
+	b.WriteString("| Datastore | Walk cache hits / misses / evictions | Slowest lookup | Pages | First page | Later pages | Its walk |\n")
+	b.WriteString("| :-- | --: | --: | --: | --: | --: | --: |\n")
+	for _, r := range rows {
+		if r.err != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "| %s | %d / %d / %d | %s | %d | %s | %s | %s |\n", r.name, r.walkHits, r.walkMisses, r.walkEvictions,
+			ms(r.slowFirst+r.slowRest), r.slowPages, ms(r.slowFirst), ms(r.slowRest), ms(r.slowWalk))
 	}
 	if cmpLine != "" {
 		b.WriteString("\n" + cmpLine + "\n")
