@@ -1,9 +1,24 @@
 {
   "name": "tupl-client",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "TypeScript and JavaScript client for tupl, a relationship-based access control server",
   "license": "Apache-2.0",
+  "homepage": "https://chandanpasunoori.github.io/tupl/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chandanpasunoori/tupl.git",
+    "directory": "sdk/ts"
+  },
+  "bugs": {
+    "url": "https://github.com/chandanpasunoori/tupl/issues"
+  },
+  "keywords": [
+    "authorization",
+    "access-control",
+    "rebac",
+    "zanzibar",
+    "permissions"
+  ],
   "type": "module",
   "main": "./dist/cjs/index.js",
   "module": "./dist/esm/index.js",
@@ -21,12 +36,14 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=20.3"
   },
   "scripts": {
+    "prepack": "cp ../../LICENSE ../../NOTICE . && npm run build",
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node scripts/cjs-package.mjs",
     "check": "tsc -p tsconfig.test.json",
     "test": "node --test test/*.test.ts"

@@ -55,7 +55,7 @@ The write operations live on `op` because `delete` and `require` can't be functi
 
 ## Comparing with another system
 
-While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/server.md#comparing-with-another-system)).
 
 ```ts
 const ok = await z.check(user("alice").can("edit").on("document", "readme").comparedWith(legacyAllowed));
@@ -65,7 +65,7 @@ const ok = await z.check(user("alice").can("edit").on("document", "readme").comp
 
 ## Expiring relationships
 
-A relationship can stop counting at a set time, where the schema lists its subject type `with expiration` ([schema docs](../../docs/schema.md#expiring-relationships)). `until` takes a `Date` or an RFC 3339 time:
+A relationship can stop counting at a set time, where the schema lists its subject type `with expiration` ([schema docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/schema.md#expiring-relationships)). `until` takes a `Date` or an RFC 3339 time:
 
 ```ts
 await z.grant(user("alice").as("viewer").on("document", "readme").until(new Date(Date.now() + 7 * 86_400_000)));
@@ -75,7 +75,7 @@ await z.grant(user("alice").as("viewer").on("document", "readme").until(new Date
 
 ## Caveats
 
-A relationship can hold only under a condition: a caveat the schema declares in CEL and allows on the subject type `with` its name ([schema docs](../../docs/schema.md#caveats)). `caveated` takes the caveat's name and, optionally, a context stored with it, an object of some of its parameters. A check gives the rest with `with`:
+A relationship can hold only under a condition: a caveat the schema declares in CEL and allows on the subject type `with` its name ([schema docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/schema.md#caveats)). `caveated` takes the caveat's name and, optionally, a context stored with it, an object of some of its parameters. A check gives the rest with `with`:
 
 ```ts
 await z.grant(user("alice").as("viewer").on("document", "readme").caveated("on_net", { cidr: "10.0.0.0/8" }));

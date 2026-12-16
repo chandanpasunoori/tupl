@@ -3,6 +3,9 @@
 # SDK dependencies and build output.
 /sdk/ts/node_modules/
 /sdk/ts/dist/
+# Copied in when the npm package is packed.
+/sdk/ts/LICENSE
+/sdk/ts/NOTICE
 /sdk/python/.venv*/
 /sdk/rust/target/
 /sdk/java/target/
