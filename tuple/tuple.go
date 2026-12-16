@@ -4,6 +4,7 @@
 package tuple
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -59,6 +60,99 @@ type Relationship struct {
 	// Expiration, when set, is when the relationship stops counting. It
 	// isn't part of the key: a relationship has one expiration at a time.
 	Expiration Expiration
+	// Caveat, when set, is the condition the relationship holds under. It
+	// isn't part of the key either.
+	Caveat Caveat
+}
+
+// Caveat names a schema caveat and the context stored with it: a JSON
+// object in canonical form (see CanonicalContext), or empty for none. It is
+// strings, not a map, so that relationships compare with ==.
+type Caveat struct {
+	Name    string
+	Context string
+}
+
+// IsZero reports whether no caveat is set.
+func (c Caveat) IsZero() bool { return c.Name == "" && c.Context == "" }
+
+// MaxContextBytes bounds a caveat's context, stored or sent with a request.
+const MaxContextBytes = 4096
+
+// CanonicalContext returns a JSON object in canonical form: compact, with
+// its keys sorted and its numbers as written. It refuses anything else, and
+// anything over MaxContextBytes either way.
+func CanonicalContext(text string) (string, error) {
+	if len(text) > MaxContextBytes {
+		return "", fmt.Errorf("the caveat context has %d bytes; the limit is %d", len(text), MaxContextBytes)
+	}
+	d := json.NewDecoder(strings.NewReader(text))
+	d.UseNumber()
+	var v map[string]any
+	if err := d.Decode(&v); err != nil || v == nil {
+		return "", fmt.Errorf("the caveat context must be a JSON object: %s", strings.TrimSpace(text))
+	}
+	if d.More() {
+		return "", fmt.Errorf("the caveat context has text after its JSON object")
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	if len(b) > MaxContextBytes {
+		return "", fmt.Errorf("the caveat context has %d bytes; the limit is %d", len(b), MaxContextBytes)
+	}
+	return string(b), nil
+}
+
+// ContextMap decodes the stored context, numbers as json.Number; empty for
+// none.
+func (c Caveat) ContextMap() (map[string]any, error) {
+	m := map[string]any{}
+	if c.Context == "" {
+		return m, nil
+	}
+	d := json.NewDecoder(strings.NewReader(c.Context))
+	d.UseNumber()
+	if err := d.Decode(&m); err != nil {
+		return nil, fmt.Errorf("caveat %s: its context: %w", c.Name, err)
+	}
+	return m, nil
+}
+
+// Validate checks the caveat's name and that its context is canonical.
+func (c Caveat) Validate() error {
+	if c.IsZero() {
+		return nil
+	}
+	if err := ValidateType(c.Name); err != nil {
+		return fmt.Errorf("caveat %w", err)
+	}
+	if c.Name == "expiration" {
+		return fmt.Errorf("a caveat can't be named expiration")
+	}
+	if c.Context != "" {
+		canon, err := CanonicalContext(c.Context)
+		if err != nil {
+			return err
+		}
+		if canon != c.Context {
+			return fmt.Errorf("the caveat context isn't in canonical form; use CanonicalContext")
+		}
+	}
+	return nil
+}
+
+// String writes the caveat as a relationship's suffix: [name] or
+// [name:{context}].
+func (c Caveat) String() string {
+	if c.IsZero() {
+		return ""
+	}
+	if c.Context == "" {
+		return "[" + c.Name + "]"
+	}
+	return "[" + c.Name + ":" + c.Context + "]"
 }
 
 // String returns the canonical form without the expiration, which is also
@@ -67,13 +161,14 @@ func (r Relationship) String() string {
 	return r.Resource.Type + ":" + r.Resource.ID + "#" + r.Relation + "@" + r.Subject.String()
 }
 
-// Full returns the canonical form with the expiration, as Parse reads it:
-// type:id#relation@subject[expiration:2026-12-31T00:00:00Z].
+// Full returns the canonical form with the caveat and the expiration, as
+// Parse reads it: type:id#relation@subject[name:{context}][expiration:...].
 func (r Relationship) Full() string {
-	if r.Expiration == 0 {
-		return r.String()
+	s := r.String() + r.Caveat.String()
+	if r.Expiration != 0 {
+		s += "[expiration:" + r.Expiration.String() + "]"
 	}
-	return r.String() + "[expiration:" + r.Expiration.String() + "]"
+	return s
 }
 
 // Expiration is when a relationship stops counting, in microseconds since
@@ -140,6 +235,9 @@ func (r Relationship) Validate() error {
 		return err
 	}
 	if err := r.Expiration.Validate(); err != nil {
+		return err
+	}
+	if err := r.Caveat.Validate(); err != nil {
 		return err
 	}
 	return r.Subject.Validate()
@@ -262,18 +360,11 @@ func Parse(s string) (Relationship, error) {
 		return fail("missing @subject")
 	}
 	var exp Expiration
+	var cav Caveat
 	if base, suffix, ok := strings.Cut(subj, "["); ok {
-		ts, ok := strings.CutPrefix(suffix, "expiration:")
-		ts, closed := strings.CutSuffix(ts, "]")
-		if !ok || !closed {
-			return fail("caveats are not supported yet; the only suffix is [expiration:<time>]")
-		}
 		var err error
-		if exp, err = ParseExpiration(ts); err != nil {
+		if cav, exp, err = parseSuffixes("[" + suffix); err != nil {
 			return fail("%v", err)
-		}
-		if exp == 0 {
-			return fail("an expiration at the epoch means none; leave it out")
 		}
 		subj = base
 	}
@@ -281,7 +372,7 @@ func Parse(s string) (Relationship, error) {
 	if err != nil {
 		return fail("%v", err)
 	}
-	r := Relationship{Resource: Object{Type: resType, ID: resID}, Relation: rel, Subject: sub, Expiration: exp}
+	r := Relationship{Resource: Object{Type: resType, ID: resID}, Relation: rel, Subject: sub, Expiration: exp, Caveat: cav}
 	if err := r.Validate(); err != nil {
 		return fail("%v", err)
 	}
@@ -327,4 +418,95 @@ func MustParse(s string) Relationship {
 		panic(err)
 	}
 	return r
+}
+
+// parseSuffixes reads what follows a subject: [name], [name:{context}] and
+// [expiration:<RFC 3339 time>], each at most once, in either order. The
+// context is a JSON object, which may itself hold brackets.
+func parseSuffixes(s string) (Caveat, Expiration, error) {
+	var cav Caveat
+	var exp Expiration
+	for s != "" {
+		if s[0] != '[' {
+			return cav, exp, fmt.Errorf("expected [ after the subject, found %q", s)
+		}
+		end := strings.IndexAny(s, ":]")
+		if end < 0 {
+			return cav, exp, fmt.Errorf("unterminated suffix %q", s)
+		}
+		name := s[1:end]
+		var value string
+		if s[end] == ':' {
+			rest := s[end+1:]
+			n := len(rest)
+			if name != "expiration" && strings.HasPrefix(rest, "{") {
+				n = jsonObjectEnd(rest)
+			} else if i := strings.IndexByte(rest, ']'); i >= 0 {
+				n = i
+			}
+			if n < 0 || n >= len(rest) || rest[n] != ']' {
+				return cav, exp, fmt.Errorf("unterminated suffix: [%s has no closing ]", name)
+			}
+			value, s = rest[:n], rest[n+1:]
+		} else {
+			s = s[end+1:]
+		}
+		switch name {
+		case "expiration":
+			if exp != 0 {
+				return cav, exp, fmt.Errorf("two expirations")
+			}
+			e, err := ParseExpiration(value)
+			if err != nil {
+				return cav, exp, err
+			}
+			if e == 0 {
+				return cav, exp, fmt.Errorf("an expiration at the epoch means none; leave it out")
+			}
+			exp = e
+		default:
+			if !cav.IsZero() {
+				return cav, exp, fmt.Errorf("two caveats, %s and %s: a relationship has at most one", cav.Name, name)
+			}
+			if err := ValidateType(name); err != nil {
+				return cav, exp, fmt.Errorf("caveat %w", err)
+			}
+			cav.Name = name
+			if value != "" {
+				canon, err := CanonicalContext(value)
+				if err != nil {
+					return cav, exp, err
+				}
+				cav.Context = canon
+			}
+		}
+	}
+	return cav, exp, nil
+}
+
+// jsonObjectEnd returns the index just past the JSON object at the start of
+// s, skipping braces inside strings, or -1 if it doesn't close.
+func jsonObjectEnd(s string) int {
+	depth, inString, escaped := 0, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case inString && escaped:
+			escaped = false
+		case inString && c == '\\':
+			escaped = true
+		case inString && c == '"':
+			inString = false
+		case inString:
+		case c == '"':
+			inString = true
+		case c == '{':
+			depth++
+		case c == '}':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
 }

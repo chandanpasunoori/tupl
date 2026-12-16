@@ -73,6 +73,7 @@ func Run(t *testing.T, b Backend) {
 		{"Durable", testDurable},
 		{"Expiration", testExpiration},
 		{"Sweep", testSweep},
+		{"Caveats", testCaveats},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, b) })
@@ -741,7 +742,11 @@ func testSchema(t *testing.T, b Backend) {
 		{Filter: datastore.Filter{ResourceType: "doc"}, Must: datastore.NoMatch},
 	}})
 	wantErr(t, err, datastore.ErrPrecondition)
-	r2, err := ds.WriteSchema(ctx, datastore.SchemaWrite{Text: "definition doc {}", IfSchema: r1})
+	// IfHead: refused once anything was written after it, a relationship
+	// included, and taken at the head itself.
+	_, err = ds.WriteSchema(ctx, datastore.SchemaWrite{Text: "definition b {}", IfSchema: r1, IfHead: r1})
+	wantErr(t, err, datastore.ErrHeadMoved)
+	r2, err := ds.WriteSchema(ctx, datastore.SchemaWrite{Text: "definition doc {}", IfSchema: r1, IfHead: wr})
 	if err != nil {
 		t.Fatal(err)
 	}

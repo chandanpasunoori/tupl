@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS relationships (
 	subj_id   TEXT    NOT NULL,
 	subj_rel  TEXT    NOT NULL,
 	expires   INTEGER NOT NULL DEFAULT 0,
+	caveat    TEXT    NOT NULL DEFAULT '',
+	caveat_ctx TEXT   NOT NULL DEFAULT '',
 	created   INTEGER NOT NULL,
 	deleted   INTEGER NOT NULL,
 	PRIMARY KEY (key, created)
@@ -144,14 +146,21 @@ func createTables(ctx context.Context, w *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, tables); err != nil {
 		return fmt.Errorf("sqlite: create tables: %w", err)
 	}
-	// A store made before expirations has no expires column: add it.
-	var has int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('relationships') WHERE name = 'expires'`).Scan(&has); err != nil {
-		return fmt.Errorf("sqlite: create tables: %w", err)
-	}
-	if has == 0 {
-		if _, err := tx.ExecContext(ctx, `ALTER TABLE relationships ADD COLUMN expires INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return fmt.Errorf("sqlite: add the expires column: %w", err)
+	// A store made before expirations or caveats lacks their columns: add
+	// them.
+	for _, c := range []struct{ name, def string }{
+		{"expires", "INTEGER NOT NULL DEFAULT 0"},
+		{"caveat", "TEXT NOT NULL DEFAULT ''"},
+		{"caveat_ctx", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		var has int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('relationships') WHERE name = ?`, c.name).Scan(&has); err != nil {
+			return fmt.Errorf("sqlite: create tables: %w", err)
+		}
+		if has == 0 {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE relationships ADD COLUMN `+c.name+` `+c.def); err != nil {
+				return fmt.Errorf("sqlite: add the %s column: %w", c.name, err)
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, sqlstore.ExpiresIndex); err != nil {

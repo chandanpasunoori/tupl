@@ -22,8 +22,18 @@ definition document {
 }
 `
 
-// An expiration survives write, read, export and an import into another
-// server, to the microsecond.
+const roundTripSchema = `use expiration
+caveat on_net(user_ip ipaddress, cidr string) {
+  user_ip.in_cidr(cidr)
+}
+definition user {}
+definition document {
+  relation viewer: user | user with expiration | user with on_net | user with on_net and expiration
+}
+`
+
+// An expiration, to the microsecond, and a caveat with its context survive
+// write, read, export and an import into another server.
 func TestExpirationRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	serve := func() string {
@@ -33,15 +43,17 @@ func TestExpirationRoundTrip(t *testing.T) {
 		}
 		ts := httptest.NewServer(srv.Handler())
 		t.Cleanup(ts.Close)
-		if _, err := zclient.New(ts.URL, "").WriteSchema(ctx, expirySchema); err != nil {
+		if _, err := zclient.New(ts.URL, "").WriteSchema(ctx, roundTripSchema); err != nil {
 			t.Fatal(err)
 		}
 		return ts.URL
 	}
 	a, b := serve(), serve()
 	at := time.Now().Add(time.Hour).UTC().Truncate(time.Second).Add(123456 * time.Microsecond).Format(time.RFC3339Nano)
-	rels := "document:d#viewer@user:ann\ndocument:d#viewer@user:bob[expiration:" + at + "]\n"
-	if code, out, errOut := runTupl("rel", "write", "--server", a, "document:d#viewer@user:ann", "document:d#viewer@user:bob[expiration:"+at+"]"); code != 0 {
+	written := []string{"document:d#viewer@user:ann", "document:d#viewer@user:bob[expiration:" + at + "]",
+		`document:d#viewer@user:cy[on_net:{"cidr":"10.0.0.0/8"}]`, "document:d#viewer@user:di[on_net][expiration:" + at + "]"}
+	rels := strings.Join(written, "\n") + "\n"
+	if code, out, errOut := runTupl(append([]string{"rel", "write", "--server", a}, written...)...); code != 0 {
 		t.Fatalf("rel write: %d %s %s", code, out, errOut)
 	}
 	for _, cmd := range [][]string{{"rel", "read", "document"}, {"rel", "export"}} {

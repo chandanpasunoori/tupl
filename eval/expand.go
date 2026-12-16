@@ -71,7 +71,7 @@ func (x *expander) node(n node) (*Tree, error) {
 	}()
 	m := x.e.schema.Member(n.obj.Type, n.rel)
 	if m.Kind == schema.Relation {
-		subs, err := x.subjects(n, nil)
+		subs, err := x.subjectsOf(n, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +124,7 @@ func (x *expander) expr(n node, e schema.Expr) (*Tree, error) {
 	case *schema.Arrow:
 		t.Kind = KindArrow
 		left := x.e.schema.Member(n.obj.Type, e.Left)
-		subs, err := x.subjects(node{n.obj, e.Left}, nil)
+		subs, err := x.subjectsOf(node{n.obj, e.Left}, nil)
 		if err != nil {
 			return nil, err
 		}

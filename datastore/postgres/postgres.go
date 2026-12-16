@@ -76,12 +76,16 @@ CREATE TABLE IF NOT EXISTS relationships (
 	subj_id   TEXT   NOT NULL,
 	subj_rel  TEXT   NOT NULL,
 	expires   BIGINT NOT NULL DEFAULT 0,
+	caveat    TEXT   NOT NULL DEFAULT '',
+	caveat_ctx TEXT  NOT NULL DEFAULT '',
 	created   BIGINT NOT NULL,
 	deleted   BIGINT NOT NULL,
 	PRIMARY KEY (key, created)
 );
--- A store made before expirations has no expires column.
+-- A store made before expirations or caveats lacks their columns.
 ALTER TABLE relationships ADD COLUMN IF NOT EXISTS expires BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE relationships ADD COLUMN IF NOT EXISTS caveat TEXT NOT NULL DEFAULT '';
+ALTER TABLE relationships ADD COLUMN IF NOT EXISTS caveat_ctx TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS rel_forward ON relationships (res_type, res_id, relation, subj_type, subj_rel, subj_id, deleted);
 CREATE INDEX IF NOT EXISTS rel_reverse ON relationships (subj_type, subj_id, res_type, deleted);
 CREATE INDEX IF NOT EXISTS rel_created ON relationships (created);

@@ -12,14 +12,14 @@ func TestParseValid(t *testing.T) {
 		want Relationship
 		key  string
 	}{
-		{"document:readme#viewer@user:alice", Relationship{Object{"document", "readme"}, "viewer", Subject{"user", "alice", ""}, 0}, ""},
-		{"document:readme#viewer@team:eng#member", Relationship{Object{"document", "readme"}, "viewer", Subject{"team", "eng", "member"}, 0}, ""},
-		{"document:readme#viewer@user:*", Relationship{Object{"document", "readme"}, "viewer", Subject{"user", "*", ""}, 0}, ""},
-		{"document:readme#viewer@user:alice#...", Relationship{Object{"document", "readme"}, "viewer", Subject{"user", "alice", ""}, 0}, "document:readme#viewer@user:alice"},
-		{"doc:a@example.org#viewer@user:alice@example.com", Relationship{Object{"doc", "a@example.org"}, "viewer", Subject{"user", "alice@example.com", ""}, 0}, ""},
-		{"doc:urn:x:1#viewer@user:y:z#member", Relationship{Object{"doc", "urn:x:1"}, "viewer", Subject{"user", "y:z", "member"}, 0}, ""},
-		{"acme/doc:a#owner@acme/user:auth0|123", Relationship{Object{"acme/doc", "a"}, "owner", Subject{"acme/user", "auth0|123", ""}, 0}, ""},
-		{"doc:a+b=c/d~e%20f#r@u:-_.", Relationship{Object{"doc", "a+b=c/d~e%20f"}, "r", Subject{"u", "-_.", ""}, 0}, ""},
+		{"document:readme#viewer@user:alice", Relationship{Object{"document", "readme"}, "viewer", Subject{"user", "alice", ""}, 0, Caveat{}}, ""},
+		{"document:readme#viewer@team:eng#member", Relationship{Object{"document", "readme"}, "viewer", Subject{"team", "eng", "member"}, 0, Caveat{}}, ""},
+		{"document:readme#viewer@user:*", Relationship{Object{"document", "readme"}, "viewer", Subject{"user", "*", ""}, 0, Caveat{}}, ""},
+		{"document:readme#viewer@user:alice#...", Relationship{Object{"document", "readme"}, "viewer", Subject{"user", "alice", ""}, 0, Caveat{}}, "document:readme#viewer@user:alice"},
+		{"doc:a@example.org#viewer@user:alice@example.com", Relationship{Object{"doc", "a@example.org"}, "viewer", Subject{"user", "alice@example.com", ""}, 0, Caveat{}}, ""},
+		{"doc:urn:x:1#viewer@user:y:z#member", Relationship{Object{"doc", "urn:x:1"}, "viewer", Subject{"user", "y:z", "member"}, 0, Caveat{}}, ""},
+		{"acme/doc:a#owner@acme/user:auth0|123", Relationship{Object{"acme/doc", "a"}, "owner", Subject{"acme/user", "auth0|123", ""}, 0, Caveat{}}, ""},
+		{"doc:a+b=c/d~e%20f#r@u:-_.", Relationship{Object{"doc", "a+b=c/d~e%20f"}, "r", Subject{"u", "-_.", ""}, 0, Caveat{}}, ""},
 	}
 	for _, c := range cases {
 		got, err := Parse(c.in)
@@ -59,8 +59,8 @@ func TestParseInvalid(t *testing.T) {
 		{"document:*#viewer@user:alice", "isn't allowed"},
 		{"document:readme#viewer@user:*#member", "can't have a relation"},
 		{"document:readme#viewer@user:a*", "isn't allowed"},
-		{"document:readme#viewer@user:alice[mycaveat]", "not supported yet"},
-		{"document:readme#viewer@user:alice[ip_allowed]", "not supported yet"},
+		{"document:readme#viewer@user:alice[mycaveat:[1]]", "must be a JSON object"},
+		{"document:readme#viewer@user:alice[1bad]", "caveat"},
 		{"document:re\nadme#viewer@user:alice", "isn't allowed"},
 		{"document:readme#viewer@user:" + strings.Repeat("a", 1025), "longer than"},
 		{"a/:x#r@u:v", "not valid"},
@@ -118,7 +118,7 @@ func TestKeysAreInjective(t *testing.T) {
 							if sid == Wildcard && sr != "" {
 								continue
 							}
-							r := Relationship{Object{rt, rid}, rel, Subject{st, sid, sr}, 0}
+							r := Relationship{Object{rt, rid}, rel, Subject{st, sid, sr}, 0, Caveat{}}
 							if err := r.Validate(); err != nil {
 								t.Fatalf("%+v: %v", r, err)
 							}
@@ -224,8 +224,7 @@ func TestExpiration(t *testing.T) {
 		{"doc:a#v@user:x[expiration:2026-12-31T00:00:00.0000001Z]", "at most 6 fractional digits"},
 		{"doc:a#v@user:x[expiration:1970-01-01T00:00:00Z]", "at the epoch means none"},
 		{"doc:a#v@user:x[expiration:1969-12-31T00:00:00Z]", "out of range"},
-		{"doc:a#v@user:x[expiration:2026-12-31T00:00:00Z", "the only suffix is [expiration:<time>]"},
-		{"doc:a#v@user:x[ip][expiration:2026-12-31T00:00:00Z]", "caveats are not supported yet"},
+		{"doc:a#v@user:x[expiration:2026-12-31T00:00:00Z", "unterminated suffix"},
 	} {
 		if _, err := Parse(c.in); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("Parse(%q) = %v, want an error containing %q", c.in, err, c.want)
@@ -237,5 +236,52 @@ func TestExpiration(t *testing.T) {
 	}
 	if e.Expired(e.Time().Add(-time.Microsecond)) || !e.Expired(e.Time()) || Expiration(0).Expired(time.Now()) {
 		t.Error("Expired: want false just before, true at the expiration, and never for none")
+	}
+}
+
+func TestCaveat(t *testing.T) {
+	for _, c := range []struct{ in, full string }{
+		{"doc:a#viewer@user:x[ip]", "doc:a#viewer@user:x[ip]"},
+		// The context comes out canonical: compact, keys sorted, numbers as
+		// written, and a ] inside a string doesn't end it.
+		{`doc:a#viewer@user:x[ip:{ "b": 2.50, "a": "x]" }]`, `doc:a#viewer@user:x[ip:{"a":"x]","b":2.50}]`},
+		{"doc:a#viewer@user:x[acme/ip:{}][expiration:2026-12-31T00:00:00Z]", "doc:a#viewer@user:x[acme/ip:{}][expiration:2026-12-31T00:00:00Z]"},
+		{`doc:a#viewer@team:t#member[expiration:2026-12-31T00:00:00Z][ip:{"n":1}]`, `doc:a#viewer@team:t#member[ip:{"n":1}][expiration:2026-12-31T00:00:00Z]`},
+	} {
+		r, err := Parse(c.in)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", c.in, err)
+		}
+		if got := r.Full(); got != c.full {
+			t.Errorf("Parse(%q).Full() = %q, want %q", c.in, got, c.full)
+		}
+		key, _, _ := strings.Cut(c.full, "[")
+		if r.String() != key {
+			t.Errorf("the key of %q is %q, want %q", c.in, r.String(), key)
+		}
+		if again, err := Parse(r.Full()); err != nil || again != r {
+			t.Errorf("Parse(Full()) of %q = %+v, %v; want %+v", c.in, again, err, r)
+		}
+	}
+	big := `{"a":"` + strings.Repeat("x", MaxContextBytes) + `"}`
+	for _, c := range []struct{ in, want string }{
+		{"doc:a#v@user:x[ip][ip2]", "two caveats"},
+		{"doc:a#v@user:x[ip:{}][ip:{}]", "two caveats"},
+		{`doc:a#v@user:x[ip:{"a":1}`, "unterminated suffix"},
+		{`doc:a#v@user:x[ip:{"a":1} ]`, "unterminated suffix"},
+		{`doc:a#v@user:x[ip:"text"]`, "must be a JSON object"},
+		{"doc:a#v@user:x[ip:" + big + "]", "the limit is 4096"},
+		{"doc:a#v@user:x[expiration]", "invalid expiration"},
+		{"doc:a#v@user:x[ip]junk", "expected [ after the subject"},
+	} {
+		if _, err := Parse(c.in); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Parse(%.60q) = %v, want an error containing %q", c.in, err, c.want)
+		}
+	}
+	if err := (Caveat{Name: "expiration"}).Validate(); err == nil {
+		t.Error("a caveat named expiration is valid")
+	}
+	if err := (Caveat{Name: "ip", Context: `{ "a": 1 }`}).Validate(); err == nil {
+		t.Error("a context that isn't canonical is valid")
 	}
 }

@@ -12,7 +12,7 @@ arrow over wildcard allowed @@ schema/check.go @@ ./schema @@ c.errorf(a.Pos, "%
 memory ignores postconditions @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov, now); err != nil {<NL><TAB><TAB>return 0, err @@ error(nil); err != nil {<NL><TAB><TAB>return 0, err
 memory postconditions see the old state @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov, now); err != nil {<NL><TAB><TAB>return 0 @@ s.checkConditions(req.Postconditions, true, nil, now); err != nil {<NL><TAB><TAB>return 0
 memory delete ignores postconditions @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov, now); err != nil {<NL><TAB><TAB>return datastore.DeleteResult{} @@ error(nil); err != nil {<NL><TAB><TAB>return datastore.DeleteResult{}
-memory touch of an existing tuple is a change @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists || e.current().Expiration != u.Rel.Expiration { @@ if true {
+memory touch of an existing tuple is a change @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists || e.current().Expiration != u.Rel.Expiration || e.current().Caveat != u.Rel.Caveat { @@ if true {
 memory create of an existing tuple succeeds @@ datastore/memory/memory.go @@ ./datastore/memory @@ if exists {<NL><TAB><TAB><TAB><TAB>return 0, fmt.Errorf @@ if exists && false {<NL><TAB><TAB><TAB><TAB>return 0, fmt.Errorf
 memory deleted tuples stay visible @@ datastore/memory/memory.go @@ ./datastore/memory @@ if v.from <= r && r < v.to { @@ if v.from <= r {
 memory watch skips expired history @@ datastore/memory/memory.go @@ ./datastore/memory @@ if after < s.oldest || after > s.head { @@ if after > s.head {
@@ -29,23 +29,23 @@ filter ignores subject relation @@ datastore/datastore.go @@ ./datastore/memory 
 empty filter allowed @@ datastore/datastore.go @@ ./datastore/memory @@ if f.ResourceType == "" && f.Subject == nil { @@ if false {
 duplicate updates allowed @@ datastore/datastore.go @@ ./datastore/memory @@ if seen[k] { @@ if false {
 
-eval exclusion evaluated as union @@ eval/check.go @@ ./eval @@ if !base.ok {<NL><TAB><TAB><TAB>return base, exp, nil<NL><TAB><TAB>} @@ if !base.ok {<NL><TAB><TAB><TAB>return c.expr(n, e.Sub)<NL><TAB><TAB>}<NL><TAB><TAB>if true {<NL><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB>}
+eval exclusion evaluated as union @@ eval/check.go @@ ./eval @@ if base.denied() {<NL><TAB><TAB><TAB>return base, exp, nil<NL><TAB><TAB>} @@ if base.denied() {<NL><TAB><TAB><TAB>return c.expr(n, e.Sub)<NL><TAB><TAB>}<NL><TAB><TAB>if true {<NL><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB>}
 eval exclusion ignored @@ eval/check.go @@ ./eval @@ case sub.ok:<NL><TAB><TAB><TAB>return no, exp, nil @@ case sub.ok:<NL><TAB><TAB><TAB>return yes, exp, nil
-eval intersection evaluated as union @@ eval/check.go @@ ./eval @@ if !o.ok {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed @@ if o.ok {<NL><TAB><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>if false {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed
-eval wildcard ignores the schema @@ eval/check.go @@ ./eval @@ if m.Allows(wild) { @@ if true {
+eval intersection evaluated as union @@ eval/check.go @@ ./eval @@ if o.denied() {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed @@ if o.ok {<NL><TAB><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>if false {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed
+eval finds relationships the schema doesn't allow @@ eval/check.go @@ ./eval @@ return r, c.allowed(n, r), nil @@ return r, true, nil
 eval direct match ignores the schema @@ eval/check.go @@ ./eval @@ if m.Allows(c.sub) { @@ if true {
-eval wildcard matches subject sets @@ eval/check.go @@ ./eval @@ if c.sub.Relation == "" {<NL><TAB><TAB>wild @@ if true {<NL><TAB><TAB>wild
-eval arrow ignores the schema @@ eval/check.go @@ ./eval @@ if !left.Allows(s) || seen[s.Object()] @@ if _ = left; seen[s.Object()]
+eval wildcard matches subject sets @@ eval/check.go @@ ./eval @@ if c.sub.Relation == "" {<NL><TAB><TAB>if wild := @@ if true {<NL><TAB><TAB>if wild :=
+eval reads relationships the schema doesn't allow @@ eval/check.go @@ ./eval @@ if c.allowed(n, r) {<NL><TAB><TAB><TAB>out = append(out, r) @@ if true {<NL><TAB><TAB><TAB>out = append(out, r)
 eval arrow follows the subject relation @@ eval/check.go @@ ./eval @@ o, child, err := c.visit(node{s.Object(), a.Right}) @@ o, child, err := c.visit(node{s.Object(), s.Relation + a.Right})
 eval self rule removed @@ eval/check.go @@ ./eval @@ if n.obj.Type == c.sub.Type && n.obj.ID == c.sub.ID && n.rel == c.sub.Relation { @@ if false {
-eval memo ignores the subject @@ eval/check.go @@ ./eval @@ key := memoKey{n, c.sub} @@ key := memoKey{n, tuple.Subject{}}
+eval memo ignores the subject @@ eval/check.go @@ ./eval @@ key := memoKey{n, c.sub, c.ctxKey} @@ key := memoKey{n, tuple.Subject{}, c.ctxKey}
 eval cycle counts as true @@ eval/check.go @@ ./eval @@ return outcome{ok: false, dep: d} @@ return outcome{ok: true, dep: d}
 eval provisional results memoised @@ eval/check.go @@ ./eval @@ if out.dep == certain {<NL><TAB><TAB>c.e.memo @@ if true {<NL><TAB><TAB>c.e.memo
 eval guesses instead of solving @@ eval/check.go @@ ./eval @@ case sub.dep != certain:<NL><TAB><TAB><TAB>return no, nil, errNeedSolve @@ case false:<NL><TAB><TAB><TAB>return no, nil, errNeedSolve
-eval datastore error ignored @@ eval/check.go @@ ./eval @@ for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return false, err @@ for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return true, nil
+eval datastore error ignored @@ eval/check.go @@ ./eval @@ for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return tuple.Relationship{}, false, err @@ for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return tuple.Relationship{}, true, nil
 eval no depth limit @@ eval/check.go @@ ./eval @@ if depth > c.e.opts.MaxDepth { @@ if false {
 eval wildcard subject accepted @@ eval/eval.go @@ ./eval @@ if req.Subject.IsWildcard() { @@ if false {
-eval explain shows a tuple that isn't there @@ eval/check.go @@ ./eval @@ exp.add(&Explanation{Kind: kind, Tuple: tupleString(n, s), Allowed: true}) @@ exp.add(&Explanation{Kind: kind, Tuple: tupleString(n, tuple.Subject{Type: "user", ID: "ghost"}), Allowed: true})
+eval explain shows a tuple that isn't there @@ eval/check.go @@ ./eval @@ node := c.tupleNode(n, r, yes, nil) @@ node := c.tupleNode(n, tuple.Relationship{Subject: tuple.Subject{Type: "user", ID: "ghost"}}, yes, nil)
 solver negation reads the wrong model @@ eval/solve.go @@ ./eval @@ return !neg[f.atom] @@ return !x[f.atom]
 solver stops after one round @@ eval/solve.go @@ ./eval @@ if slices.Equal(next, known) { @@ if true || slices.Equal(next, known) {
 solver exclusion as union @@ eval/solve.go @@ ./eval @@ return formula{op: fAnd, kids: []formula{base, {op: fNot, atom: sub}}}, nil @@ return formula{op: fOr, kids: []formula{base, {op: fAtom, atom: sub}}}, nil
@@ -59,7 +59,7 @@ solver has no work limit @@ eval/solve.go @@ ./eval @@ if len(s.todo) > c.e.opts
 engine skips schema validation @@ write.go @@ . @@ if err := ValidateRelationship(snap.Schema(), u.Rel); err != nil { @@ if err := error(nil); err != nil {
 engine writes without IfSchema @@ write.go @@ . @@ req.IfSchema = snap.SchemaRevision() @@ req.IfSchema = 0
 engine retries without limit @@ write.go @@ . @@ errors.Is(err, datastore.ErrSchemaChanged) && attempt == 0 @@ errors.Is(err, datastore.ErrSchemaChanged)
-engine schema write ignores orphans @@ schemas.go @@ . @@ if !o.Force {<NL><TAB><TAB><TAB>for _, c := range checks { @@ if false {<NL><TAB><TAB><TAB>for _, c := range checks {
+engine schema write ignores orphans @@ schemas.go @@ . @@ if !o.Force {<NL><TAB><TAB><TAB>// An exact check is a precondition @@ if false {<NL><TAB><TAB><TAB>// An exact check is a precondition
 engine misses removed subject sets @@ schemas.go @@ . @@ if nm == nil {<NL><TAB><TAB><TAB><TAB>add(Filter{Subject @@ if false {<NL><TAB><TAB><TAB><TAB>add(Filter{Subject
 engine orphan filter counts wildcards as plain @@ schemas.go @@ . @@ sf.Relation, sf.NonWildcard = new(""), true @@ sf.Relation = new("")
 engine dry run writes @@ schemas.go @@ . @@ if o.DryRun {<NL><TAB><TAB><TAB><TAB>return res, nil @@ if false {<NL><TAB><TAB><TAB><TAB>return res, nil
@@ -123,7 +123,7 @@ server exact snapshot skips the history check @@ server/feed.go @@ ./server @@ i
 server ignores staleness @@ server/feed.go @@ ./server @@ seen, fresh := f.seen, !f.freshAt.IsZero() && f.now().Sub(f.freshAt) <= f.maxStale @@ seen, fresh := f.seen, true
 server feed never advances @@ server/feed.go @@ ./server @@ f.advance(c.Revision, false) @@ _ = c
 server feed failure keeps the cache @@ server/feed.go @@ ./server @@ f.reset()<NL> @@ _ = f.reset<NL>
-server cache outlives its revision @@ server/handlers.go @@ ./server @@ s.cache.put(rev, key, allowed, now, ev.Until()) @@ s.cache.put(rev+1, key, allowed, now, ev.Until())
+server cache outlives its revision @@ server/handlers.go @@ ./server @@ s.cache.put(rev, key, d.Result == eval.Allowed, now, ev.Until()) @@ s.cache.put(rev+1, key, d.Result == eval.Allowed, now, ev.Until())
 server decision log skips denials @@ server/decisions.go @@ ./server @@ rate := d.denied @@ rate := 0.0
 server ignores the bulk limit @@ server/handlers.go @@ ./server @@ if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit { @@ if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit && false {
 server bulk item failure hides the store error @@ server/handlers.go @@ ./server @@ if ce.Code() == connect.CodeUnavailable || @@ if false ||
@@ -528,7 +528,7 @@ schema nesting limit off @@ schema/lexer.go @@ ./schema @@ if l.depth++; l.depth
 schema lexer never closes a parenthesis @@ schema/lexer.go @@ ./schema @@ } else if c == ')' && l.depth > 0 { @@ } else if c == ')' && l.depth < 0 {
 server schema size unlimited @@ server/handlers.go @@ ./server @@ n, limit := len(text), s.cfg.Limits.MaxSchemaBytes; n > limit { @@ n, limit := len(text), s.cfg.Limits.MaxSchemaBytes; n > limit*1000 {
 schema term limit off @@ schema/parse.go @@ ./schema @@ if p.terms++; p.terms > MaxExprTerms { @@ if p.terms++; p.terms > MaxExprTerms*10000 {
-explain unbounded @@ eval/eval.go @@ ./eval @@ return out.ok, bound(exp, maxNodes), nil @@ return out.ok, exp, nil
+explain unbounded @@ eval/eval.go @@ ./eval @@ return out, bound(exp, maxNodes), nil @@ return out, exp, nil
 explain operator text uncut @@ eval/check.go @@ ./eval @@ return &Explanation{Kind: kind, Expr: schema.FormatExprShort(e, maxExprText), Allowed: allowed} @@ return &Explanation{Kind: kind, Expr: schema.FormatExpr(e), Allowed: allowed}
 expand tree unbounded @@ eval/expand.go @@ ./eval @@ if x.nodes++; x.nodes > maxTreeNodes { @@ if x.nodes++; x.nodes > maxTreeNodes*1000 {
 server replies unbounded @@ server/server.go @@ ./server @@ connect.WithSendMaxBytes(s.cfg.Limits.MaxReplyBytes), @@ connect.WithSendMaxBytes(0),
@@ -625,19 +625,19 @@ expiry reader stops a page short @@ datastore/expiry.go @@ ./datastore @@ if p.L
 check cache serves a request older than its result @@ server/cache.go @@ ./server @@ return !now.Before(e.from) && ( @@ return (
 check cache ignores the expiration bound @@ server/cache.go @@ ./server @@ (e.until == 0 || now.UnixMicro() < int64(e.until)) @@ true
 check cache replaces a newer result @@ server/cache.go @@ ./server @@ if ce := e.Value.(*cacheEntry); !from.Before(ce.from) { @@ if ce := e.Value.(*cacheEntry); true {
-server caches without the expiration bound @@ server/handlers.go @@ ./server @@ s.cache.put(rev, key, allowed, now, ev.Until()) @@ s.cache.put(rev, key, allowed, now, 0)
+server caches without the expiration bound @@ server/handlers.go @@ ./server @@ s.cache.put(rev, key, d.Result == eval.Allowed, now, ev.Until()) @@ s.cache.put(rev, key, d.Result == eval.Allowed, now, 0)
 walk cache serves a request older than its walk @@ eval/walkcache.go @@ ./eval @@ if !ok || now.Before(el.Value.(*walkEntry).from) { @@ if !ok {
-eval counts an expiring relationship under a plain type @@ eval/check.go @@ ./eval @@ return m != nil && m.AllowsRelationship(r.Subject, r.Expiration != 0) @@ return m != nil && m.Allows(r.Subject)
+eval counts an expiring relationship under a plain type @@ eval/check.go @@ ./eval @@ return m != nil && m.AllowsRelationship(r.Subject, r.Expiration != 0, r.Caveat.Name) @@ return m != nil && m.Allows(r.Subject)
 write accepts an expiration that has passed @@ datastore/datastore.go @@ ./datastore/memory ./server ./cmd/tupl @@ if u.Op != Delete && u.Rel.Expiration.Expired(now) { @@ if u.Op != Delete && u.Rel.Expiration.Expired(now) && false {
-write ignores the expiration trait @@ write.go @@ ./server @@ if m.Allows(r.Subject) && !m.AllowsRelationship(r.Subject, r.Expiration != 0) { @@ if false {
-memory touch ignores a new expiration @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists || e.current().Expiration != u.Rel.Expiration { @@ if !exists {
+write ignores the expiration trait @@ write.go @@ ./server @@ if m.Allows(r.Subject) && !m.AllowsRelationship(r.Subject, r.Expiration != 0, r.Caveat.Name) { @@ if false {
+memory touch ignores a new expiration @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists || e.current().Expiration != u.Rel.Expiration || e.current().Caveat != u.Rel.Caveat { @@ if !exists || e.current().Caveat != u.Rel.Caveat {
 memory create fails on an expired relationship @@ datastore/memory/memory.go @@ ./datastore/memory @@ exists := e != nil && e.unexpired(now) @@ exists := e != nil && e.live()
 memory conditions see expired relationships @@ datastore/memory/memory.go @@ ./datastore/memory @@ keep := func(e *entry) bool { return e.unexpired(now) && (ov == nil @@ keep := func(e *entry) bool { return e.live() && (ov == nil
 memory delete counts expired relationships @@ datastore/memory/memory.go @@ ./datastore/memory @@ keys := s.matching(req.Filter, func(e *entry) bool { return e.unexpired(now) }, "") @@ keys := s.matching(req.Filter, func(e *entry) bool { return e.live() }, "")
-memory reads drop the expiration @@ datastore/memory/memory.go @@ ./datastore/memory @@ rels[i].Expiration = v.exp @@ _ = v.exp
-memory replace closes the new version @@ datastore/memory/memory.go @@ ./datastore/memory @@ e.versions = append(e.versions, interval{from: rev, to: live, exp: r.Expiration}) @@ e.versions = append(e.versions, interval{from: rev, to: rev, exp: r.Expiration})
-parse drops the expiration @@ tuple/tuple.go @@ ./tuple @@ Subject: sub, Expiration: exp} @@ Subject: sub}
-schema ignores the expiration trait @@ schema/check.go @@ ./schema ./eval @@ if t.Type != sub.Type || t.Expiration != expires { @@ if t.Type != sub.Type {
+memory reads drop the expiration @@ datastore/memory/memory.go @@ ./datastore/memory @@ rels[i].Expiration, rels[i].Caveat = v.exp, v.cav @@ rels[i].Caveat = v.cav
+memory replace closes the new version @@ datastore/memory/memory.go @@ ./datastore/memory @@ e.versions = append(e.versions, interval{from: rev, to: live, exp: r.Expiration, cav: r.Caveat}) @@ e.versions = append(e.versions, interval{from: rev, to: rev, exp: r.Expiration, cav: r.Caveat})
+parse drops the expiration @@ tuple/tuple.go @@ ./tuple @@ Subject: sub, Expiration: exp, Caveat: cav} @@ Subject: sub, Expiration: exp * 0, Caveat: cav}
+schema ignores the expiration trait @@ schema/check.go @@ ./schema ./eval @@ if t.Type != sub.Type || t.Expiration != expires || t.Caveat != caveat { @@ if t.Type != sub.Type || t.Caveat != caveat {
 server reads show expired relationships @@ server/handlers.go @@ ./server @@ datastore.Live(s.cfg.Datastore.At(rev), tupl.NowOf(ctx)).Query(ctx, filterIn(m.GetFilter()) @@ s.cfg.Datastore.At(rev).Query(ctx, filterIn(m.GetFilter())
 server drops written expirations @@ server/convert.go @@ ./server @@ out.Expiration = tuple.ExpiresAt(ts.AsTime()) @@ _ = ts
 cli export drops expirations @@ cmd/tupl/client.go @@ ./cmd/tupl @@ return out.Full() @@ return out.String()
@@ -666,25 +666,25 @@ zig client drops the legacy decision @@ sdk/zig/src/tupl.zig @@ zig @@ const leg
 zig client sends a legacy decision that was never set @@ sdk/zig/src/tupl.zig @@ zig @@ const legacy: c.tupl_legacy = if (r.legacy_allowed) |allowed| (if (allowed) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED) else c.TUPL_LEGACY_NONE; @@ const legacy: c.tupl_legacy = if (r.legacy_allowed orelse false) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED;
 sql conditions see expired relationships @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ const unexpired = " AND deleted = ? AND (expires = 0 OR expires > ?)" @@ const unexpired = " AND deleted = ? AND (expires = 0 OR expires > ? OR 1 = 1)"
 sql create fails on an expired relationship @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ exists := stored && !exp.Expired(now) @@ exists := stored
-sql touch ignores a new expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ case exists && exp == u.Rel.Expiration: @@ case exists:
+sql touch ignores a new expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ case exists && exp == u.Rel.Expiration && cav == u.Rel.Caveat: @@ case exists && cav == u.Rel.Caveat:
 sql reads drop the expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ Expiration: tuple.Expiration(exp.Int64), @@ Expiration: 0,
-sql writes drop the expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ int64(r.Expiration), int64(rev), int64(Live)) @@ 0, int64(rev), int64(Live))
+sql writes drop the expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ int64(r.Expiration),<NL><TAB><TAB>r.Caveat.Name, r.Caveat.Context, int64(rev), int64(Live)) @@ 0,<NL><TAB><TAB>r.Caveat.Name, r.Caveat.Context, int64(rev), int64(Live))
 sql replace leaves the old version live @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ if stored {<NL><TAB><TAB><TAB><TAB><TAB>if err := s.markDeleted(ctx, tx, k, next); err != nil { @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>if err := s.markDeleted(ctx, tx, k, next); err != nil {
 sqlite doesn't add the expires column @@ datastore/sqlite/sqlite.go @@ ./datastore/sqlite @@ if has == 0 { @@ if false && has == 0 {
 postgres doesn't add the expires column @@ datastore/postgres/postgres.go @@ ./datastore/postgres @@ ALTER TABLE relationships ADD COLUMN IF NOT EXISTS expires BIGINT NOT NULL DEFAULT 0; @@ SELECT 1;
 mongo conditions see expired relationships @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ {Key: "$lte", Value: now.UnixMicro()} @@ {Key: "$lte", Value: int64(0) * now.UnixMicro()}
 mongo create fails on an expired relationship @@ datastore/mongo/write.go @@ ./datastore/mongo @@ exists := stored && !exp.Expired(now) @@ exists := stored
-mongo touch ignores a new expiration @@ datastore/mongo/write.go @@ ./datastore/mongo @@ case exists && exp == u.Rel.Expiration: @@ case exists:
-mongo writes drop the expiration @@ datastore/mongo/write.go @@ ./datastore/mongo @@ X: int64(r.Expiration)}) @@ X: 0})
+mongo touch ignores a new expiration @@ datastore/mongo/write.go @@ ./datastore/mongo @@ case exists && exp == u.Rel.Expiration && cav == u.Rel.Caveat: @@ case exists && cav == u.Rel.Caveat:
+mongo writes drop the expiration @@ datastore/mongo/write.go @@ ./datastore/mongo @@ X: int64(r.Expiration),<NL><TAB><TAB><TAB><TAB><TAB>K: r.Caveat.Name @@ X: 0,<NL><TAB><TAB><TAB><TAB><TAB>K: r.Caveat.Name
 mongo reads drop the expiration @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ Expiration: tuple.Expiration(d.X), @@ Expiration: 0,
-redis versions drop the expiration @@ datastore/redis/common.lua @@ ./datastore/redis @@ if v[3] and v[3] ~= '0' then parts[i] = parts[i] .. ',' .. v[3] end @@ if false then parts[i] = parts[i] .. ',' .. v[3] end
+redis versions drop the expiration @@ datastore/redis/common.lua @@ ./datastore/redis @@ elseif x ~= '0' then<NL>      parts[i] = parts[i] .. ',' .. x @@ elseif false then<NL>      parts[i] = parts[i] .. ',' .. x
 redis conditions see expired relationships @@ datastore/redis/common.lua @@ ./datastore/redis @@ return isLive(vs) and not expired(vs[#vs][3], now) and matches(f, k) @@ return isLive(vs) and matches(f, k)
 redis create fails on an expired relationship @@ datastore/redis/write.lua @@ ./datastore/redis @@ local exists = stored and not expired(x, now) @@ local exists = stored
-redis touch ignores a new expiration @@ datastore/redis/write.lua @@ ./datastore/redis @@ if u.op == 2 or not (exists and x == u.x) then @@ if u.op == 2 or not exists then
+redis touch ignores a new expiration @@ datastore/redis/write.lua @@ ./datastore/redis @@ if u.op == 2 or not (exists and x == u.x and c == u.c) then @@ if u.op == 2 or not (exists and c == u.c) then
 redis delete counts expired relationships @@ datastore/redis/delete.lua @@ ./datastore/redis @@ return isLive(vs) and not expired(vs[#vs][3], now) @@ return isLive(vs)
-redis reads drop the expiration @@ datastore/redis/query.lua @@ ./datastore/redis @@ if v then found[#found + 1] = entry(key, v[3]) end @@ if v then found[#found + 1] = key end
+redis reads drop the expiration @@ datastore/redis/query.lua @@ ./datastore/redis @@ if v then found[#found + 1] = entry(key, v[3], v[4]) end @@ if v then found[#found + 1] = entry(key, '0', v[4]) end
 redis go drops the expiration @@ datastore/redis/redis.go @@ ./datastore/redis @@ X: strconv.FormatInt(int64(u.Rel.Expiration), 10) @@ X: "0"
-redis stream drops expirations @@ datastore/redis/write.lua @@ ./datastore/redis @@ for i, k in ipairs(created) do created[i] = entry(k, newX[k]) end @@ for i, k in ipairs(created) do created[i] = k end
+redis stream drops expirations @@ datastore/redis/write.lua @@ ./datastore/redis @@ for i, k in ipairs(created) do created[i] = entry(k, newX[k], newC[k]) end @@ for i, k in ipairs(created) do created[i] = entry(k, '0', newC[k]) end
 sweep ignores the grace @@ server/server.go @@ ./server @@ before := now.Add(-s.cfg.ExpirySweepGrace) @@ before := now
 sweep stops after one batch @@ server/server.go @@ ./server @@ if res.Count < sweepBatch { @@ if res.Count < sweepBatch || true {
 sweep never runs @@ server/server.go @@ ./server @@ <TAB>go s.sweep(ctx)<NL> @@ <TAB>_ = s.sweep<NL>
@@ -740,3 +740,71 @@ cpp client sends an expiration at the epoch as none @@ sdk/cpp/src/tupl.cpp @@ c
 zig client drops a written expiration @@ sdk/zig/src/tupl.zig @@ zig @@ expires_us = us;<NL>        }<NL>        return .{ @@ expires_us = c.TUPL_NO_EXPIRATION;<NL>        }<NL>        return .{
 zig client drops a read expiration @@ sdk/zig/src/tupl.zig @@ zig @@ .expires_us = if (r.expires_us != c.TUPL_NO_EXPIRATION) r.expires_us else null, @@ .expires_us = null,
 zig client sends an expiration at the epoch as none @@ sdk/zig/src/tupl.zig @@ zig @@ if (us <= 0) return invalid(d, @@ if (us < 0) return invalid(d,
+
+# Caveats: the evaluator's three values and their order, the context and
+# its cap, the cache and memo kept per context, the trait, CEL's limits, and
+# every store keeping a caveat through reads, changes, touches and sweeps.
+server caches answers that read a caveat @@ server/handlers.go @@ ./server @@ if !explain && !ev.TouchedCaveat() { @@ if !explain {
+store never notes a caveat read @@ datastore/expiry.go @@ ./server @@ u.mu.Lock()<NL><TAB><TAB><TAB><TAB><TAB>u.caveat = true @@ u.mu.Lock()<NL><TAB><TAB><TAB><TAB><TAB>u.caveat = false
+eval memo ignores the context @@ eval/check.go @@ ./eval @@ key := memoKey{n, c.sub, c.ctxKey} @@ key := memoKey{n, c.sub, ""}
+eval request context wins over the stored @@ eval/check.go @@ ./eval @@ maps.Copy(merged, stored) @@ maps.Copy(stored, merged)<NL><TAB><TAB>merged = stored
+eval union drops a conditional branch @@ eval/check.go @@ ./eval @@ if o.cond {<NL><TAB><TAB>acc.cond = true @@ if o.cond && false {<NL><TAB><TAB>acc.cond = true
+eval exclusion treats a conditional sub as denied @@ eval/check.go @@ ./eval @@ case sub.unknown():<NL><TAB><TAB><TAB>// Taken away only if the caveat holds: unknown. @@ case sub.failed != nil:<NL><TAB><TAB><TAB>// Taken away only if the caveat holds: unknown.
+eval intersection lets a conditional pass @@ eval/check.go @@ ./eval @@ case a.ok && b.ok:<NL><TAB><TAB>return yes @@ case a.ok || b.ok:<NL><TAB><TAB>return yes
+eval conditional counts as allowed @@ eval/check.go @@ ./eval @@ case len(missing) > 0:<NL><TAB><TAB>return maybe(missing), nil @@ case len(missing) > 0:<NL><TAB><TAB>return yes, nil
+eval ignores a caveat's failure @@ eval/check.go @@ ./eval @@ return outcome{failed: fmt.Errorf("%s: %w", r.Full(), err), dep: certain}, nil @@ return no, nil
+eval ignores the caveat trait @@ eval/check.go @@ ./eval @@ return m != nil && m.AllowsRelationship(r.Subject, r.Expiration != 0, r.Caveat.Name) @@ return m != nil && m.AllowsRelationship(r.Subject, r.Expiration != 0, "")
+solver treats undecided as denied @@ eval/solve.go @@ ./eval @@ case v.cond:<NL><TAB><TAB>return false, errConditionalCycle @@ case v.cond && false:<NL><TAB><TAB>return false, errConditionalCycle
+eval context uncapped @@ eval/eval.go @@ ./eval @@ if len(b) > tuple.MaxContextBytes {<NL><TAB><TAB>return "", datastore.Invalid("the caveat context has %d bytes; the limit is %d" @@ if len(b) > tuple.MaxContextBytes && false {<NL><TAB><TAB>return "", datastore.Invalid("the caveat context has %d bytes; the limit is %d"
+server context uncapped @@ server/convert.go @@ ./server @@ if len(b) > tuple.MaxContextBytes { @@ if len(b) > tuple.MaxContextBytes && false {
+server drops the request context @@ server/handlers.go @@ ./server @@ Subject: subjectIn(m.GetSubject()), Context: cctx} @@ Subject: subjectIn(m.GetSubject())}<NL><TAB>_ = cctx
+server lookups drop the context @@ server/handlers.go @@ ./server @@ snap.EvaluatorFor(tupl.NowOf(ctx), cctx).LookupResources @@ snap.EvaluatorFor(tupl.NowOf(ctx), func() map[string]any { _ = cctx; return nil }()).LookupResources
+server reports conditional as denied @@ server/convert.go @@ ./server @@ if d.Result == eval.Conditional { @@ if d.Result == eval.Conditional && false {
+write skips the context check @@ write.go @@ ./server @@ if err := prog.CheckContext(context); err != nil { @@ if err := prog.CheckContext(context); err != nil && false {
+write ignores the caveat trait @@ write.go @@ ./server @@ if m.Allows(r.Subject) && !m.AllowsRelationship(r.Subject, r.Expiration != 0, r.Caveat.Name) { @@ if m.Allows(r.Subject) && !m.AllowsRelationship(r.Subject, r.Expiration != 0, "") {
+schema ignores the caveat trait @@ schema/check.go @@ ./eval ./server @@ if t.Type != sub.Type || t.Expiration != expires || t.Caveat != caveat { @@ if t.Type != sub.Type || t.Expiration != expires {
+cel without a cost limit @@ caveat/caveat.go @@ ./caveat @@ cel.CostLimit(MaxCost), @@
+cel without a node cap @@ caveat/caveat.go @@ ./caveat @@ cel.ExpressionNodeLimit(MaxNodes), @@
+memory reads drop the caveat @@ datastore/memory/memory.go @@ ./eval @@ rels[i].Expiration, rels[i].Caveat = v.exp, v.cav @@ rels[i].Expiration = v.exp
+memory touch ignores a new caveat @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists || e.current().Expiration != u.Rel.Expiration || e.current().Caveat != u.Rel.Caveat { @@ if !exists || e.current().Expiration != u.Rel.Expiration {
+parse drops the caveat @@ tuple/tuple.go @@ ./tuple @@ Subject: sub, Expiration: exp, Caveat: cav} @@ Subject: sub, Expiration: exp, Caveat: Caveat{Name: cav.Name}}
+sql touch ignores a new caveat @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ case exists && exp == u.Rel.Expiration && cav == u.Rel.Caveat: @@ case exists && exp == u.Rel.Expiration && cav == cav:
+sql reads drop the caveat context @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ Caveat:     tuple.Caveat{Name: cav.String, Context: cctx.String}, @@ Caveat:     tuple.Caveat{Name: cav.String, Context: cctx.String[:0]},
+sql changes drop the caveat @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ &r.Caveat.Name, &r.Caveat.Context}, extra) @@ &r.Caveat.Name, new(string)}, extra)
+sqlite doesn't add the caveat columns @@ datastore/sqlite/sqlite.go @@ ./datastore/sqlite @@ {"caveat_ctx", "TEXT NOT NULL DEFAULT ''"}, @@
+redis touch ignores a new caveat @@ datastore/redis/write.lua @@ ./datastore/redis @@ if u.op == 2 or not (exists and x == u.x and c == u.c) then @@ if u.op == 2 or not (exists and x == u.x) then
+redis versions drop the caveat @@ datastore/redis/common.lua @@ ./datastore/redis @@ out[#out + 1] = {tonumber(c), tonumber(d), x, k} @@ out[#out + 1] = {tonumber(c), tonumber(d), x, ''}
+redis sweep forgets the caveat @@ datastore/redis/sweep.lua @@ ./datastore/redis @@ entries[i] = entry(k, x[k], c[k]) @@ entries[i] = entry(k, x[k])
+redis delete forgets the caveat @@ datastore/redis/delete.lua @@ ./datastore/redis @@ entries[i] = entry(key, vs[#vs][3], vs[#vs][4]) @@ entries[i] = entry(key, vs[#vs][3])
+redis caveat without an expiration loses its place @@ datastore/redis/common.lua @@ ./datastore/redis @@ if c and c ~= '' then return k .. '\t' .. (x or '0') .. '\t' .. c end @@ if c and c ~= '' then return k .. '\t' .. c end
+mongo touch ignores a new caveat @@ datastore/mongo/write.go @@ ./datastore/mongo @@ case exists && exp == u.Rel.Expiration && cav == u.Rel.Caveat: @@ case exists && exp == u.Rel.Expiration && cav == cav:
+mongo reads drop the caveat context @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ Caveat:     tuple.Caveat{Name: d.K, Context: d.KC}, @@ Caveat:     tuple.Caveat{Name: d.K},
+postgres doesn't add the caveat columns @@ datastore/postgres/postgres.go @@ ./datastore/postgres @@ ALTER TABLE relationships ADD COLUMN IF NOT EXISTS caveat_ctx TEXT NOT NULL DEFAULT ''; @@
+schema write doesn't retry a moved head @@ schemas.go @@ . @@ case errors.Is(err, datastore.ErrHeadMoved) && attempt < maxHeadRetries: @@ case errors.Is(err, datastore.ErrHeadMoved) && attempt < 0:
+schema write doesn't expect the head it read @@ schemas.go @@ . @@ w.IfHead = head @@ w.IfHead = 0
+orphan checks ignore the form @@ schemas.go @@ . @@ if c.Match != nil && !c.Match(rel) { @@ if false {
+narrow orphan checks become preconditions @@ schemas.go @@ . @@ if c.Match != nil {<NL><TAB><TAB><TAB><TAB><TAB>narrow = append(narrow, c) @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>narrow = append(narrow, c)
+orphan checks skip changed caveats @@ schemas.go @@ . @@ if nc != nil && prog != nil && params(nc) != params(c) { @@ if nc != nil && prog != nil && false {
+orphans count what has expired @@ schemas.go @@ . @@ r = datastore.Live(r, NowOf(ctx)) @@ _ = datastore.Live(r, NowOf(ctx))
+api sends a broad orphan filter @@ server/convert.go @@ ./server @@ if !o.Broad { @@ if true {
+memory ignores IfHead @@ datastore/memory/memory.go @@ ./datastore/memory @@ if req.IfHead != 0 && req.IfHead != s.head { @@ if false {
+sql ignores IfHead @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ if req.IfHead != 0 && head != req.IfHead { @@ if false {
+mongo ignores IfHead @@ datastore/mongo/write.go @@ ./datastore/mongo @@ if req.IfHead != 0 && head != req.IfHead { @@ if false {
+redis ignores IfHead @@ datastore/redis/schema.lua @@ ./datastore/redis @@ if req.ifh ~= 0 and req.ifh ~= h then return {'head', tostring(h)} end @@
+evaluation refuses names for other caveats @@ caveat/caveat.go @@ ./eval @@ if i < 0 && !strict {<NL><TAB><TAB><TAB>continue<NL><TAB><TAB>} @@ if i < 0 && !strict && false {<NL><TAB><TAB><TAB>continue<NL><TAB><TAB>}
+stored contexts take any name @@ caveat/caveat.go @@ ./server @@ _, err := p.convert(context, true) @@ _, err := p.convert(context, false)
+eval union drops a failure @@ eval/check.go @@ ./eval @@ acc.failed = firstFailure(acc.failed, o.failed) @@ _ = firstFailure(acc.failed, o.failed)
+eval intersection drops a failure @@ eval/check.go @@ ./eval @@ failed: firstFailure(a.failed, b.failed), dep: dep} @@ failed: nil, dep: dep}
+eval exclusion takes a failing sub as denied @@ eval/check.go @@ ./eval @@ case sub.unknown():<NL><TAB><TAB><TAB>// Taken away only if the caveat holds: unknown. @@ case sub.cond:<NL><TAB><TAB><TAB>// Taken away only if the caveat holds: unknown.
+eval answers that rest on a failure @@ eval/eval.go @@ ./eval @@ if err == nil && out.failed != nil { @@ if false {
+eval failure aborts @@ eval/check.go @@ ./eval @@ return outcome{failed: fmt.Errorf("%s: %w", r.Full(), err), dep: certain}, nil @@ return no, fmt.Errorf("%s: %w", r.Full(), err)
+eval failure keeps the first met @@ eval/check.go @@ ./eval @@ case b == nil || a.Error() <= b.Error(): @@ case b == nil:
+eval memo forgets a failure @@ eval/check.go @@ ./eval @@ failed: out.failed, exp: exp} @@ exp: exp}
+eval failure counts as denied @@ eval/check.go @@ ./eval @@ func (o outcome) denied() bool { return !o.ok && !o.cond && o.failed == nil } @@ func (o outcome) denied() bool { return !o.ok && !o.cond }
+solver takes a failure as false @@ eval/solve.go @@ ./eval @@ case v.failed != nil:<NL><TAB><TAB>return false, v.failed @@ case false:<NL><TAB><TAB>return false, v.failed
+solver memo takes a failure as known @@ eval/solve.go @@ ./eval @@ if v.failed != nil {<NL><TAB><TAB><TAB>return formula{}, v.failed @@ if false {<NL><TAB><TAB><TAB>return formula{}, v.failed
+client sends no caveat @@ client/convert.go @@ ./client @@ out.Caveat = caveatpb.Out(r.Caveat)<NL><TAB>return out<NL>} @@ _ = caveatpb.Out(r.Caveat)<NL><TAB>return out<NL>}
+client reads no caveat @@ client/convert.go @@ ./client @@ out.Caveat = caveatpb.In(r.GetCaveat()) @@ _ = caveatpb.In(r.GetCaveat())
+cli sends no caveat @@ cmd/tupl/client.go @@ ./cmd/tupl @@ out.Caveat = caveatpb.Out(r.Caveat)<NL><TAB>return out, nil @@ _ = caveatpb.Out(r.Caveat)<NL><TAB>return out, nil
+cli prints no caveat @@ cmd/tupl/client.go @@ ./cmd/tupl @@ out.Caveat = caveatpb.In(r.GetCaveat()) @@ _ = caveatpb.In(r.GetCaveat())
+api drops the stored context @@ internal/caveatpb/caveatpb.go @@ ./server ./client @@ out.Context, _ = structpb.NewStruct(m) @@ _, _ = structpb.NewStruct(m)

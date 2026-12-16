@@ -12,6 +12,28 @@ func Format(f *File) string {
 	if f.UseExpiration {
 		b.WriteString("use expiration\n\n")
 	}
+	for i, c := range f.Caveats {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		writeComments(&b, c.Comments, "")
+		params := make([]string, len(c.Params))
+		for j, p := range c.Params {
+			params[j] = p.Name + " " + p.Type.String()
+		}
+		b.WriteString("caveat " + c.Name + "(" + strings.Join(params, ", ") + ") {\n")
+		for _, line := range strings.Split(dedent(c.Expr), "\n") {
+			if strings.TrimSpace(line) == "" {
+				b.WriteString("\n")
+				continue
+			}
+			b.WriteString("\t" + line + "\n")
+		}
+		b.WriteString("}\n")
+	}
+	if len(f.Caveats) > 0 && len(f.Definitions) > 0 {
+		b.WriteString("\n")
+	}
 	for i, d := range f.Definitions {
 		if i > 0 {
 			b.WriteString("\n")
@@ -145,4 +167,28 @@ func writeTrailing(b *strings.Builder, cs []string) {
 	for _, c := range cs {
 		b.WriteString(" " + c)
 	}
+}
+
+// dedent removes the indentation that a trimmed multi-line expression's
+// later lines share, so that formatting is stable.
+func dedent(expr string) string {
+	lines := strings.Split(expr, "\n")
+	common := -1
+	for _, l := range lines[1:] {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		n := len(l) - len(strings.TrimLeft(l, " \t"))
+		if common < 0 || n < common {
+			common = n
+		}
+	}
+	for i := 1; i < len(lines) && common > 0; i++ {
+		if len(lines[i]) >= common {
+			lines[i] = lines[i][common:]
+		} else {
+			lines[i] = strings.TrimLeft(lines[i], " \t")
+		}
+	}
+	return strings.Join(lines, "\n")
 }

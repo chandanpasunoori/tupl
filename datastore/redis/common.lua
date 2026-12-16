@@ -2,9 +2,10 @@
 -- the hash tag keeps every key of a store on one node.
 --
 -- v:<key>                 the versions of a relationship:
---                         "created,deleted[,expires];..." where deleted 0
---                         means live, and expires, in microseconds, is left
---                         out for none
+--                         "created,deleted[,expires[,caveat]];..." where
+--                         deleted 0 means live, expires, in microseconds,
+--                         is left out for none (or '0' before a caveat),
+--                         and caveat is "name:context" in base64
 -- x                       live keys that expire, by expiration (zset)
 -- f:<type>:<id>#<rel>     relationship keys of one resource relation  (zset, lex)
 -- r:<type>:<id>           relationship keys of one subject           (zset, lex)
@@ -24,9 +25,9 @@ local function versions(key)
   if not s then return out end
   -- The expiration stays a string: Lua and cjson print numbers with 14
   -- significant digits, fewer than a microsecond time has.
-  for c, d, x in string.gmatch(s, '(%d+),(%d+),?(%d*)') do
+  for c, d, x, k in string.gmatch(s, '(%d+),(%d+),?(%d*),?([%w+/=]*)') do
     if x == '' then x = '0' end
-    out[#out + 1] = {tonumber(c), tonumber(d), x}
+    out[#out + 1] = {tonumber(c), tonumber(d), x, k}
   end
   return out
 end
@@ -39,7 +40,12 @@ local function setVersions(key, vs)
   local parts = {}
   for i, v in ipairs(vs) do
     parts[i] = string.format('%d,%d', v[1], v[2])
-    if v[3] and v[3] ~= '0' then parts[i] = parts[i] .. ',' .. v[3] end
+    local x, k = v[3] or '0', v[4] or ''
+    if k ~= '' then
+      parts[i] = parts[i] .. ',' .. x .. ',' .. k
+    elseif x ~= '0' then
+      parts[i] = parts[i] .. ',' .. x
+    end
   end
   redis.call('SET', P .. 'v:' .. key, table.concat(parts, ';'))
 end
@@ -60,8 +66,9 @@ local function visible(vs, r) return visibleAt(vs, r) ~= nil end
 local function expired(x, now) return x ~= '0' and tonumber(x) <= now end
 
 -- entry is a key as the scripts return it: with its expiration after a tab
--- when it has one.
-local function entry(k, x)
+-- when it has one, and its caveat after another when it has one.
+local function entry(k, x, c)
+  if c and c ~= '' then return k .. '\t' .. (x or '0') .. '\t' .. c end
   if x and x ~= '0' then return k .. '\t' .. x end
   return k
 end

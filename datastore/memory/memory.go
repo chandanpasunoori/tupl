@@ -65,6 +65,7 @@ type entry struct {
 type interval struct {
 	from, to datastore.Revision
 	exp      tuple.Expiration
+	cav      tuple.Caveat
 }
 
 type deadInterval struct {
@@ -119,7 +120,8 @@ func (e *entry) live() bool {
 // live entry.
 func (e *entry) current() tuple.Relationship {
 	r := e.rel
-	r.Expiration = e.versions[len(e.versions)-1].exp
+	v := e.versions[len(e.versions)-1]
+	r.Expiration, r.Caveat = v.exp, v.cav
 	return r
 }
 
@@ -191,7 +193,7 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 			e := r.s.entries[k]
 			v, _ := e.at(r.rev)
 			rels[i] = e.rel
-			rels[i].Expiration = v.exp
+			rels[i].Expiration, rels[i].Caveat = v.exp, v.cav
 		}
 		r.s.mu.RUnlock()
 		for _, rel := range rels {
@@ -357,7 +359,7 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 		exists := e != nil && e.unexpired(now)
 		switch u.Op {
 		case datastore.Touch:
-			if !exists || e.current().Expiration != u.Rel.Expiration {
+			if !exists || e.current().Expiration != u.Rel.Expiration || e.current().Caveat != u.Rel.Caveat {
 				replace(e, k)
 				ov.created = append(ov.created, u.Rel)
 			}
@@ -491,6 +493,9 @@ func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (dat
 	if cur := s.schemaRev(); req.IfSchema != cur {
 		return 0, fmt.Errorf("%w: schema write expects revision %d, current is %d", datastore.ErrSchemaChanged, req.IfSchema, cur)
 	}
+	if req.IfHead != 0 && req.IfHead != s.head {
+		return 0, fmt.Errorf("%w: schema write expects head %d, current is %d", datastore.ErrHeadMoved, req.IfHead, s.head)
+	}
 	if err := s.checkConditions(req.Preconditions, false, nil, time.Now()); err != nil {
 		return 0, err
 	}
@@ -514,12 +519,12 @@ func (s *Store) commit(created, deleted []tuple.Relationship, schema *string) da
 		e := s.entries[k]
 		if e == nil {
 			key := r
-			key.Expiration = 0
+			key.Expiration, key.Caveat = 0, tuple.Caveat{}
 			e = &entry{rel: key}
 			s.entries[k] = e
 			s.index(k, key)
 		}
-		e.versions = append(e.versions, interval{from: rev, to: live, exp: r.Expiration})
+		e.versions = append(e.versions, interval{from: rev, to: live, exp: r.Expiration, cav: r.Caveat})
 	}
 	if schema != nil {
 		s.schemas = append(s.schemas, datastore.StoredSchema{Text: *schema, Revision: rev})

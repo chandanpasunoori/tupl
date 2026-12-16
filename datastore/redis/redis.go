@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -250,6 +251,8 @@ func reply(res any, pre, post []datastore.Precondition) ([]any, error) {
 		return vals[1:], nil
 	case "schema":
 		return nil, fmt.Errorf("%w: the current schema is from revision %s", datastore.ErrSchemaChanged, str(1))
+	case "head":
+		return nil, fmt.Errorf("%w: the head is revision %s", datastore.ErrHeadMoved, str(1))
 	case "exists":
 		return nil, fmt.Errorf("%w: %s", datastore.ErrAlreadyExists, str(1))
 	case "condition":
@@ -283,11 +286,13 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 		return 0, err
 	}
 	// Expirations and now go as strings of microseconds: cjson would print
-	// a number this long with fewer digits.
+	// a number this long with fewer digits. A caveat goes as versions keep
+	// it.
 	type update struct {
 		Op int    `json:"op"`
 		K  string `json:"k"`
 		X  string `json:"x"`
+		C  string `json:"c"`
 	}
 	body := struct {
 		IfSchema uint64          `json:"ifs"`
@@ -297,7 +302,7 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 		Updates  []update        `json:"ups"`
 	}{IfSchema: uint64(req.IfSchema), Pre: conditions(req.Preconditions), Post: conditions(req.Postconditions), Now: micros(req.At()), Updates: []update{}}
 	for _, u := range req.Updates {
-		body.Updates = append(body.Updates, update{Op: int(u.Op), K: u.Rel.String(), X: strconv.FormatInt(int64(u.Rel.Expiration), 10)})
+		body.Updates = append(body.Updates, update{Op: int(u.Op), K: u.Rel.String(), X: strconv.FormatInt(int64(u.Rel.Expiration), 10), C: caveatCode(u.Rel.Caveat)})
 	}
 	res, err := writeScript.Run(ctx, s.client, s.keys, jsonString(body), s.testNow()).Result()
 	if err != nil {
@@ -366,7 +371,8 @@ func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (dat
 		IfSchema uint64          `json:"ifs"`
 		Pre      []conditionJSON `json:"pre"`
 		Now      string          `json:"now"`
-	}{req.Text, uint64(req.IfSchema), conditions(req.Preconditions), micros(time.Now())}
+		IfHead   uint64          `json:"ifh"`
+	}{req.Text, uint64(req.IfSchema), conditions(req.Preconditions), micros(time.Now()), uint64(req.IfHead)}
 	res, err := schemaScript.Run(ctx, s.client, s.keys, jsonString(body), s.testNow()).Result()
 	if err != nil {
 		return 0, err
@@ -606,19 +612,38 @@ func (s *Store) DeleteExpired(ctx context.Context, before time.Time, limit int) 
 // micros writes t as the scripts take it: microseconds, as a string.
 func micros(t time.Time) string { return strconv.FormatInt(t.UnixMicro(), 10) }
 
+// caveatCode is a caveat as versions keep it: "name:context" in base64, so
+// it holds none of the characters that separate versions; empty for none.
+func caveatCode(c tuple.Caveat) string {
+	if c.Name == "" {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString([]byte(c.Name + ":" + c.Context))
+}
+
 // relOf parses a key as the scripts return it: with its expiration in
-// microseconds after a tab when it has one.
+// microseconds after a tab when it has one, and its caveat after another
+// when it has one ("0" then standing for no expiration).
 func relOf(s string) (tuple.Relationship, error) {
-	k, x, ok := strings.Cut(s, "\t")
+	k, rest, ok := strings.Cut(s, "\t")
 	r, err := tuple.Parse(k)
 	if err != nil || !ok {
 		return r, err
 	}
+	x, code, hasCaveat := strings.Cut(rest, "\t")
 	n, err := strconv.ParseInt(x, 10, 64)
-	if err != nil || n <= 0 {
+	if err != nil || n < 0 || (n == 0 && !hasCaveat) {
 		return tuple.Relationship{}, fmt.Errorf("redis: bad expiration %q on %s", x, k)
 	}
 	r.Expiration = tuple.Expiration(n)
+	if hasCaveat {
+		b, err := base64.StdEncoding.DecodeString(code)
+		name, ctx, found := strings.Cut(string(b), ":")
+		if err != nil || !found || name == "" {
+			return tuple.Relationship{}, fmt.Errorf("redis: bad caveat %q on %s", code, k)
+		}
+		r.Caveat = tuple.Caveat{Name: name, Context: ctx}
+	}
 	return r, nil
 }
 

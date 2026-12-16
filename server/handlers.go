@@ -47,46 +47,54 @@ func (p *permissions) Check(ctx context.Context, req *connect.Request[tuplv1.Che
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	er := eval.Request{Resource: objectIn(m.GetResource()), Permission: m.GetPermission(), Subject: subjectIn(m.GetSubject())}
-	allowed, exp, cached, err := s.check(ctx, rev, er, m.GetExplain())
+	cctx, err := contextIn(m.GetContext())
+	if err != nil {
+		return nil, s.toConnect(ctx, err)
+	}
+	er := eval.Request{Resource: objectIn(m.GetResource()), Permission: m.GetPermission(), Subject: subjectIn(m.GetSubject()), Context: cctx}
+	d, exp, cached, err := s.check(ctx, rev, er, m.GetExplain())
+	allowed := d.Result == eval.Allowed
 	s.observe(ctx, start, rev, er, allowed, cached, err, m.LegacyAllowed)
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
 	return connect.NewResponse(&tuplv1.CheckResponse{
-		Result: resultOut(allowed), Allowed: allowed, CheckedAt: s.tokens.encode(rev), Explanation: explanationOut(exp),
+		Result: decisionOut(d), Allowed: allowed, CheckedAt: s.tokens.encode(rev), Explanation: explanationOut(exp), MissingContext: d.Missing,
 	}), nil
 }
 
-// check answers one request at rev, from the cache when it can.
-func (s *Server) check(ctx context.Context, rev datastore.Revision, er eval.Request, explain bool) (allowed bool, exp *eval.Explanation, cached bool, err error) {
+// check answers one request at rev, from the cache when it can. The cache
+// keeps only answers that read no caveat: those hold whatever the request's
+// context, so its key leaves the context out.
+func (s *Server) check(ctx context.Context, rev datastore.Revision, er eval.Request, explain bool) (d eval.Decision, exp *eval.Explanation, cached bool, err error) {
 	key, now := er.String(), tupl.NowOf(ctx)
 	if !explain {
 		if a, ok := s.cache.get(rev, key, now); ok {
 			s.metrics.cacheRequests.WithLabelValues("hit").Inc()
-			return a, nil, true, nil
+			if a {
+				return eval.Decision{Result: eval.Allowed}, nil, true, nil
+			}
+			return eval.Decision{Result: eval.Denied}, nil, true, nil
 		}
 		s.metrics.cacheRequests.WithLabelValues("miss").Inc()
 	}
 	snap, err := s.engine.At(ctx, rev)
 	if err != nil {
-		return false, nil, false, err
+		return eval.Decision{Result: eval.Denied}, nil, false, err
 	}
 	ev := snap.EvaluatorAt(now)
-	var res eval.Result
 	if explain {
-		res, exp, err = ev.Explain(ctx, er)
+		d, exp, err = ev.ExplainDecision(ctx, er)
 	} else {
-		res, err = ev.Check(ctx, er)
+		d, err = ev.Decide(ctx, er)
 	}
 	if err != nil {
-		return false, nil, false, err
+		return eval.Decision{Result: eval.Denied}, nil, false, err
 	}
-	allowed = res == eval.Allowed
-	if !explain {
-		s.cache.put(rev, key, allowed, now, ev.Until())
+	if !explain && !ev.TouchedCaveat() {
+		s.cache.put(rev, key, d.Result == eval.Allowed, now, ev.Until())
 	}
-	return allowed, exp, false, nil
+	return d, exp, false, nil
 }
 
 // observe records a check in the metrics and the decision log. When the
@@ -171,10 +179,19 @@ func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[tuplv1
 	resp := &tuplv1.BulkCheckResponse{CheckedAt: s.tokens.encode(rev)}
 	for _, it := range m.GetItems() {
 		start := time.Now()
-		er := eval.Request{Resource: objectIn(it.GetResource()), Permission: it.GetPermission(), Subject: subjectIn(it.GetSubject())}
-		allowed, _, cached, err := s.check(ctx, rev, er, false)
+		cctx, err := contextIn(it.GetContext())
+		er := eval.Request{Resource: objectIn(it.GetResource()), Permission: it.GetPermission(), Subject: subjectIn(it.GetSubject()), Context: cctx}
+		var d eval.Decision
+		cached := false
+		if err == nil {
+			d, _, cached, err = s.check(ctx, rev, er, false)
+		}
+		allowed := d.Result == eval.Allowed && err == nil
 		s.observe(ctx, start, rev, er, allowed, cached, err, it.LegacyAllowed)
-		r := &tuplv1.BulkCheckResult{Result: resultOut(allowed && err == nil), Allowed: allowed && err == nil}
+		r := &tuplv1.BulkCheckResult{Result: resultOut(allowed), Allowed: allowed}
+		if err == nil {
+			r.Result, r.MissingContext = decisionOut(d), d.Missing
+		}
 		if err != nil {
 			var ce *connect.Error
 			if !errors.As(s.toConnect(ctx, err), &ce) {
@@ -234,7 +251,11 @@ func (p *permissions) LookupResources(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	ids, next, err := snap.EvaluatorAt(tupl.NowOf(ctx)).LookupResources(ctx, m.GetResourceType(), m.GetPermission(), subjectIn(m.GetSubject()), after, limit)
+	cctx, err := contextIn(m.GetContext())
+	if err != nil {
+		return nil, s.toConnect(ctx, err)
+	}
+	ids, next, err := snap.EvaluatorFor(tupl.NowOf(ctx), cctx).LookupResources(ctx, m.GetResourceType(), m.GetPermission(), subjectIn(m.GetSubject()), after, limit)
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
@@ -255,7 +276,11 @@ func (p *permissions) LookupSubjects(ctx context.Context, req *connect.Request[t
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	ev := snap.EvaluatorAt(tupl.NowOf(ctx))
+	cctx, err := contextIn(m.GetContext())
+	if err != nil {
+		return nil, s.toConnect(ctx, err)
+	}
+	ev := snap.EvaluatorFor(tupl.NowOf(ctx), cctx)
 	res := objectIn(m.GetResource())
 	ids, next, err := ev.LookupSubjects(ctx, res, m.GetPermission(), m.GetSubjectType(), after, limit)
 	if err != nil {

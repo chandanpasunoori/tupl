@@ -3,6 +3,7 @@ package schema
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/chandanpasunoori/tupl/tuple"
 )
@@ -191,7 +192,11 @@ func (p *parser) file() (*File, error) {
 			}
 			f.Definitions = append(f.Definitions, d)
 		case p.isKeyword("caveat"):
-			return nil, errAt(t, "caveats are not supported yet")
+			c, err := p.caveat()
+			if err != nil {
+				return nil, err
+			}
+			f.Caveats = append(f.Caveats, c)
 		case p.isKeyword("use"):
 			p.next()
 			n := p.cur()
@@ -332,16 +337,33 @@ func (p *parser) typeRef() (*TypeRef, error) {
 		ref.Relation = rel.text
 	}
 	if p.isKeyword("with") {
-		w := p.next()
-		n := p.cur()
-		if n.kind != tIdent || n.text != "expiration" {
-			return nil, errAt(w, "caveats (with ...) are not supported yet")
-		}
 		p.next()
-		if p.isKeyword("and") || (p.cur().kind == tIdent && p.cur().text == "and") {
-			return nil, errAt(p.cur(), "caveats (with expiration and ...) are not supported yet")
+		// "with" names a caveat, expiration, or both joined by "and", in
+		// either order.
+		for {
+			n := p.cur()
+			if n.kind != tIdent {
+				return nil, errAt(n, "expected a caveat name or expiration after %q, found %s", "with", describe(n))
+			}
+			switch {
+			case n.text == "expiration" && !ref.Expiration:
+				ref.Expiration = true
+			case n.text == "expiration":
+				return nil, errAt(n, "expiration is given twice")
+			case ref.Caveat != "":
+				return nil, errAt(n, "%s and %s: a type takes at most one caveat", ref.Caveat, n.text)
+			default:
+				if err := tuple.ValidateType(n.text); err != nil {
+					return nil, errAt(n, "caveat %v", err)
+				}
+				ref.Caveat = n.text
+			}
+			p.next()
+			if c := p.cur(); c.kind != tIdent || c.text != "and" {
+				break
+			}
+			p.next()
 		}
-		ref.Expiration = true
 	}
 	return ref, nil
 }
@@ -522,4 +544,97 @@ func (p *parser) arrow() (Expr, error) {
 		return nil, errAt(t, "expected an expression, found %q", t.text)
 	}
 	return nil, errAt(t, "expected a relation, permission, nil or \"(\", found %s", describe(t))
+}
+
+// MaxCaveatExprBytes bounds a caveat's CEL expression.
+const MaxCaveatExprBytes = 4096
+
+// caveat parses caveat name(param type, ...) { expression }.
+func (p *parser) caveat() (*Caveat, error) {
+	kw := p.cur()
+	c := &Caveat{Pos: kw.pos}
+	c.Comments = p.leading(kw.off, p.lastLine, kw.pos.Line, true)
+	p.next()
+	name, err := p.expectType()
+	if err != nil {
+		return nil, err
+	}
+	c.Name = name.text
+	if _, err := p.expectPunct("("); err != nil {
+		return nil, err
+	}
+	for !p.isPunct(")") {
+		if len(c.Params) > 0 {
+			if _, err := p.expectPunct(","); err != nil {
+				return nil, err
+			}
+		}
+		pn, err := p.expectName("a parameter name")
+		if err != nil {
+			return nil, err
+		}
+		pt, err := p.paramType()
+		if err != nil {
+			return nil, err
+		}
+		c.Params = append(c.Params, &Param{Name: pn.text, Type: pt, Pos: pn.pos})
+	}
+	p.next()
+	if _, err := p.expectPunct("{"); err != nil {
+		return nil, err
+	}
+	body := p.cur()
+	if body.kind != tCEL {
+		return nil, errAt(body, "expected the caveat's CEL expression, found %s", describe(body))
+	}
+	p.next()
+	if _, err := p.expectPunct("}"); err != nil {
+		return nil, err
+	}
+	c.Expr = strings.TrimSpace(body.text)
+	if len(c.Expr) > MaxCaveatExprBytes {
+		return nil, errAt(body, "caveat %s's expression has %d bytes; the limit is %d", c.Name, len(c.Expr), MaxCaveatExprBytes)
+	}
+	if c.Expr == "" {
+		return nil, errAt(body, "caveat %s has no expression", c.Name)
+	}
+	// Point at the expression's first character, past leading space.
+	c.ExprPos = body.pos
+	for _, ch := range body.text[:len(body.text)-len(strings.TrimLeft(body.text, " \t\r\n"))] {
+		if ch == '\n' {
+			c.ExprPos.Line++
+			c.ExprPos.Col = 1
+		} else {
+			c.ExprPos.Col++
+		}
+	}
+	return c, nil
+}
+
+// paramType parses a type: a name, or list<T> or map<T>.
+func (p *parser) paramType() (*ParamType, error) {
+	n := p.cur()
+	if n.kind != tIdent {
+		return nil, errAt(n, "expected a parameter type, found %s", describe(n))
+	}
+	p.next()
+	t := &ParamType{Name: n.text}
+	if p.isPunct("<") {
+		p.next()
+		for {
+			a, err := p.paramType()
+			if err != nil {
+				return nil, err
+			}
+			t.Args = append(t.Args, a)
+			if !p.isPunct(",") {
+				break
+			}
+			p.next()
+		}
+		if _, err := p.expectPunct(">"); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
 }

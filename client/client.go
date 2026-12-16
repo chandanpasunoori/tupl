@@ -492,7 +492,7 @@ func (c *Client) WriteSchema(ctx context.Context, text string, opts ...tupl.Sche
 	}
 	res := &tupl.SchemaResult{Token: tupl.Token(resp.Msg.GetWrittenAt()), Warnings: resp.Msg.GetWarnings()}
 	for _, g := range resp.Msg.GetOrphans() {
-		o := tupl.Orphans{Reason: g.GetReason(), Filter: filterIn(g.GetFilter()), Count: int(g.GetCount())}
+		o := tupl.Orphans{Reason: g.GetReason(), Filter: filterIn(g.GetFilter()), Broad: g.GetFilter() == nil, Count: int(g.GetCount())}
 		for _, r := range g.GetSample() {
 			o.Sample = append(o.Sample, relationshipIn(r))
 		}

@@ -14,13 +14,13 @@ local k = exactKey(f)
 local last, ended
 if k then
   local v = k > ARGV[3] and visibleAt(versions(k), rev)
-  if v then found[1] = entry(k, v[3]) end
+  if v then found[1] = entry(k, v[3], v[4]) end
   last, ended = k, true
 else
   last, ended = scan(f, ARGV[3], budget, function(key)
     if matches(f, key) then
       local v = visibleAt(versions(key), rev)
-      if v then found[#found + 1] = entry(key, v[3]) end
+      if v then found[#found + 1] = entry(key, v[3], v[4]) end
     end
     return #found >= n
   end)

@@ -336,7 +336,13 @@ func TestKeepAnOwner(t *testing.T) {
 	}
 }
 
-const orphanBase = `definition user {}
+const orphanBase = `use expiration
+
+caveat on_net(user_ip ipaddress, cidr string) {
+	user_ip.in_cidr(cidr)
+}
+
+definition user {}
 definition service {}
 definition team {
 	relation member: user
@@ -347,6 +353,7 @@ definition doc {
 	relation viewer: user | user:* | team#member | team#manage
 	relation banned: user
 	relation editor: user | service
+	relation reader: user | user with on_net | user with expiration
 	permission view = viewer - banned
 }
 definition gone {
@@ -365,35 +372,59 @@ func TestSchemaOrphans(t *testing.T) {
 		}
 		return out
 	}
+	readers := []string{`doc:1#reader@user:a`, `doc:1#reader@user:b[on_net:{"cidr":"10.0.0.0/8"}]`, `doc:1#reader@user:c[expiration:2099-01-01T00:00:00Z]`}
 	cases := []struct {
 		name    string
 		next    string
 		stored  []string
 		reasons []string // one orphan group each, with every stored tuple in it
 		denied  string   // a check the orphans must no longer grant
+		// stranded, when set, is every relationship the groups hold, and
+		// none other: the stored ones of other forms stay allowed.
+		stranded []string
 	}{
 		{"removed type as resource", edit("definition gone {\n\trelation x: user\n}\n", ""),
-			[]string{"gone:1#x@user:a"}, []string{`type "gone" removed`}, ""},
+			[]string{"gone:1#x@user:a"}, []string{`type "gone" removed`}, "", nil},
 		{"removed type as subject", edit("definition service {}\n", "", "relation editor: user | service", "relation editor: user"),
-			[]string{"doc:1#editor@service:s"}, []string{"doc#editor no longer allows service", `type "service" removed but used as a subject`}, ""},
+			[]string{"doc:1#editor@service:s"}, []string{"doc#editor no longer allows service", `type "service" removed but used as a subject`}, "", nil},
 		{"removed relation", edit("\trelation banned: user\n", "", "viewer - banned", "viewer"),
-			[]string{"doc:1#banned@user:a"}, []string{"relation doc#banned removed"}, ""},
+			[]string{"doc:1#banned@user:a"}, []string{"relation doc#banned removed"}, "", nil},
 		{"relation became a permission", edit("\trelation banned: user\n", "\tpermission banned = editor\n"),
-			[]string{"doc:1#banned@user:a"}, []string{"relation doc#banned is now a permission"}, ""},
+			[]string{"doc:1#banned@user:a"}, []string{"relation doc#banned is now a permission"}, "", nil},
 		{"removed member used as a subject set", edit("\tpermission manage = admin\n", "", " | team#manage", ""),
-			[]string{"doc:1#viewer@team:t#manage", "team:t#admin@user:a"}, []string{"doc#viewer no longer allows team#manage", "team#manage removed but used as a subject set"}, "doc:1#view@user:a"},
+			[]string{"doc:1#viewer@team:t#manage", "team:t#admin@user:a"}, []string{"doc#viewer no longer allows team#manage", "team#manage removed but used as a subject set"}, "doc:1#view@user:a", nil},
 		{"plain type removed", edit("relation viewer: user | user:*", "relation viewer: user:*"),
-			[]string{"doc:1#viewer@user:a"}, []string{"doc#viewer no longer allows user"}, "doc:1#view@user:a"},
+			[]string{"doc:1#viewer@user:a"}, []string{"doc#viewer no longer allows user"}, "doc:1#view@user:a", nil},
 		{"plain type removed, only the wildcard stored", edit("relation viewer: user | user:*", "relation viewer: user:*"),
-			[]string{"doc:1#viewer@user:*"}, nil, ""},
+			[]string{"doc:1#viewer@user:*"}, nil, "", nil},
 		{"wildcard removed", edit("relation viewer: user | user:*", "relation viewer: user"),
-			[]string{"doc:1#viewer@user:*"}, []string{"doc#viewer no longer allows user:*"}, "doc:1#view@user:a"},
+			[]string{"doc:1#viewer@user:*"}, []string{"doc#viewer no longer allows user:*"}, "doc:1#view@user:a", nil},
 		{"wildcard removed, only plain users stored", edit("relation viewer: user | user:*", "relation viewer: user"),
-			[]string{"doc:1#viewer@user:a"}, nil, ""},
+			[]string{"doc:1#viewer@user:a"}, nil, "", nil},
 		{"subject set changed", edit("team#member | team#manage", "team#admin | team#manage"),
-			[]string{"doc:1#viewer@team:t#member", "team:t#member@user:a"}, []string{"doc#viewer no longer allows team#member"}, "doc:1#view@user:a"},
+			[]string{"doc:1#viewer@team:t#member", "team:t#member@user:a"}, []string{"doc#viewer no longer allows team#member"}, "doc:1#view@user:a", nil},
 		{"harmless change", edit("relation editor: user | service", "relation editor: user | service | team#member"),
-			[]string{"doc:1#editor@service:s", "gone:1#x@user:a"}, nil, ""},
+			[]string{"doc:1#editor@service:s", "gone:1#x@user:a"}, nil, "", nil},
+		// One form of a subject removed, others kept: only that form is
+		// stranded, and the filter, broader, isn't one to delete with.
+		{"caveated form removed", edit("relation reader: user | user with on_net | user with expiration", "relation reader: user | user with expiration"),
+			readers, []string{"doc#reader no longer allows user with on_net"}, "", []string{readers[1]}},
+		{"caveated form removed, only plain ones stored", edit("relation reader: user | user with on_net | user with expiration", "relation reader: user | user with expiration"),
+			readers[:1], nil, "", nil},
+		{"expiring form removed", edit("relation reader: user | user with on_net | user with expiration", "relation reader: user | user with on_net"),
+			readers, []string{"doc#reader no longer allows user with expiration"}, "", []string{readers[2]}},
+		{"plain form removed", edit("relation reader: user | user with on_net | user with expiration", "relation reader: user with on_net | user with expiration"),
+			readers, []string{"doc#reader no longer allows user"}, "", []string{readers[0]}},
+		{"every form removed", edit("relation reader: user | user with on_net | user with expiration", "relation reader: team#member"),
+			readers, []string{"doc#reader no longer allows user, user with on_net, user with expiration"}, "", readers},
+		// A caveat's parameters changed: what was stored with it that the
+		// new ones don't fit is stranded; a stored context that still fits,
+		// or none, isn't.
+		{"caveat parameters changed", edit("caveat on_net(user_ip ipaddress, cidr string) {\n\tuser_ip.in_cidr(cidr)",
+			"caveat on_net(user_ip ipaddress, cidrs list<string>) {\n\tcidrs.exists(c, user_ip.in_cidr(c))"),
+			append(slices.Clone(readers), `doc:2#reader@user:d[on_net]`, `doc:3#reader@user:e[on_net:{"user_ip":"10.0.0.1"}]`),
+			[]string{"caveat on_net changed, and stored contexts of doc#reader's user with on_net no longer fit it"}, "", []string{readers[1]}},
+		{"caveat expression changed", edit("user_ip.in_cidr(cidr)", "!user_ip.in_cidr(cidr)"), readers, nil, "", nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -417,8 +448,11 @@ func TestSchemaOrphans(t *testing.T) {
 			}
 			checkGroups := func(groups []tupl.Orphans) {
 				t.Helper()
-				var got []string
+				var got, held []string
 				for _, g := range groups {
+					for _, r := range g.Sample {
+						held = append(held, r.Full())
+					}
 					got = append(got, g.Reason)
 					if g.Count != len(g.Sample) || g.Count == 0 {
 						t.Errorf("%s: count %d, sample %v", g.Reason, g.Count, g.Sample)
@@ -433,6 +467,12 @@ func TestSchemaOrphans(t *testing.T) {
 				want := slices.Sorted(slices.Values(c.reasons))
 				if !slices.Equal(got, want) {
 					t.Fatalf("orphan groups %q, want %q", got, want)
+				}
+				if c.stranded != nil {
+					slices.Sort(held)
+					if want := slices.Sorted(slices.Values(c.stranded)); !slices.Equal(held, want) {
+						t.Fatalf("stranded %q, want %q", held, want)
+					}
 				}
 			}
 

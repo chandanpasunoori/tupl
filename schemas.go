@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/chandanpasunoori/tupl/datastore"
@@ -26,7 +27,12 @@ type SchemaResult struct {
 // Orphans is one kind of relationship a schema change strands.
 type Orphans struct {
 	Reason string
+	// Filter selects them, unless Broad: then it also selects relationships
+	// the change leaves allowed, which differ from these only in their
+	// expiration or caveat, so it isn't one to delete them with. The API
+	// leaves a broad filter out.
 	Filter Filter
+	Broad  bool
 	Count  int
 	Sample []Relationship // the first few, in key order
 }
@@ -121,13 +127,36 @@ func (z *Engine) WriteSchema(ctx context.Context, text string, opts ...SchemaOpt
 		}
 		w := datastore.SchemaWrite{Text: text, IfSchema: stored.Revision}
 		if !o.Force {
+			// An exact check is a precondition, checked in the write. One
+			// that narrows its filter is checked here, at head, and the
+			// write then expects head unmoved.
+			var narrow []OrphanCheck
 			for _, c := range checks {
+				if c.Match != nil {
+					narrow = append(narrow, c)
+					continue
+				}
 				w.Preconditions = append(w.Preconditions, datastore.Precondition{Filter: c.Filter, Must: datastore.NoMatch})
+			}
+			if len(narrow) > 0 {
+				found, err := findOrphans(ctx, r, narrow)
+				if err != nil {
+					return nil, err
+				}
+				if len(found) > 0 {
+					if found, err = findOrphans(ctx, r, checks); err != nil {
+						return nil, err
+					}
+					return nil, &OrphanError{Orphans: found}
+				}
+				w.IfHead = head
 			}
 		}
 		rev, err := z.ds.WriteSchema(ctx, w)
 		switch {
 		case errors.Is(err, datastore.ErrSchemaChanged) && attempt == 0:
+			continue
+		case errors.Is(err, datastore.ErrHeadMoved) && attempt < maxHeadRetries:
 			continue
 		case errors.Is(err, datastore.ErrPrecondition):
 			head, herr := z.ds.Head(ctx)
@@ -150,18 +179,25 @@ func (z *Engine) WriteSchema(ctx context.Context, text string, opts ...SchemaOpt
 	}
 }
 
-// OrphanCheck is a filter for one kind of relationship a schema change
-// strands.
+// maxHeadRetries is how many times a schema write that checked its orphans
+// by reading starts again when a write lands between the read and it.
+const maxHeadRetries = 5
+
+// OrphanCheck finds one kind of relationship a schema change strands: those
+// Filter selects, and of them, when Match is set, those it accepts.
 type OrphanCheck struct {
 	Filter Filter
+	Match  func(Relationship) bool
 	Reason string
 }
 
-// OrphanChecks returns the filters for every kind of stored relationship the
+// OrphanChecks returns the checks for every kind of stored relationship the
 // change from prev to next would strand: a removed type, as resource or
 // subject; a removed relation, or one that became a permission; a removed
-// member still used as a subject set; and an allowed subject type, wildcard
-// or subject set that a relation no longer lists.
+// member still used as a subject set; a form of subject (a type, wildcard
+// or subject set, with or without an expiration or a caveat) that a
+// relation no longer lists; and a stored caveat context that its caveat's
+// new parameters no longer fit.
 func OrphanChecks(prev, next *schema.Schema) []OrphanCheck {
 	if prev == nil {
 		return nil
@@ -170,6 +206,10 @@ func OrphanChecks(prev, next *schema.Schema) []OrphanCheck {
 	add := func(f Filter, format string, args ...any) {
 		out = append(out, OrphanCheck{Filter: f, Reason: fmt.Sprintf(format, args...)})
 	}
+	addMatch := func(f Filter, match func(Relationship) bool, format string, args ...any) {
+		out = append(out, OrphanCheck{Filter: f, Match: match, Reason: fmt.Sprintf(format, args...)})
+	}
+	changed := changedCaveats(prev, next)
 	for _, d := range prev.File.Definitions {
 		if next.Definition(d.Name) == nil {
 			add(Filter{ResourceType: d.Name}, "type %q removed", d.Name)
@@ -192,20 +232,27 @@ func OrphanChecks(prev, next *schema.Schema) []OrphanCheck {
 				add(Filter{ResourceType: d.Name, Relation: m.Name}, "relation %s#%s is now a permission", d.Name, m.Name)
 				continue
 			}
+			done := map[string]bool{}
 			for _, t := range m.Types {
-				if listed(nm, t) {
-					continue
-				}
-				sf := &datastore.SubjectFilter{Type: t.Type}
+				f := Filter{ResourceType: d.Name, Relation: m.Name, Subject: shapeFilter(t)}
 				switch {
-				case t.Wildcard:
-					sf.ID = "*"
-				case t.Relation != "":
-					sf.Relation = new(t.Relation)
+				case listed(nm, t):
+					// Still allowed; but a changed caveat may not fit what
+					// was stored with it.
+					if prog := changed[t.Caveat]; prog != nil {
+						addMatch(f, func(r Relationship) bool { return sameForm(r, t) && !fits(prog, r) },
+							"caveat %s changed, and stored contexts of %s#%s's %s no longer fit it", t.Caveat, d.Name, m.Name, t)
+					}
+				case !anyForm(nm, t):
+					// No form of this subject is left: the filter is exact,
+					// for every form at once.
+					if key := shape(t); !done[key] {
+						done[key] = true
+						add(f, "%s#%s no longer allows %s", d.Name, m.Name, formsOf(m, t))
+					}
 				default:
-					sf.Relation, sf.NonWildcard = new(""), true
+					addMatch(f, func(r Relationship) bool { return sameForm(r, t) }, "%s#%s no longer allows %s", d.Name, m.Name, t)
 				}
-				add(Filter{ResourceType: d.Name, Relation: m.Name, Subject: sf}, "%s#%s no longer allows %s", d.Name, m.Name, t)
 			}
 		}
 	}
@@ -221,13 +268,87 @@ func listed(m *schema.Member, t *schema.TypeRef) bool {
 	return false
 }
 
+// shape is t without its expiration and caveat: the subjects it allows.
+func shape(t *schema.TypeRef) string {
+	return (&schema.TypeRef{Type: t.Type, Relation: t.Relation, Wildcard: t.Wildcard}).String()
+}
+
+// shapeFilter selects the subjects of t's shape.
+func shapeFilter(t *schema.TypeRef) *datastore.SubjectFilter {
+	sf := &datastore.SubjectFilter{Type: t.Type}
+	switch {
+	case t.Wildcard:
+		sf.ID = "*"
+	case t.Relation != "":
+		sf.Relation = new(t.Relation)
+	default:
+		sf.Relation, sf.NonWildcard = new(""), true
+	}
+	return sf
+}
+
+// anyForm reports whether m lists t's shape in any form.
+func anyForm(m *schema.Member, t *schema.TypeRef) bool {
+	return slices.ContainsFunc(m.Types, func(n *schema.TypeRef) bool { return shape(n) == shape(t) })
+}
+
+// formsOf lists the forms of t's shape that m lists.
+func formsOf(m *schema.Member, t *schema.TypeRef) string {
+	var forms []string
+	for _, n := range m.Types {
+		if shape(n) == shape(t) {
+			forms = append(forms, n.String())
+		}
+	}
+	return strings.Join(forms, ", ")
+}
+
+// sameForm reports whether r, of t's shape, has t's form: an expiration if
+// and only if t lists one, and t's caveat.
+func sameForm(r Relationship, t *schema.TypeRef) bool {
+	return (r.Expiration != 0) == t.Expiration && r.Caveat.Name == t.Caveat
+}
+
+// changedCaveats returns next's program for each caveat in both schemas
+// whose parameters differ.
+func changedCaveats(prev, next *schema.Schema) map[string]schema.CaveatProgram {
+	out := map[string]schema.CaveatProgram{}
+	for _, c := range prev.File.Caveats {
+		nc, prog := next.Caveat(c.Name)
+		if nc != nil && prog != nil && params(nc) != params(c) {
+			out[c.Name] = prog
+		}
+	}
+	return out
+}
+
+func params(c *schema.Caveat) string {
+	parts := make([]string, len(c.Params))
+	for i, p := range c.Params {
+		parts[i] = p.Name + " " + p.Type.String()
+	}
+	return strings.Join(parts, ", ")
+}
+
+// fits reports whether r's stored context fits prog's parameters.
+func fits(prog schema.CaveatProgram, r Relationship) bool {
+	m, err := r.Caveat.ContextMap()
+	return err == nil && prog.CheckContext(m) == nil
+}
+
+// findOrphans runs checks on r, leaving out what has expired, as the
+// stores' preconditions do.
 func findOrphans(ctx context.Context, r datastore.Reader, checks []OrphanCheck) ([]Orphans, error) {
+	r = datastore.Live(r, NowOf(ctx))
 	var out []Orphans
 	for _, c := range checks {
-		o := Orphans{Reason: c.Reason, Filter: c.Filter}
+		o := Orphans{Reason: c.Reason, Filter: c.Filter, Broad: c.Match != nil}
 		for rel, err := range r.Query(ctx, c.Filter, datastore.Page{}) {
 			if err != nil {
 				return nil, err
+			}
+			if c.Match != nil && !c.Match(rel) {
+				continue
 			}
 			if o.Count < orphanSample {
 				o.Sample = append(o.Sample, rel)

@@ -17,6 +17,7 @@ import (
 	zclient "github.com/chandanpasunoori/tupl/client"
 	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
 	"github.com/chandanpasunoori/tupl/gen/tupl/v1/tuplv1connect"
+	"github.com/chandanpasunoori/tupl/internal/caveatpb"
 	"github.com/chandanpasunoori/tupl/migrate"
 	"github.com/chandanpasunoori/tupl/schema"
 	"github.com/chandanpasunoori/tupl/tuple"
@@ -157,10 +158,11 @@ func relPB(s string) (*tuplv1.Relationship, error) {
 	if r.Expiration != 0 {
 		out.ExpiresAt = timestamppb.New(r.Expiration.Time())
 	}
+	out.Caveat = caveatpb.Out(r.Caveat)
 	return out, nil
 }
 
-// relString writes r as Parse reads it, with its expiration.
+// relString writes r as Parse reads it, with its caveat and expiration.
 func relString(r *tuplv1.Relationship) string {
 	out := tuple.Relationship{
 		Resource: tuple.Object{Type: r.GetResource().GetType(), ID: r.GetResource().GetId()}, Relation: r.GetRelation(),
@@ -169,6 +171,7 @@ func relString(r *tuplv1.Relationship) string {
 	if ts := r.GetExpiresAt(); ts != nil {
 		out.Expiration = tuple.ExpiresAt(ts.AsTime())
 	}
+	out.Caveat = caveatpb.In(r.GetCaveat())
 	return out.Full()
 }
 

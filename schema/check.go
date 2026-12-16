@@ -14,7 +14,44 @@ type Schema struct {
 	File     *File
 	Warnings Errors
 	defs     map[string]*defInfo
+	caveats  map[string]*caveatInfo
 }
+
+type caveatInfo struct {
+	c    *Caveat
+	prog CaveatProgram
+}
+
+// Caveat returns the caveat named name and its compiled program, or nil.
+func (s *Schema) Caveat(name string) (*Caveat, CaveatProgram) {
+	if ci := s.caveats[name]; ci != nil {
+		return ci.c, ci.prog
+	}
+	return nil, nil
+}
+
+// CaveatProgram is a compiled caveat. Package caveat compiles CEL into one;
+// a build that leaves CEL out has no compiler, and refuses caveats.
+type CaveatProgram interface {
+	// Eval decides the caveat for a context, whose values are as JSON
+	// decodes them, with json.Number for numbers. When parameters it needs
+	// are missing, it is conditional: allowed is false and missing names
+	// them, sorted. A runtime failure, such as going over the cost limit,
+	// is an error, never a denial.
+	Eval(context map[string]any) (allowed bool, missing []string, err error)
+	// CheckContext reports a value that doesn't fit its parameter's type,
+	// or one the caveat has no parameter for.
+	CheckContext(context map[string]any) error
+}
+
+// CaveatCompiler compiles a caveat, and reports problems in its expression.
+type CaveatCompiler func(*Caveat) (CaveatProgram, Errors)
+
+var compileCaveat CaveatCompiler
+
+// RegisterCaveatCompiler installs the compiler Check uses for caveats.
+// Package caveat registers CEL's when it is linked in.
+func RegisterCaveatCompiler(f CaveatCompiler) { compileCaveat = f }
 
 type defInfo struct {
 	def     *Definition
@@ -49,26 +86,37 @@ func (s *Schema) Member(typ, name string) *Member {
 // Text returns the schema in canonical form.
 func (s *Schema) Text() string { return Format(s.File) }
 
-// Allows reports whether relation m accepts sub as a subject, with or
-// without an expiration. A wildcard subject is accepted only where m lists
-// type:*, and a subject set only where m lists type#relation.
+// Allows reports whether relation m accepts sub as a subject in some form,
+// with or without an expiration or a caveat. A wildcard subject is accepted
+// only where m lists type:*, and a subject set only where m lists
+// type#relation.
 func (m *Member) Allows(sub tuple.Subject) bool {
-	return m.allows(sub, false) || m.allows(sub, true)
-}
-
-// AllowsRelationship reports whether relation m accepts a relationship with
-// subject sub that expires or not: an expiring one needs a type listed "with
-// expiration", and one that never expires needs the plain type.
-func (m *Member) AllowsRelationship(sub tuple.Subject, expires bool) bool {
-	return m.allows(sub, expires)
-}
-
-func (m *Member) allows(sub tuple.Subject, expires bool) bool {
 	if m.Kind != Relation {
 		return false
 	}
 	for _, t := range m.Types {
-		if t.Type != sub.Type || t.Expiration != expires {
+		if m.allows(sub, t.Expiration, t.Caveat) {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsRelationship reports whether relation m accepts a relationship with
+// subject sub, that expires or not, under caveat (empty for none): each
+// needs a type listed with exactly that "with", so an expiring one needs
+// "with expiration", one under caveat c needs "with c", and one with
+// neither needs the plain type.
+func (m *Member) AllowsRelationship(sub tuple.Subject, expires bool, caveat string) bool {
+	return m.allows(sub, expires, caveat)
+}
+
+func (m *Member) allows(sub tuple.Subject, expires bool, caveat string) bool {
+	if m.Kind != Relation {
+		return false
+	}
+	for _, t := range m.Types {
+		if t.Type != sub.Type || t.Expiration != expires || t.Caveat != caveat {
 			continue
 		}
 		switch {
@@ -92,8 +140,9 @@ func (m *Member) allows(sub tuple.Subject, expires bool) bool {
 // Check type-checks a parsed schema and reports every error, sorted by
 // position. docs/schema.md lists the rules and the warnings.
 func Check(f *File) (*Schema, error) {
-	c := &checker{s: &Schema{File: f, defs: map[string]*defInfo{}}}
+	c := &checker{s: &Schema{File: f, defs: map[string]*defInfo{}, caveats: map[string]*caveatInfo{}}}
 	c.collect()
+	c.caveats()
 	c.s.Warnings = append(c.s.Warnings, f.warnings...)
 	for _, d := range f.Definitions {
 		for _, m := range d.Members {
@@ -157,6 +206,9 @@ func (c *checker) relation(d *Definition, m *Member) {
 		seen[t.String()] = true
 		if t.Expiration && !c.s.File.UseExpiration {
 			c.errorf(t.Pos, "%s in relation %s#%s needs \"use expiration\" at the top of the schema", t, d.Name, m.Name)
+		}
+		if t.Caveat != "" && c.s.caveats[t.Caveat] == nil {
+			c.errorf(t.Pos, "unknown caveat %q in relation %s#%s", t.Caveat, d.Name, m.Name)
 		}
 		target := c.s.defs[t.Type]
 		if target == nil {
@@ -449,5 +501,67 @@ func (c *checker) negativeCycles() {
 				break
 			}
 		}
+	}
+}
+
+// paramTypes are the caveat parameter types, with how many type arguments
+// each takes.
+var paramTypes = map[string]int{
+	"int": 0, "uint": 0, "bool": 0, "string": 0, "double": 0, "bytes": 0,
+	"duration": 0, "timestamp": 0, "ipaddress": 0, "any": 0, "list": 1, "map": 1,
+}
+
+func (c *checker) paramType(pos Pos, t *ParamType) bool {
+	n, ok := paramTypes[t.Name]
+	if !ok {
+		c.errorf(pos, "unknown parameter type %q: use int, uint, bool, string, double, bytes, duration, timestamp, ipaddress, any, list<T> or map<T>", t.Name)
+		return false
+	}
+	if len(t.Args) != n {
+		c.errorf(pos, "%s takes %d type arguments, not %d", t.Name, n, len(t.Args))
+		return false
+	}
+	for _, a := range t.Args {
+		if !c.paramType(pos, a) {
+			return false
+		}
+	}
+	return true
+}
+
+// caveats checks each caveat's name and parameters, then compiles it.
+func (c *checker) caveats() {
+	for _, cv := range c.s.File.Caveats {
+		if prev := c.s.caveats[cv.Name]; prev != nil {
+			c.errorf(cv.Pos, "caveat %q is already defined at %s", cv.Name, prev.c.Pos)
+			continue
+		}
+		if c.s.defs[cv.Name] != nil {
+			c.errorf(cv.Pos, "caveat %q has the name of a definition", cv.Name)
+			continue
+		}
+		ci := &caveatInfo{c: cv}
+		c.s.caveats[cv.Name] = ci
+		ok := true
+		seen := map[string]bool{}
+		for _, p := range cv.Params {
+			if seen[p.Name] {
+				c.errorf(p.Pos, "parameter %q is listed twice in caveat %s", p.Name, cv.Name)
+				ok = false
+			}
+			seen[p.Name] = true
+			ok = c.paramType(p.Pos, p.Type) && ok
+		}
+		if !ok {
+			continue
+		}
+		if compileCaveat == nil {
+			c.errs = append(c.errs, &Error{Pos: cv.Pos, Code: CodeNeedsCEL,
+				Msg: fmt.Sprintf("caveat %s needs tupl's CEL engine, which this build leaves out", cv.Name)})
+			continue
+		}
+		prog, errs := compileCaveat(cv)
+		c.errs = append(c.errs, errs...)
+		ci.prog = prog
 	}
 }

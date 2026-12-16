@@ -1,12 +1,16 @@
 package server
 
 import (
+	"encoding/json"
+
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/chandanpasunoori/tupl"
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/eval"
 	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
+	"github.com/chandanpasunoori/tupl/internal/caveatpb"
 	"github.com/chandanpasunoori/tupl/tuple"
 )
 
@@ -29,12 +33,39 @@ func subjectOut(s tuple.Subject) *tuplv1.SubjectRef {
 	return &tuplv1.SubjectRef{Type: s.Type, Id: s.ID, Relation: s.Relation}
 }
 
+// relIn converts a relationship from the API, caveat and all.
 func relIn(r *tuplv1.Relationship) tuple.Relationship {
 	out := tuple.Relationship{Resource: objectIn(r.GetResource()), Relation: r.GetRelation(), Subject: subjectIn(r.GetSubject())}
 	if ts := r.GetExpiresAt(); ts != nil {
 		out.Expiration = tuple.ExpiresAt(ts.AsTime())
 	}
+	out.Caveat = caveatpb.In(r.GetCaveat())
 	return out
+}
+
+// contextIn converts a request's caveat context: nil when it sets nothing,
+// and refused over tuple.MaxContextBytes as JSON.
+func contextIn(s *structpb.Struct) (map[string]any, error) {
+	if len(s.GetFields()) == 0 {
+		return nil, nil
+	}
+	m := s.AsMap()
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, datastore.Invalid("context: %v", err)
+	}
+	if len(b) > tuple.MaxContextBytes {
+		return nil, datastore.Invalid("context has %d bytes as JSON; the limit is %d", len(b), tuple.MaxContextBytes)
+	}
+	return m, nil
+}
+
+// decisionOut is a Decision's result in the API.
+func decisionOut(d eval.Decision) tuplv1.Result {
+	if d.Result == eval.Conditional {
+		return tuplv1.Result_RESULT_CONDITIONAL
+	}
+	return resultOut(d.Result == eval.Allowed)
 }
 
 // expiresAtIn checks a written relationship's expires_at: one that relIn
@@ -57,6 +88,7 @@ func relOut(r tuple.Relationship) *tuplv1.Relationship {
 	if r.Expiration != 0 {
 		out.ExpiresAt = timestamppb.New(r.Expiration.Time())
 	}
+	out.Caveat = caveatpb.Out(r.Caveat)
 	return out
 }
 
@@ -160,7 +192,11 @@ func treeOut(t *eval.Tree) *tuplv1.PermissionTree {
 func orphansOut(os []tupl.Orphans) []*tuplv1.Orphans {
 	var out []*tuplv1.Orphans
 	for _, o := range os {
-		out = append(out, &tuplv1.Orphans{Reason: o.Reason, Filter: filterOut(o.Filter), Count: int32(o.Count), Sample: relsOut(o.Sample)})
+		g := &tuplv1.Orphans{Reason: o.Reason, Count: int32(o.Count), Sample: relsOut(o.Sample)}
+		if !o.Broad {
+			g.Filter = filterOut(o.Filter)
+		}
+		out = append(out, g)
 	}
 	return out
 }

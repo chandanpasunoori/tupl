@@ -41,6 +41,9 @@ message WriteSchemaResponse {
 // One kind of stored relationship a schema change strands.
 message Orphans {
   string reason = 1;
+  // Selects them. Left out when no filter can: when they differ from
+  // relationships the change leaves allowed only in their expiration or
+  // caveat.
   RelationshipFilter filter = 2;
   int32 count = 3;
   repeated Relationship sample = 4;

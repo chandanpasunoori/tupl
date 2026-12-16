@@ -104,6 +104,10 @@ type relDoc struct {
 	D  int64  `bson:"d"`
 	// X is the expiration in microseconds, absent for none.
 	X int64 `bson:"x,omitempty"`
+	// K is the caveat's name and KC its stored context, canonical JSON;
+	// each absent for none.
+	K  string `bson:"k,omitempty"`
+	KC string `bson:"kc,omitempty"`
 }
 
 func (d relDoc) rel() tuple.Relationship {
@@ -111,6 +115,7 @@ func (d relDoc) rel() tuple.Relationship {
 		Resource: tuple.Object{Type: d.RT, ID: d.RI}, Relation: d.RL,
 		Subject:    tuple.Subject{Type: d.ST, ID: d.SI, Relation: d.SR},
 		Expiration: tuple.Expiration(d.X),
+		Caveat:     tuple.Caveat{Name: d.K, Context: d.KC},
 	}
 }
 

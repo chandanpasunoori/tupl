@@ -92,19 +92,21 @@ func (s *Store) checkConditions(ctx context.Context, list []datastore.Preconditi
 	return nil
 }
 
-// liveVersion returns the id and expiration of key's live version, expired
-// or not.
-func (s *Store) liveVersion(ctx context.Context, key string) (string, tuple.Expiration, bool, error) {
+// liveVersion returns the id, expiration and caveat of key's live version,
+// expired or not.
+func (s *Store) liveVersion(ctx context.Context, key string) (string, tuple.Expiration, tuple.Caveat, bool, error) {
 	var d struct {
 		ID string `bson:"_id"`
 		X  int64  `bson:"x,omitempty"`
+		K  string `bson:"k,omitempty"`
+		KC string `bson:"kc,omitempty"`
 	}
 	err := s.rels.FindOne(ctx, bson.D{{Key: "_id", Value: keyRange(key)}, {Key: "d", Value: int64(live)}},
-		options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}, {Key: "x", Value: 1}})).Decode(&d)
+		options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}, {Key: "x", Value: 1}, {Key: "k", Value: 1}, {Key: "kc", Value: 1}})).Decode(&d)
 	if errors.Is(err, mdb.ErrNoDocuments) {
-		return "", 0, false, nil
+		return "", 0, tuple.Caveat{}, false, nil
 	}
-	return d.ID, tuple.Expiration(d.X), err == nil, err
+	return d.ID, tuple.Expiration(d.X), tuple.Caveat{Name: d.K, Context: d.KC}, err == nil, err
 }
 
 func (s *Store) markDeleted(ctx context.Context, ids []string, rev datastore.Revision) error {
@@ -155,7 +157,7 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 		var deletes []string
 		for _, u := range req.Updates {
 			k := u.Rel.String()
-			id, exp, stored, err := s.liveVersion(ctx, k)
+			id, exp, cav, stored, err := s.liveVersion(ctx, k)
 			if err != nil {
 				return err
 			}
@@ -169,14 +171,15 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 				if stored {
 					deletes = append(deletes, id)
 				}
-			case exists && exp == u.Rel.Expiration:
+			case exists && exp == u.Rel.Expiration && cav == u.Rel.Caveat:
 			default:
 				if stored {
 					deletes = append(deletes, id)
 				}
 				r := u.Rel
 				inserts = append(inserts, relDoc{ID: versionID(k, next), RT: r.Resource.Type, RI: r.Resource.ID, RL: r.Relation,
-					ST: r.Subject.Type, SI: r.Subject.ID, SR: r.Subject.Relation, C: int64(next), D: live, X: int64(r.Expiration)})
+					ST: r.Subject.Type, SI: r.Subject.ID, SR: r.Subject.Relation, C: int64(next), D: live, X: int64(r.Expiration),
+					K: r.Caveat.Name, KC: r.Caveat.Context})
 			}
 		}
 		if len(inserts) > 0 {
@@ -352,6 +355,9 @@ func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (dat
 		}
 		if cur != req.IfSchema {
 			return fmt.Errorf("%w: schema write expects revision %d, current is %d", datastore.ErrSchemaChanged, req.IfSchema, cur)
+		}
+		if req.IfHead != 0 && head != req.IfHead {
+			return fmt.Errorf("%w: schema write expects head %d, current is %d", datastore.ErrHeadMoved, req.IfHead, head)
 		}
 		if err := s.checkConditions(ctx, req.Preconditions, false, time.Now()); err != nil {
 			return err

@@ -7,6 +7,7 @@ import (
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/eval"
 	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
+	"github.com/chandanpasunoori/tupl/internal/caveatpb"
 	"github.com/chandanpasunoori/tupl/tuple"
 )
 
@@ -41,6 +42,7 @@ func relationshipPB(r tuple.Relationship) *tuplv1.Relationship {
 	if r.Expiration != 0 {
 		out.ExpiresAt = timestamppb.New(r.Expiration.Time())
 	}
+	out.Caveat = caveatpb.Out(r.Caveat)
 	return out
 }
 
@@ -49,6 +51,7 @@ func relationshipIn(r *tuplv1.Relationship) tuple.Relationship {
 	if ts := r.GetExpiresAt(); ts != nil {
 		out.Expiration = tuple.ExpiresAt(ts.AsTime())
 	}
+	out.Caveat = caveatpb.In(r.GetCaveat())
 	return out
 }
 

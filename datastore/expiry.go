@@ -18,8 +18,17 @@ type Unexpired struct {
 	r   Reader
 	now time.Time
 
-	mu   sync.Mutex
-	next tuple.Expiration
+	mu     sync.Mutex
+	next   tuple.Expiration
+	caveat bool
+}
+
+// TouchedCaveat reports whether any relationship read so far had a caveat:
+// what was computed from them may then depend on a request's context.
+func (u *Unexpired) TouchedCaveat() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.caveat
 }
 
 // Live returns r read at now.
@@ -77,6 +86,11 @@ func (u *Unexpired) Query(ctx context.Context, f Filter, p Page) iter.Seq2[tuple
 					continue
 				}
 				u.note(r.Expiration)
+				if r.Caveat.Name != "" {
+					u.mu.Lock()
+					u.caveat = true
+					u.mu.Unlock()
+				}
 				if !yield(r, nil) {
 					return
 				}

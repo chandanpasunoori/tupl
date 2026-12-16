@@ -79,7 +79,7 @@ definition document {
 		want string
 	}{
 		{expiring("document:d#viewer@user:x", time.Now().Add(-time.Minute)), "has already passed"},
-		{rel("document:d#banned@user:x"), "allows user only with an expiration"},
+		{rel("document:d#banned@user:x"), "doesn't allow user (it allows user with expiration)"},
 		{expiring("document:d#viewer@user:x", time.Now().Add(time.Hour).Truncate(time.Second).Add(time.Nanosecond)), "kept to the microsecond"},
 	} {
 		if err := write(c.r); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), c.want) {

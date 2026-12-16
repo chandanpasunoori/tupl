@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package tupl.v1;
 
+import "google/protobuf/struct.proto";
 import "tupl/v1/core.proto";
 
 option go_package = "github.com/chandanpasunoori/tupl/gen/tupl/v1;tuplv1";
@@ -22,7 +23,8 @@ enum Result {
   RESULT_UNSPECIFIED = 0;
   RESULT_NO_PERMISSION = 1;
   RESULT_HAS_PERMISSION = 2;
-  // Depends on caveat context. Caveats are not supported yet.
+  // Depends on caveat context the request didn't give: missing_context names
+  // it. Not an allow.
   RESULT_CONDITIONAL = 3;
 }
 
@@ -40,6 +42,9 @@ message CheckRequest {
   // it, counts the outcome, and logs every disagreement. It changes nothing
   // in the answer.
   optional bool legacy_allowed = 6;
+  // Caveats' parameters, at most 4 KiB as JSON. A relationship's stored
+  // context wins where both set one.
+  google.protobuf.Struct context = 7;
 }
 
 message CheckResponse {
@@ -49,6 +54,8 @@ message CheckResponse {
   // The revision the check read at.
   string checked_at = 3;
   Explanation explanation = 4;
+  // For RESULT_CONDITIONAL, the caveat parameters the context lacks, sorted.
+  repeated string missing_context = 5;
 }
 
 // How a check was decided: for an allowed check, the relationships that grant
@@ -80,6 +87,8 @@ message BulkCheckItem {
   SubjectRef subject = 3;
   // As in CheckRequest.
   optional bool legacy_allowed = 4;
+  // As in CheckRequest.
+  google.protobuf.Struct context = 5;
 }
 
 message BulkCheckResponse {
@@ -93,6 +102,8 @@ message BulkCheckResult {
   bool allowed = 2;
   // Set when this item failed; the result is then a denial.
   ItemError error = 3;
+  // As in CheckResponse.
+  repeated string missing_context = 4;
 }
 
 message ItemError {
@@ -140,6 +151,9 @@ message LookupResourcesRequest {
   int32 limit = 5;
   // The next_cursor of the previous page.
   string cursor = 6;
+  // Caveats' parameters, as in CheckRequest. Only what is definitely
+  // allowed is returned: a conditional answer isn't.
+  google.protobuf.Struct context = 7;
 }
 
 message LookupResourcesResponse {
@@ -156,6 +170,9 @@ message LookupSubjectsRequest {
   string subject_type = 4;
   int32 limit = 5;
   string cursor = 6;
+  // Caveats' parameters, as in CheckRequest. Only what is definitely
+  // allowed is returned: a conditional answer isn't.
+  google.protobuf.Struct context = 7;
 }
 
 // Subjects the store mentions that have the permission. Subjects it never

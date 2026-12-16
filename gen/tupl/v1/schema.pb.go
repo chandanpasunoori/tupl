@@ -242,11 +242,14 @@ func (x *WriteSchemaResponse) GetOrphans() []*Orphans {
 
 // One kind of stored relationship a schema change strands.
 type Orphans struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
-	Filter        *RelationshipFilter    `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
-	Count         int32                  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
-	Sample        []*Relationship        `protobuf:"bytes,4,rep,name=sample,proto3" json:"sample,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Reason string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Selects them. Left out when no filter can: when they differ from
+	// relationships the change leaves allowed only in their expiration or
+	// caveat.
+	Filter        *RelationshipFilter `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
+	Count         int32               `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	Sample        []*Relationship     `protobuf:"bytes,4,rep,name=sample,proto3" json:"sample,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

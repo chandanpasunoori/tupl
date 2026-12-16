@@ -13,6 +13,8 @@ const (
 	tIdent
 	tKeyword
 	tPunct
+	// tCEL is a caveat's expression, kept as written for the CEL compiler.
+	tCEL
 )
 
 type token struct {
@@ -50,6 +52,9 @@ type lexer struct {
 	toks     []token
 	comments []comment
 	depth    int // of open parentheses
+	// caveat tracks "caveat name(params) {": 1 after the keyword, 2 in the
+	// parameters, 3 after them, when the next "{" starts a CEL expression.
+	caveat int
 }
 
 // lex splits src into tokens and comments. On an error it still returns the
@@ -107,6 +112,9 @@ func (l *lexer) run() ([]token, []comment, *Error) {
 				kind = tKeyword
 			}
 			l.toks = append(l.toks, token{kind: kind, text: text, pos: pos, off: start, end: l.off})
+			if text == "caveat" {
+				l.caveat = 1
+			}
 		case c == '-' && l.peek(1) == '>':
 			l.advance()
 			l.advance()
@@ -124,6 +132,17 @@ func (l *lexer) run() ([]token, []comment, *Error) {
 			}
 			l.advance()
 			l.toks = append(l.toks, token{kind: tPunct, text: string(c), pos: pos, off: start, end: l.off})
+			switch {
+			case c == '(' && l.caveat == 1:
+				l.caveat = 2
+			case c == ')' && l.caveat == 2:
+				l.caveat = 3
+			case c == '{' && l.caveat == 3:
+				l.caveat = 0
+				if err := l.celBody(); err != nil {
+					return nil, nil, err
+				}
+			}
 		default:
 			r, _ := utf8.DecodeRuneInString(src[l.off:])
 			if isDigit(c) {
@@ -132,6 +151,65 @@ func (l *lexer) run() ([]token, []comment, *Error) {
 			return nil, nil, &Error{Pos: pos, Msg: fmt.Sprintf("unexpected character %q", r)}
 		}
 	}
+}
+
+// celBody reads a caveat's CEL expression up to the "}" that closes it,
+// skipping braces in its own map literals and in strings, and leaves that
+// "}" to be lexed next.
+func (l *lexer) celBody() *Error {
+	start, pos := l.off, l.pos()
+	depth := 0
+	for l.off < len(l.src) {
+		switch c := l.src[l.off]; c {
+		case '"', '\'':
+			if err := l.celString(); err != nil {
+				return err
+			}
+			continue
+		case '{':
+			depth++
+		case '}':
+			if depth == 0 {
+				l.toks = append(l.toks, token{kind: tCEL, text: l.src[start:l.off], pos: pos, off: start, end: l.off})
+				return nil
+			}
+			depth--
+		}
+		l.advance()
+	}
+	return &Error{Pos: pos, Msg: "the caveat's expression is missing its closing \"}\""}
+}
+
+// celString skips a CEL string: quoted with ' or ", or tripled, with
+// backslash escapes.
+func (l *lexer) celString() *Error {
+	pos, q := l.pos(), l.src[l.off]
+	end := string(q)
+	if strings.HasPrefix(l.src[l.off:], strings.Repeat(end, 3)) {
+		end = strings.Repeat(end, 3)
+	}
+	for range len(end) {
+		l.advance()
+	}
+	for l.off < len(l.src) {
+		switch {
+		case l.src[l.off] == '\\':
+			l.advance()
+			if l.off < len(l.src) {
+				l.advance()
+			}
+			continue
+		case strings.HasPrefix(l.src[l.off:], end):
+			for range len(end) {
+				l.advance()
+			}
+			return nil
+		case len(end) == 1 && l.src[l.off] == '\n':
+			return &Error{Pos: pos, Msg: "unterminated string in the caveat's expression"}
+		}
+		l.advance()
+	}
+	return &Error{Pos: pos, Msg: "unterminated string in the caveat's expression"}
 }
 
 func (l *lexer) pos() Pos { return Pos{Line: l.line, Col: l.col} }

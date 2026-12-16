@@ -1,6 +1,7 @@
--- ARGV[1]: {ifs, pre, post, now, ups = {{op, k, x}}}; op 0 touch, 1 create,
--- 2 delete; x the expiration and now the write's moment, in microseconds as
--- strings ('0' for none), so that cjson keeps every digit.
+-- ARGV[1]: {ifs, pre, post, now, ups = {{op, k, x, c}}}; op 0 touch, 1
+-- create, 2 delete; x the expiration and now the write's moment, in
+-- microseconds as strings ('0' for none), so that cjson keeps every digit;
+-- c the caveat, as versions store it ('' for none).
 -- ARGV[2]: the test clock in ms, or ''.
 -- Every check runs before the first change: a script can't roll back.
 local req = cjson.decode(ARGV[1])
@@ -14,22 +15,23 @@ local failed = checkConditions(req.pre, '0', nil, now)
 if failed then return failed end
 -- An expired version still stored is absent: Create and Touch replace it,
 -- and Delete removes it.
-local created, deleted, gone, newX, oldX = {}, {}, {}, {}, {}
+local created, deleted, gone, newX, oldX, newC, oldC = {}, {}, {}, {}, {}, {}, {}
 for _, u in ipairs(req.ups) do
   local vs = versions(u.k)
   local stored = isLive(vs)
   local x = stored and vs[#vs][3] or '0'
+  local c = stored and vs[#vs][4] or ''
   local exists = stored and not expired(x, now)
   if u.op == 1 and exists then return {'exists', u.k} end
-  if u.op == 2 or not (exists and x == u.x) then
+  if u.op == 2 or not (exists and x == u.x and c == u.c) then
     if stored then
       deleted[#deleted + 1] = u.k
       gone[u.k] = true
-      oldX[u.k] = x
+      oldX[u.k], oldC[u.k] = x, c
     end
     if u.op ~= 2 then
       created[#created + 1] = u.k
-      newX[u.k] = u.x
+      newX[u.k], newC[u.k] = u.x, u.c
     end
   end
 end
@@ -48,14 +50,14 @@ for _, k in ipairs(deleted) do
 end
 for _, k in ipairs(created) do
   local vs = versions(k)
-  vs[#vs + 1] = {rev, 0, newX[k]}
+  vs[#vs + 1] = {rev, 0, newX[k], newC[k]}
   setVersions(k, vs)
   index(k)
   if newX[k] ~= '0' then redis.call('ZADD', P .. 'x', newX[k], k) end
 end
 table.sort(created)
 table.sort(deleted)
-for i, k in ipairs(created) do created[i] = entry(k, newX[k]) end
-for i, k in ipairs(deleted) do deleted[i] = entry(k, oldX[k]) end
+for i, k in ipairs(created) do created[i] = entry(k, newX[k], newC[k]) end
+for i, k in ipairs(deleted) do deleted[i] = entry(k, oldX[k], oldC[k]) end
 commit(rev, created, deleted, nil, ARGV[2])
 return {'ok', tostring(rev)}

@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -224,10 +225,6 @@ func TestFormatExprShort(t *testing.T) {
 
 func TestNotSupportedYet(t *testing.T) {
 	cases := []struct{ src, want string }{
-		{"caveat ip_allowed(ip ipaddress) { ip.in_cidr('1.0.0.0/8') }", "1:1: caveats are not supported yet"},
-		{"definition doc { relation v: user with ip_allowed }", "1:35: caveats (with ...) are not supported yet"},
-		{"definition doc { relation v: user:* with ip_allowed }", "1:37: caveats (with ...) are not supported yet"},
-		{"definition doc { relation v: team#member with ip_allowed and expiration }", "1:42: caveats (with ...) are not supported yet"},
 		{"definition doc { relation p: doc\n permission v = p.any(v) }", "2:18: arrow functions (.any, .all) are not supported yet"},
 		{"definition doc { relation p: doc\n permission v = p.all(v) }", "2:18: arrow functions (.any, .all) are not supported yet"},
 		{"import \"other.zed\"", "1:1: \"import\" is not supported yet"},
@@ -461,7 +458,7 @@ func TestExpirationSyntax(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := v.AllowsRelationship(sub, c.expires); got != c.want {
+		if got := v.AllowsRelationship(sub, c.expires, ""); got != c.want {
 			t.Errorf("AllowsRelationship(%s, expires %v) = %v, want %v", c.sub, c.expires, got, c.want)
 		}
 		if !v.Allows(sub) {
@@ -475,10 +472,69 @@ func TestExpirationSyntax(t *testing.T) {
 		{"definition user {}\nuse expiration", `"use expiration" must come before the first definition`},
 		{"use caveats\ndefinition user {}", `expected "expiration" after "use"`},
 		{"use expiration\ndefinition user {}\ndefinition doc { relation v: user with expiration | user with expiration }", "user with expiration is listed twice"},
-		{"use expiration\ndefinition user {}\ndefinition doc { relation v: user with expiration and ip }", "caveats (with expiration and ...) are not supported yet"},
+		{"use expiration\ndefinition user {}\ndefinition doc { relation v: user with expiration and ip }", `unknown caveat "ip"`},
 	} {
 		if _, err := Load(c.src); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: got %v, want an error containing %q", c.src, err, c.want)
+		}
+	}
+}
+
+// Caveats parse, format stably and check their names and types without a
+// CEL compiler; this package's tests link none, so each caveat is the one
+// problem a build without CEL reports, marked CodeNeedsCEL.
+func TestCaveatSyntax(t *testing.T) {
+	src := `use expiration
+
+// Only from the office.
+caveat on_network(ip ipaddress, allowed list<string>) {
+	allowed.exists(c,
+	  ip.in_cidr(c))
+}
+
+caveat acme/business_hours(now timestamp, tz map<string>) { now.getHours() >= 9 }
+
+definition user {}
+
+definition doc {
+	relation viewer: user | user with on_network | user with acme/business_hours and expiration | user:* with on_network
+}
+`
+	f, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := Format(f)
+	for _, want := range []string{
+		"use expiration\n\n// Only from the office.\ncaveat on_network(ip ipaddress, allowed list<string>) {\n\tallowed.exists(c,\n\tip.in_cidr(c))\n}\n\ncaveat acme/business_hours(now timestamp, tz map<string>) {\n\tnow.getHours() >= 9\n}\n\ndefinition user {}",
+		"relation viewer: user | user with on_network | user with acme/business_hours and expiration | user:* with on_network",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("formatted:\n%s\nwant it to contain\n%s", text, want)
+		}
+	}
+	if again, err := Parse(text); err != nil || Format(again) != text {
+		t.Fatalf("formatting isn't stable: %v\n%s", err, Format(again))
+	}
+	_, err = Check(f)
+	var es Errors
+	if !errors.As(err, &es) || len(es) != 2 || es[0].Code != CodeNeedsCEL || es[1].Code != CodeNeedsCEL {
+		t.Fatalf("without a CEL compiler: %v, want two needs-cel problems", err)
+	}
+	for _, c := range []struct{ src, want string }{
+		{"caveat c(n float) { n }\ndefinition user {}", "unknown parameter type"},
+		{"caveat c(n map<int, int>) { true }\ndefinition user {}", "takes 1 type arguments, not 2"},
+		{"caveat c(n int) { n > 1 }\ndefinition c {}", "has the name of a definition"},
+		{"definition user {}\ndefinition doc { relation v: user with nope }", `unknown caveat "nope"`},
+		{"definition user {}\ndefinition doc { relation v: user with a and b }", "a type takes at most one caveat"},
+		{"use expiration\ndefinition user {}\ndefinition doc { relation v: user with expiration and expiration }", "expiration is given twice"},
+		{"caveat c(n int) { n > \"}\" }\ndefinition user {}", "needs tupl's CEL engine"},
+		{"caveat c(n int) { n > 1 \ndefinition user {}", "missing its closing"},
+		{"caveat c(n int) {}\ndefinition user {}", "has no expression"},
+	} {
+		_, err := Load(c.src)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v, want an error containing %q", c.src, err, c.want)
 		}
 	}
 }

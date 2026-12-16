@@ -208,6 +208,9 @@ type SchemaWrite struct {
 	Text          string
 	IfSchema      Revision
 	Preconditions []Precondition
+	// IfHead, when set, makes the write fail with ErrHeadMoved unless the
+	// store's head is still IfHead: nothing was written since a read at it.
+	IfHead Revision
 }
 
 // Change is what one revision did. Created and Deleted are in key order and
@@ -359,6 +362,8 @@ var (
 	// ErrSchemaChanged is returned when IfSchema doesn't name the current
 	// schema.
 	ErrSchemaChanged = errors.New("schema changed")
+	// ErrHeadMoved is returned when a schema write's IfHead isn't the head.
+	ErrHeadMoved = errors.New("the store changed since it was read")
 	// ErrTooMany is returned by Delete when more relationships match than
 	// its limit allows.
 	ErrTooMany = errors.New("more relationships match than the limit")

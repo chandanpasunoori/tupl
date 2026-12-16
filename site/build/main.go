@@ -357,14 +357,15 @@ func copyDir(from, to string) error {
 }
 
 // buildEngine compiles site/engine to WebAssembly with the installed Go,
-// next to the wasm_exec.js of the same Go.
+// next to the wasm_exec.js of the same Go. It leaves CEL out (the nocel
+// tag): a schema with a caveat says it needs it.
 func buildEngine(c config) error {
 	dir := filepath.Join(c.out, "playground")
 	out, err := filepath.Abs(filepath.Join(dir, "tupl.wasm"))
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", out, "./site/engine")
+	cmd := exec.Command("go", "build", "-trimpath", "-tags", "nocel", "-ldflags=-s -w", "-o", out, "./site/engine")
 	cmd.Dir = c.root
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
 	if b, err := cmd.CombinedOutput(); err != nil {

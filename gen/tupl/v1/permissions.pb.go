@@ -9,6 +9,7 @@ package tuplv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -30,7 +31,8 @@ const (
 	Result_RESULT_UNSPECIFIED    Result = 0
 	Result_RESULT_NO_PERMISSION  Result = 1
 	Result_RESULT_HAS_PERMISSION Result = 2
-	// Depends on caveat context. Caveats are not supported yet.
+	// Depends on caveat context the request didn't give: missing_context names
+	// it. Not an allow.
 	Result_RESULT_CONDITIONAL Result = 3
 )
 
@@ -92,6 +94,9 @@ type CheckRequest struct {
 	// it, counts the outcome, and logs every disagreement. It changes nothing
 	// in the answer.
 	LegacyAllowed *bool `protobuf:"varint,6,opt,name=legacy_allowed,json=legacyAllowed,proto3,oneof" json:"legacy_allowed,omitempty"`
+	// Caveats' parameters, at most 4 KiB as JSON. A relationship's stored
+	// context wins where both set one.
+	Context       *structpb.Struct `protobuf:"bytes,7,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -168,16 +173,25 @@ func (x *CheckRequest) GetLegacyAllowed() bool {
 	return false
 }
 
+func (x *CheckRequest) GetContext() *structpb.Struct {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
 type CheckResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Result Result                 `protobuf:"varint,1,opt,name=result,proto3,enum=tupl.v1.Result" json:"result,omitempty"`
 	// True exactly when result is RESULT_HAS_PERMISSION.
 	Allowed bool `protobuf:"varint,2,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	// The revision the check read at.
-	CheckedAt     string       `protobuf:"bytes,3,opt,name=checked_at,json=checkedAt,proto3" json:"checked_at,omitempty"`
-	Explanation   *Explanation `protobuf:"bytes,4,opt,name=explanation,proto3" json:"explanation,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CheckedAt   string       `protobuf:"bytes,3,opt,name=checked_at,json=checkedAt,proto3" json:"checked_at,omitempty"`
+	Explanation *Explanation `protobuf:"bytes,4,opt,name=explanation,proto3" json:"explanation,omitempty"`
+	// For RESULT_CONDITIONAL, the caveat parameters the context lacks, sorted.
+	MissingContext []string `protobuf:"bytes,5,rep,name=missing_context,json=missingContext,proto3" json:"missing_context,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CheckResponse) Reset() {
@@ -234,6 +248,13 @@ func (x *CheckResponse) GetCheckedAt() string {
 func (x *CheckResponse) GetExplanation() *Explanation {
 	if x != nil {
 		return x.Explanation
+	}
+	return nil
+}
+
+func (x *CheckResponse) GetMissingContext() []string {
+	if x != nil {
+		return x.MissingContext
 	}
 	return nil
 }
@@ -411,6 +432,8 @@ type BulkCheckItem struct {
 	Subject    *SubjectRef            `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
 	// As in CheckRequest.
 	LegacyAllowed *bool `protobuf:"varint,4,opt,name=legacy_allowed,json=legacyAllowed,proto3,oneof" json:"legacy_allowed,omitempty"`
+	// As in CheckRequest.
+	Context       *structpb.Struct `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -473,6 +496,13 @@ func (x *BulkCheckItem) GetLegacyAllowed() bool {
 	return false
 }
 
+func (x *BulkCheckItem) GetContext() *structpb.Struct {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
 type BulkCheckResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One per item, in order.
@@ -531,9 +561,11 @@ type BulkCheckResult struct {
 	Result  Result                 `protobuf:"varint,1,opt,name=result,proto3,enum=tupl.v1.Result" json:"result,omitempty"`
 	Allowed bool                   `protobuf:"varint,2,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	// Set when this item failed; the result is then a denial.
-	Error         *ItemError `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Error *ItemError `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	// As in CheckResponse.
+	MissingContext []string `protobuf:"bytes,4,rep,name=missing_context,json=missingContext,proto3" json:"missing_context,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *BulkCheckResult) Reset() {
@@ -583,6 +615,13 @@ func (x *BulkCheckResult) GetAllowed() bool {
 func (x *BulkCheckResult) GetError() *ItemError {
 	if x != nil {
 		return x.Error
+	}
+	return nil
+}
+
+func (x *BulkCheckResult) GetMissingContext() []string {
+	if x != nil {
+		return x.MissingContext
 	}
 	return nil
 }
@@ -862,7 +901,10 @@ type LookupResourcesRequest struct {
 	// At most the server's maximum page size; 0 means that maximum.
 	Limit int32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	// The next_cursor of the previous page.
-	Cursor        string `protobuf:"bytes,6,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Cursor string `protobuf:"bytes,6,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// Caveats' parameters, as in CheckRequest. Only what is definitely
+	// allowed is returned: a conditional answer isn't.
+	Context       *structpb.Struct `protobuf:"bytes,7,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -939,6 +981,13 @@ func (x *LookupResourcesRequest) GetCursor() string {
 	return ""
 }
 
+func (x *LookupResourcesRequest) GetContext() *structpb.Struct {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
 type LookupResourcesResponse struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	ResourceIds []string               `protobuf:"bytes,1,rep,name=resource_ids,json=resourceIds,proto3" json:"resource_ids,omitempty"`
@@ -1001,13 +1050,16 @@ func (x *LookupResourcesResponse) GetReadAt() string {
 }
 
 type LookupSubjectsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Consistency   *Consistency           `protobuf:"bytes,1,opt,name=consistency,proto3" json:"consistency,omitempty"`
-	Resource      *ObjectRef             `protobuf:"bytes,2,opt,name=resource,proto3" json:"resource,omitempty"`
-	Permission    string                 `protobuf:"bytes,3,opt,name=permission,proto3" json:"permission,omitempty"`
-	SubjectType   string                 `protobuf:"bytes,4,opt,name=subject_type,json=subjectType,proto3" json:"subject_type,omitempty"`
-	Limit         int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
-	Cursor        string                 `protobuf:"bytes,6,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Consistency *Consistency           `protobuf:"bytes,1,opt,name=consistency,proto3" json:"consistency,omitempty"`
+	Resource    *ObjectRef             `protobuf:"bytes,2,opt,name=resource,proto3" json:"resource,omitempty"`
+	Permission  string                 `protobuf:"bytes,3,opt,name=permission,proto3" json:"permission,omitempty"`
+	SubjectType string                 `protobuf:"bytes,4,opt,name=subject_type,json=subjectType,proto3" json:"subject_type,omitempty"`
+	Limit       int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor      string                 `protobuf:"bytes,6,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// Caveats' parameters, as in CheckRequest. Only what is definitely
+	// allowed is returned: a conditional answer isn't.
+	Context       *structpb.Struct `protobuf:"bytes,7,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1082,6 +1134,13 @@ func (x *LookupSubjectsRequest) GetCursor() string {
 		return x.Cursor
 	}
 	return ""
+}
+
+func (x *LookupSubjectsRequest) GetContext() *structpb.Struct {
+	if x != nil {
+		return x.Context
+	}
+	return nil
 }
 
 // Subjects the store mentions that have the permission. Subjects it never
@@ -1159,7 +1218,7 @@ var File_tupl_v1_permissions_proto protoreflect.FileDescriptor
 
 const file_tupl_v1_permissions_proto_rawDesc = "" +
 	"\n" +
-	"\x19tupl/v1/permissions.proto\x12\atupl.v1\x1a\x12tupl/v1/core.proto\"\x9e\x02\n" +
+	"\x19tupl/v1/permissions.proto\x12\atupl.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x12tupl/v1/core.proto\"\xd1\x02\n" +
 	"\fCheckRequest\x126\n" +
 	"\vconsistency\x18\x01 \x01(\v2\x14.tupl.v1.ConsistencyR\vconsistency\x12.\n" +
 	"\bresource\x18\x02 \x01(\v2\x12.tupl.v1.ObjectRefR\bresource\x12\x1e\n" +
@@ -1168,14 +1227,16 @@ const file_tupl_v1_permissions_proto_rawDesc = "" +
 	"permission\x12-\n" +
 	"\asubject\x18\x04 \x01(\v2\x13.tupl.v1.SubjectRefR\asubject\x12\x18\n" +
 	"\aexplain\x18\x05 \x01(\bR\aexplain\x12*\n" +
-	"\x0elegacy_allowed\x18\x06 \x01(\bH\x00R\rlegacyAllowed\x88\x01\x01B\x11\n" +
-	"\x0f_legacy_allowed\"\xa9\x01\n" +
+	"\x0elegacy_allowed\x18\x06 \x01(\bH\x00R\rlegacyAllowed\x88\x01\x01\x121\n" +
+	"\acontext\x18\a \x01(\v2\x17.google.protobuf.StructR\acontextB\x11\n" +
+	"\x0f_legacy_allowed\"\xd2\x01\n" +
 	"\rCheckResponse\x12'\n" +
 	"\x06result\x18\x01 \x01(\x0e2\x0f.tupl.v1.ResultR\x06result\x12\x18\n" +
 	"\aallowed\x18\x02 \x01(\bR\aallowed\x12\x1d\n" +
 	"\n" +
 	"checked_at\x18\x03 \x01(\tR\tcheckedAt\x126\n" +
-	"\vexplanation\x18\x04 \x01(\v2\x14.tupl.v1.ExplanationR\vexplanation\"\x95\x02\n" +
+	"\vexplanation\x18\x04 \x01(\v2\x14.tupl.v1.ExplanationR\vexplanation\x12'\n" +
+	"\x0fmissing_context\x18\x05 \x03(\tR\x0emissingContext\"\x95\x02\n" +
 	"\vExplanation\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
 	"\aallowed\x18\x02 \x01(\bR\aallowed\x12*\n" +
@@ -1188,23 +1249,25 @@ const file_tupl_v1_permissions_proto_rawDesc = "" +
 	"\x04more\x18\t \x01(\x05R\x04more\"x\n" +
 	"\x10BulkCheckRequest\x126\n" +
 	"\vconsistency\x18\x01 \x01(\v2\x14.tupl.v1.ConsistencyR\vconsistency\x12,\n" +
-	"\x05items\x18\x02 \x03(\v2\x16.tupl.v1.BulkCheckItemR\x05items\"\xcd\x01\n" +
+	"\x05items\x18\x02 \x03(\v2\x16.tupl.v1.BulkCheckItemR\x05items\"\x80\x02\n" +
 	"\rBulkCheckItem\x12.\n" +
 	"\bresource\x18\x01 \x01(\v2\x12.tupl.v1.ObjectRefR\bresource\x12\x1e\n" +
 	"\n" +
 	"permission\x18\x02 \x01(\tR\n" +
 	"permission\x12-\n" +
 	"\asubject\x18\x03 \x01(\v2\x13.tupl.v1.SubjectRefR\asubject\x12*\n" +
-	"\x0elegacy_allowed\x18\x04 \x01(\bH\x00R\rlegacyAllowed\x88\x01\x01B\x11\n" +
+	"\x0elegacy_allowed\x18\x04 \x01(\bH\x00R\rlegacyAllowed\x88\x01\x01\x121\n" +
+	"\acontext\x18\x05 \x01(\v2\x17.google.protobuf.StructR\acontextB\x11\n" +
 	"\x0f_legacy_allowed\"f\n" +
 	"\x11BulkCheckResponse\x122\n" +
 	"\aresults\x18\x01 \x03(\v2\x18.tupl.v1.BulkCheckResultR\aresults\x12\x1d\n" +
 	"\n" +
-	"checked_at\x18\x02 \x01(\tR\tcheckedAt\"~\n" +
+	"checked_at\x18\x02 \x01(\tR\tcheckedAt\"\xa7\x01\n" +
 	"\x0fBulkCheckResult\x12'\n" +
 	"\x06result\x18\x01 \x01(\x0e2\x0f.tupl.v1.ResultR\x06result\x12\x18\n" +
 	"\aallowed\x18\x02 \x01(\bR\aallowed\x12(\n" +
-	"\x05error\x18\x03 \x01(\v2\x12.tupl.v1.ItemErrorR\x05error\"Q\n" +
+	"\x05error\x18\x03 \x01(\v2\x12.tupl.v1.ItemErrorR\x05error\x12'\n" +
+	"\x0fmissing_context\x18\x04 \x03(\tR\x0emissingContext\"Q\n" +
 	"\tItemError\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x16\n" +
@@ -1222,7 +1285,7 @@ const file_tupl_v1_permissions_proto_rawDesc = "" +
 	"\brelation\x18\x03 \x01(\tR\brelation\x12\x12\n" +
 	"\x04expr\x18\x04 \x01(\tR\x04expr\x12/\n" +
 	"\bsubjects\x18\x05 \x03(\v2\x13.tupl.v1.SubjectRefR\bsubjects\x123\n" +
-	"\bchildren\x18\x06 \x03(\v2\x17.tupl.v1.PermissionTreeR\bchildren\"\xf2\x01\n" +
+	"\bchildren\x18\x06 \x03(\v2\x17.tupl.v1.PermissionTreeR\bchildren\"\xa5\x02\n" +
 	"\x16LookupResourcesRequest\x126\n" +
 	"\vconsistency\x18\x01 \x01(\v2\x14.tupl.v1.ConsistencyR\vconsistency\x12#\n" +
 	"\rresource_type\x18\x02 \x01(\tR\fresourceType\x12\x1e\n" +
@@ -1231,12 +1294,13 @@ const file_tupl_v1_permissions_proto_rawDesc = "" +
 	"permission\x12-\n" +
 	"\asubject\x18\x04 \x01(\v2\x13.tupl.v1.SubjectRefR\asubject\x12\x14\n" +
 	"\x05limit\x18\x05 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06cursor\x18\x06 \x01(\tR\x06cursor\"v\n" +
+	"\x06cursor\x18\x06 \x01(\tR\x06cursor\x121\n" +
+	"\acontext\x18\a \x01(\v2\x17.google.protobuf.StructR\acontext\"v\n" +
 	"\x17LookupResourcesResponse\x12!\n" +
 	"\fresource_ids\x18\x01 \x03(\tR\vresourceIds\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
 	"nextCursor\x12\x17\n" +
-	"\aread_at\x18\x03 \x01(\tR\x06readAt\"\xf0\x01\n" +
+	"\aread_at\x18\x03 \x01(\tR\x06readAt\"\xa3\x02\n" +
 	"\x15LookupSubjectsRequest\x126\n" +
 	"\vconsistency\x18\x01 \x01(\v2\x14.tupl.v1.ConsistencyR\vconsistency\x12.\n" +
 	"\bresource\x18\x02 \x01(\v2\x12.tupl.v1.ObjectRefR\bresource\x12\x1e\n" +
@@ -1245,7 +1309,8 @@ const file_tupl_v1_permissions_proto_rawDesc = "" +
 	"permission\x12!\n" +
 	"\fsubject_type\x18\x04 \x01(\tR\vsubjectType\x12\x14\n" +
 	"\x05limit\x18\x05 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06cursor\x18\x06 \x01(\tR\x06cursor\"\x98\x01\n" +
+	"\x06cursor\x18\x06 \x01(\tR\x06cursor\x121\n" +
+	"\acontext\x18\a \x01(\v2\x17.google.protobuf.StructR\acontext\"\x98\x01\n" +
 	"\x16LookupSubjectsResponse\x12\x1f\n" +
 	"\vsubject_ids\x18\x01 \x03(\tR\n" +
 	"subjectIds\x12\x1f\n" +
@@ -1299,47 +1364,52 @@ var file_tupl_v1_permissions_proto_goTypes = []any{
 	(*Consistency)(nil),             // 16: tupl.v1.Consistency
 	(*ObjectRef)(nil),               // 17: tupl.v1.ObjectRef
 	(*SubjectRef)(nil),              // 18: tupl.v1.SubjectRef
+	(*structpb.Struct)(nil),         // 19: google.protobuf.Struct
 }
 var file_tupl_v1_permissions_proto_depIdxs = []int32{
 	16, // 0: tupl.v1.CheckRequest.consistency:type_name -> tupl.v1.Consistency
 	17, // 1: tupl.v1.CheckRequest.resource:type_name -> tupl.v1.ObjectRef
 	18, // 2: tupl.v1.CheckRequest.subject:type_name -> tupl.v1.SubjectRef
-	0,  // 3: tupl.v1.CheckResponse.result:type_name -> tupl.v1.Result
-	3,  // 4: tupl.v1.CheckResponse.explanation:type_name -> tupl.v1.Explanation
-	17, // 5: tupl.v1.Explanation.object:type_name -> tupl.v1.ObjectRef
-	3,  // 6: tupl.v1.Explanation.children:type_name -> tupl.v1.Explanation
-	16, // 7: tupl.v1.BulkCheckRequest.consistency:type_name -> tupl.v1.Consistency
-	5,  // 8: tupl.v1.BulkCheckRequest.items:type_name -> tupl.v1.BulkCheckItem
-	17, // 9: tupl.v1.BulkCheckItem.resource:type_name -> tupl.v1.ObjectRef
-	18, // 10: tupl.v1.BulkCheckItem.subject:type_name -> tupl.v1.SubjectRef
-	7,  // 11: tupl.v1.BulkCheckResponse.results:type_name -> tupl.v1.BulkCheckResult
-	0,  // 12: tupl.v1.BulkCheckResult.result:type_name -> tupl.v1.Result
-	8,  // 13: tupl.v1.BulkCheckResult.error:type_name -> tupl.v1.ItemError
-	16, // 14: tupl.v1.ExpandRequest.consistency:type_name -> tupl.v1.Consistency
-	17, // 15: tupl.v1.ExpandRequest.resource:type_name -> tupl.v1.ObjectRef
-	11, // 16: tupl.v1.ExpandResponse.tree:type_name -> tupl.v1.PermissionTree
-	17, // 17: tupl.v1.PermissionTree.object:type_name -> tupl.v1.ObjectRef
-	18, // 18: tupl.v1.PermissionTree.subjects:type_name -> tupl.v1.SubjectRef
-	11, // 19: tupl.v1.PermissionTree.children:type_name -> tupl.v1.PermissionTree
-	16, // 20: tupl.v1.LookupResourcesRequest.consistency:type_name -> tupl.v1.Consistency
-	18, // 21: tupl.v1.LookupResourcesRequest.subject:type_name -> tupl.v1.SubjectRef
-	16, // 22: tupl.v1.LookupSubjectsRequest.consistency:type_name -> tupl.v1.Consistency
-	17, // 23: tupl.v1.LookupSubjectsRequest.resource:type_name -> tupl.v1.ObjectRef
-	1,  // 24: tupl.v1.PermissionsService.Check:input_type -> tupl.v1.CheckRequest
-	4,  // 25: tupl.v1.PermissionsService.BulkCheck:input_type -> tupl.v1.BulkCheckRequest
-	9,  // 26: tupl.v1.PermissionsService.Expand:input_type -> tupl.v1.ExpandRequest
-	12, // 27: tupl.v1.PermissionsService.LookupResources:input_type -> tupl.v1.LookupResourcesRequest
-	14, // 28: tupl.v1.PermissionsService.LookupSubjects:input_type -> tupl.v1.LookupSubjectsRequest
-	2,  // 29: tupl.v1.PermissionsService.Check:output_type -> tupl.v1.CheckResponse
-	6,  // 30: tupl.v1.PermissionsService.BulkCheck:output_type -> tupl.v1.BulkCheckResponse
-	10, // 31: tupl.v1.PermissionsService.Expand:output_type -> tupl.v1.ExpandResponse
-	13, // 32: tupl.v1.PermissionsService.LookupResources:output_type -> tupl.v1.LookupResourcesResponse
-	15, // 33: tupl.v1.PermissionsService.LookupSubjects:output_type -> tupl.v1.LookupSubjectsResponse
-	29, // [29:34] is the sub-list for method output_type
-	24, // [24:29] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	19, // 3: tupl.v1.CheckRequest.context:type_name -> google.protobuf.Struct
+	0,  // 4: tupl.v1.CheckResponse.result:type_name -> tupl.v1.Result
+	3,  // 5: tupl.v1.CheckResponse.explanation:type_name -> tupl.v1.Explanation
+	17, // 6: tupl.v1.Explanation.object:type_name -> tupl.v1.ObjectRef
+	3,  // 7: tupl.v1.Explanation.children:type_name -> tupl.v1.Explanation
+	16, // 8: tupl.v1.BulkCheckRequest.consistency:type_name -> tupl.v1.Consistency
+	5,  // 9: tupl.v1.BulkCheckRequest.items:type_name -> tupl.v1.BulkCheckItem
+	17, // 10: tupl.v1.BulkCheckItem.resource:type_name -> tupl.v1.ObjectRef
+	18, // 11: tupl.v1.BulkCheckItem.subject:type_name -> tupl.v1.SubjectRef
+	19, // 12: tupl.v1.BulkCheckItem.context:type_name -> google.protobuf.Struct
+	7,  // 13: tupl.v1.BulkCheckResponse.results:type_name -> tupl.v1.BulkCheckResult
+	0,  // 14: tupl.v1.BulkCheckResult.result:type_name -> tupl.v1.Result
+	8,  // 15: tupl.v1.BulkCheckResult.error:type_name -> tupl.v1.ItemError
+	16, // 16: tupl.v1.ExpandRequest.consistency:type_name -> tupl.v1.Consistency
+	17, // 17: tupl.v1.ExpandRequest.resource:type_name -> tupl.v1.ObjectRef
+	11, // 18: tupl.v1.ExpandResponse.tree:type_name -> tupl.v1.PermissionTree
+	17, // 19: tupl.v1.PermissionTree.object:type_name -> tupl.v1.ObjectRef
+	18, // 20: tupl.v1.PermissionTree.subjects:type_name -> tupl.v1.SubjectRef
+	11, // 21: tupl.v1.PermissionTree.children:type_name -> tupl.v1.PermissionTree
+	16, // 22: tupl.v1.LookupResourcesRequest.consistency:type_name -> tupl.v1.Consistency
+	18, // 23: tupl.v1.LookupResourcesRequest.subject:type_name -> tupl.v1.SubjectRef
+	19, // 24: tupl.v1.LookupResourcesRequest.context:type_name -> google.protobuf.Struct
+	16, // 25: tupl.v1.LookupSubjectsRequest.consistency:type_name -> tupl.v1.Consistency
+	17, // 26: tupl.v1.LookupSubjectsRequest.resource:type_name -> tupl.v1.ObjectRef
+	19, // 27: tupl.v1.LookupSubjectsRequest.context:type_name -> google.protobuf.Struct
+	1,  // 28: tupl.v1.PermissionsService.Check:input_type -> tupl.v1.CheckRequest
+	4,  // 29: tupl.v1.PermissionsService.BulkCheck:input_type -> tupl.v1.BulkCheckRequest
+	9,  // 30: tupl.v1.PermissionsService.Expand:input_type -> tupl.v1.ExpandRequest
+	12, // 31: tupl.v1.PermissionsService.LookupResources:input_type -> tupl.v1.LookupResourcesRequest
+	14, // 32: tupl.v1.PermissionsService.LookupSubjects:input_type -> tupl.v1.LookupSubjectsRequest
+	2,  // 33: tupl.v1.PermissionsService.Check:output_type -> tupl.v1.CheckResponse
+	6,  // 34: tupl.v1.PermissionsService.BulkCheck:output_type -> tupl.v1.BulkCheckResponse
+	10, // 35: tupl.v1.PermissionsService.Expand:output_type -> tupl.v1.ExpandResponse
+	13, // 36: tupl.v1.PermissionsService.LookupResources:output_type -> tupl.v1.LookupResourcesResponse
+	15, // 37: tupl.v1.PermissionsService.LookupSubjects:output_type -> tupl.v1.LookupSubjectsResponse
+	33, // [33:38] is the sub-list for method output_type
+	28, // [28:33] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_tupl_v1_permissions_proto_init() }

@@ -67,7 +67,7 @@ func TestValidateBadRelationships(t *testing.T) {
 		"testdata/badrel.yaml:9: invalid request: document:readme#viewer@user:*: relation document#viewer doesn't allow the wildcard user:*",
 		"testdata/badrel.yaml:10: invalid request: document:readme#view@user:bob: document#view is a permission",
 		"testdata/badrel.yaml:11: document:readme#viewer@user:alice is listed twice (also on line 8)",
-		"testdata/badrel.yaml:12: invalid relationship \"document:readme#viewer@user:carol[ip_allowed]\": caveats are not supported yet; the only suffix is [expiration:<time>]",
+		"testdata/badrel.yaml:12: invalid request: document:readme#viewer@user:carol[ip_allowed]: relation document#viewer doesn't allow user with ip_allowed (it allows user)",
 		"FAIL testdata/badrel.yaml: 4 problems")
 }
 

@@ -43,7 +43,7 @@ local rev = h + 1
 local entries = {}
 for i, key in ipairs(keys) do
   local vs = versions(key)
-  entries[i] = entry(key, vs[#vs][3])
+  entries[i] = entry(key, vs[#vs][3], vs[#vs][4])
   vs[#vs][2] = rev
   setVersions(key, vs)
   redis.call('ZADD', P .. 'dead', rev, key)

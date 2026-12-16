@@ -10,6 +10,7 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -25,8 +26,8 @@ type Result int
 const (
 	Denied Result = iota
 	Allowed
-	// Conditional means the answer depends on caveat context. Caveats are not
-	// supported yet, so no check returns it.
+	// Conditional means the answer depends on caveat context the request
+	// didn't give. It is not an allow.
 	Conditional
 )
 
@@ -47,6 +48,9 @@ type Request struct {
 	Resource   tuple.Object
 	Permission string
 	Subject    tuple.Subject
+	// Context supplies caveats' parameters. A relationship's stored context
+	// wins where both set one. Nil means the evaluator's Options.Context.
+	Context map[string]any
 }
 
 func (r Request) String() string {
@@ -67,6 +71,16 @@ type Options struct {
 	// has expired by then counts as absent. The zero time means the time
 	// New is called. One request uses one now throughout.
 	Now time.Time
+	// Context supplies caveats' parameters to lookups, and to checks whose
+	// Request has none.
+	Context map[string]any
+}
+
+// Decision is a check's answer: Allowed, Denied, or Conditional, when a
+// caveat needs context the request didn't give; Missing names it, sorted.
+type Decision struct {
+	Result  Result
+	Missing []string
 }
 
 const (
@@ -114,14 +128,20 @@ type node struct {
 
 func (n node) String() string { return n.obj.String() + "#" + n.rel }
 
+// memoKey keys a node's value by subject and by the request's context, in
+// canonical JSON: requests of one BulkCheck may give different contexts.
 type memoKey struct {
 	node
 	sub tuple.Subject
+	ctx string
 }
 
 type memoVal struct {
-	ok  bool
-	exp *Explanation
+	ok      bool
+	cond    bool
+	missing []string
+	failed  error
+	exp     *Explanation
 }
 
 // New returns an evaluator for s at the snapshot r.
@@ -146,26 +166,51 @@ func (e *Evaluator) Now() time.Time { return e.opts.Now }
 // means they hold for good at this revision.
 func (e *Evaluator) Until() tuple.Expiration { return e.reader.Next() }
 
-// Check answers one request. On any error the result is Denied.
+// TouchedCaveat reports whether any relationship read so far had a caveat,
+// on any side: an answer computed from one may depend on the context, so it
+// isn't kept for another request.
+func (e *Evaluator) TouchedCaveat() bool { return e.reader.TouchedCaveat() }
+
+// Check answers one request: Allowed, Denied, or Conditional. On any error
+// the result is Denied.
 func (e *Evaluator) Check(ctx context.Context, req Request) (Result, error) {
-	ok, _, err := e.run(ctx, req, false)
-	if err != nil || !ok {
-		return Denied, err
+	d, err := e.Decide(ctx, req)
+	return d.Result, err
+}
+
+// Decide answers one request, with what a conditional answer lacks.
+func (e *Evaluator) Decide(ctx context.Context, req Request) (Decision, error) {
+	out, _, err := e.run(ctx, req, false)
+	if err != nil {
+		return Decision{Result: Denied}, err
 	}
-	return Allowed, nil
+	return decision(out), nil
+}
+
+func decision(out outcome) Decision {
+	switch {
+	case out.ok:
+		return Decision{Result: Allowed}
+	case out.cond:
+		return Decision{Result: Conditional, Missing: out.missing}
+	}
+	return Decision{Result: Denied}
 }
 
 // Explain answers a request and says why: the relationships that grant
 // access, or where each path to it stops.
 func (e *Evaluator) Explain(ctx context.Context, req Request) (Result, *Explanation, error) {
-	ok, exp, err := e.run(ctx, req, true)
+	d, exp, err := e.ExplainDecision(ctx, req)
+	return d.Result, exp, err
+}
+
+// ExplainDecision is Explain, with what a conditional answer lacks.
+func (e *Evaluator) ExplainDecision(ctx context.Context, req Request) (Decision, *Explanation, error) {
+	out, exp, err := e.run(ctx, req, true)
 	if err != nil {
-		return Denied, nil, err
+		return Decision{Result: Denied}, nil, err
 	}
-	if !ok {
-		return Denied, exp, nil
-	}
-	return Allowed, exp, nil
+	return decision(out), exp, nil
 }
 
 // Outcome is one answer of a BulkCheck.
@@ -209,12 +254,20 @@ func (e *Evaluator) validate(req Request) error {
 	return nil
 }
 
-func (e *Evaluator) run(ctx context.Context, req Request, explain bool) (bool, *Explanation, error) {
+func (e *Evaluator) run(ctx context.Context, req Request, explain bool) (outcome, *Explanation, error) {
 	if err := e.validate(req); err != nil {
-		return false, nil, err
+		return no, nil, err
+	}
+	context := req.Context
+	if context == nil {
+		context = e.opts.Context
+	}
+	ctxKey, err := contextKey(context)
+	if err != nil {
+		return no, nil, err
 	}
 	root := node{req.Resource, req.Permission}
-	c := &check{e: e, ctx: ctx, sub: req.Subject, explain: explain, path: map[node]int{}}
+	c := &check{e: e, ctx: ctx, sub: req.Subject, explain: explain, path: map[node]int{}, context: context, ctxKey: ctxKey}
 	out, exp, err := c.visit(root)
 	defer func() { e.stats.Visited += c.work + c.solved }()
 	if errors.Is(err, errNeedSolve) {
@@ -222,16 +275,38 @@ func (e *Evaluator) run(ctx context.Context, req Request, explain bool) (bool, *
 		var ok bool
 		ok, err = c.solve(root)
 		if err != nil {
-			return false, nil, fmt.Errorf("check %s: %w", req, err)
+			return no, nil, fmt.Errorf("check %s: %w", req, err)
 		}
 		if explain {
 			exp = &Explanation{Object: root.obj, Relation: root.rel, Kind: KindFixpoint, Allowed: ok,
 				Note: fmt.Sprintf("relationships form a cycle through an exclusion; solved exactly over %d nodes", c.solved)}
 		}
-		return ok, exp, nil
+		if ok {
+			return yes, exp, nil
+		}
+		return no, exp, nil
+	}
+	if err == nil && out.failed != nil {
+		err = out.failed
 	}
 	if err != nil {
-		return false, nil, fmt.Errorf("check %s: %w", req, err)
+		return no, nil, fmt.Errorf("check %s: %w", req, err)
 	}
-	return out.ok, bound(exp, maxNodes), nil
+	return out, bound(exp, maxNodes), nil
+}
+
+// contextKey is a request context in canonical JSON, for the memo; empty
+// for none. It is bounded like a stored context.
+func contextKey(context map[string]any) (string, error) {
+	if len(context) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(context)
+	if err != nil {
+		return "", datastore.Invalid("the caveat context: %v", err)
+	}
+	if len(b) > tuple.MaxContextBytes {
+		return "", datastore.Invalid("the caveat context has %d bytes; the limit is %d", len(b), tuple.MaxContextBytes)
+	}
+	return string(b), nil
 }

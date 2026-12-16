@@ -90,11 +90,23 @@ func ValidateRelationship(s *schema.Schema, r Relationship) error {
 	if m.Kind == schema.Permission {
 		return datastore.Invalid("%s: %s#%s is a permission; only relations can be written", r, r.Resource.Type, r.Relation)
 	}
-	if m.Allows(r.Subject) && !m.AllowsRelationship(r.Subject, r.Expiration != 0) {
-		if r.Expiration != 0 {
-			return datastore.Invalid("%s: relation %s#%s doesn't allow %s with an expiration (it allows %s)", r.Full(), r.Resource.Type, r.Relation, r.Subject.Type, allowedTypes(m))
+	if m.Allows(r.Subject) && !m.AllowsRelationship(r.Subject, r.Expiration != 0, r.Caveat.Name) {
+		form := (&schema.TypeRef{Type: r.Subject.Type, Relation: r.Subject.Relation, Wildcard: r.Subject.IsWildcard(),
+			Expiration: r.Expiration != 0, Caveat: r.Caveat.Name}).String()
+		return datastore.Invalid("%s: relation %s#%s doesn't allow %s (it allows %s)", r.Full(), r.Resource.Type, r.Relation, form, allowedTypes(m))
+	}
+	if r.Caveat.Name != "" {
+		_, prog := s.Caveat(r.Caveat.Name)
+		if prog == nil {
+			return datastore.Invalid("%s: the schema has no caveat %q", r.Full(), r.Caveat.Name)
 		}
-		return datastore.Invalid("%s: relation %s#%s allows %s only with an expiration (it allows %s)", r, r.Resource.Type, r.Relation, r.Subject.Type, allowedTypes(m))
+		context, err := r.Caveat.ContextMap()
+		if err != nil {
+			return datastore.Invalid("%s: %v", r.Full(), err)
+		}
+		if err := prog.CheckContext(context); err != nil {
+			return datastore.Invalid("%s: %v", r.Full(), err)
+		}
 	}
 	if !m.Allows(r.Subject) {
 		what := "subject type " + r.Subject.Type

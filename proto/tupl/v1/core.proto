@@ -4,6 +4,7 @@ package tupl.v1;
 
 option go_package = "github.com/chandanpasunoori/tupl/gen/tupl/v1;tuplv1";
 
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 // An object, such as document:readme.
@@ -30,6 +31,16 @@ message Relationship {
   // the subject's type "with expiration" accept it, and a write refuses one
   // that has already passed.
   google.protobuf.Timestamp expires_at = 4;
+  // The condition the relationship holds under, when it has one. Only
+  // relations that list the subject's type "with" that caveat accept it.
+  ContextualizedCaveat caveat = 5;
+}
+
+// A caveat of the schema, and the context stored with it. Where a request's
+// context sets the same parameter, the stored value wins.
+message ContextualizedCaveat {
+  string name = 1;
+  google.protobuf.Struct context = 2;
 }
 
 // Selects subjects. An empty id matches any id including "*"; id "*" matches

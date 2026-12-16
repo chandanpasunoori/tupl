@@ -6,13 +6,13 @@
 -- were deleted, and the earliest expiration left, '0' for none.
 local before = tonumber(ARGV[1])
 local cands = redis.call('ZRANGEBYSCORE', P .. 'x', '-inf', ARGV[1], 'LIMIT', 0, tonumber(ARGV[2]))
-local keys, x = {}, {}
+local keys, x, c = {}, {}, {}
 for _, k in ipairs(cands) do
   local vs = versions(k)
   local live = isLive(vs) and vs[#vs][3] ~= '0'
   if live and expired(vs[#vs][3], before) then
     keys[#keys + 1] = k
-    x[k] = vs[#vs][3]
+    x[k], c[k] = vs[#vs][3], vs[#vs][4]
   elseif live then
     redis.call('ZADD', P .. 'x', vs[#vs][3], k)
   else
@@ -31,7 +31,7 @@ if #keys > 0 then
     setVersions(k, vs)
     redis.call('ZADD', P .. 'dead', rev, k)
     redis.call('ZREM', P .. 'x', k)
-    entries[i] = entry(k, x[k])
+    entries[i] = entry(k, x[k], c[k])
   end
   commit(rev, {}, entries, nil, ARGV[3])
 end

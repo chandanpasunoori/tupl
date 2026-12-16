@@ -202,9 +202,13 @@ func (s *Snapshot) Evaluator() *eval.Evaluator { return s.EvaluatorAt(time.Time{
 
 // EvaluatorAt is Evaluator judging expirations at now, such as the moment a
 // request arrived; the zero time means the time it is made.
-func (s *Snapshot) EvaluatorAt(now time.Time) *eval.Evaluator {
+func (s *Snapshot) EvaluatorAt(now time.Time) *eval.Evaluator { return s.EvaluatorFor(now, nil) }
+
+// EvaluatorFor is EvaluatorAt with context for caveats' parameters, which
+// lookups use, and checks whose request gives none.
+func (s *Snapshot) EvaluatorFor(now time.Time, context map[string]any) *eval.Evaluator {
 	opts := s.z.opts
-	opts.Now = now
+	opts.Now, opts.Context = now, context
 	return eval.New(s.loaded.schema, s.reader, opts)
 }
 

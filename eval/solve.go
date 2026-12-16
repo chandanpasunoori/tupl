@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -98,7 +99,7 @@ func (c *check) solve(root node) (bool, error) {
 	}
 	for i, nd := range s.nodes {
 		if !s.isAux[i] && known[i] == possible[i] {
-			c.e.memo[memoKey{nd, c.sub}] = memoVal{ok: known[i]}
+			c.e.memo[memoKey{nd, c.sub, c.ctxKey}] = memoVal{ok: known[i]}
 		}
 	}
 	switch {
@@ -160,7 +161,13 @@ func (s *solver) define(n node) (formula, error) {
 	if n.obj.Type == c.sub.Type && n.obj.ID == c.sub.ID && n.rel == c.sub.Relation {
 		return constant(true), nil
 	}
-	if v, ok := c.e.memo[memoKey{n, c.sub}]; ok {
+	if v, ok := c.e.memo[memoKey{n, c.sub, c.ctxKey}]; ok {
+		if v.failed != nil {
+			return formula{}, v.failed
+		}
+		if v.cond {
+			return formula{}, errConditionalCycle
+		}
 		return constant(v.ok), nil
 	}
 	m := c.e.schema.Member(n.obj.Type, n.rel)
@@ -171,27 +178,38 @@ func (s *solver) define(n node) (formula, error) {
 		return s.expr(n, m.Expr)
 	}
 	or := formula{op: fOr}
+	direct := func(sub tuple.Subject) error {
+		r, found, err := c.find(n, sub)
+		if err != nil || !found {
+			return err
+		}
+		v, err := s.decided(r)
+		or.kids = append(or.kids, constant(v))
+		return err
+	}
 	if m.Allows(c.sub) {
-		found, err := c.exists(n, c.sub)
-		if err != nil {
+		if err := direct(c.sub); err != nil {
 			return formula{}, err
 		}
-		or.kids = append(or.kids, constant(found))
 	}
 	if wild := (tuple.Subject{Type: c.sub.Type, ID: tuple.Wildcard}); c.sub.Relation == "" && m.Allows(wild) {
-		found, err := c.exists(n, wild)
-		if err != nil {
+		if err := direct(wild); err != nil {
 			return formula{}, err
 		}
-		or.kids = append(or.kids, constant(found))
 	}
 	for _, t := range subjectSets(m) {
-		subs, err := c.subjects(n, &datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
+		rels, err := c.rels(n, &datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
 		if err != nil {
 			return formula{}, err
 		}
-		for _, sub := range subs {
-			or.kids = append(or.kids, formula{op: fAtom, atom: s.atom(node{sub.Object(), sub.Relation})})
+		for _, r := range rels {
+			if v, err := s.decided(r); err != nil || !v {
+				if err != nil {
+					return formula{}, err
+				}
+				continue
+			}
+			or.kids = append(or.kids, formula{op: fAtom, atom: s.atom(node{r.Subject.Object(), r.Subject.Relation})})
 		}
 	}
 	return or, nil
@@ -228,18 +246,45 @@ func (s *solver) expr(n node, e schema.Expr) (formula, error) {
 		sub := s.newAtom(auxKey{n, e.Sub}, node{}, true, func() (formula, error) { return s.expr(n, e.Sub) })
 		return formula{op: fAnd, kids: []formula{base, {op: fNot, atom: sub}}}, nil
 	case *schema.Arrow:
-		left := s.c.e.schema.Member(n.obj.Type, e.Left)
-		subs, err := s.c.subjects(node{n.obj, e.Left}, nil)
+		rels, err := s.c.rels(node{n.obj, e.Left}, nil)
 		if err != nil {
 			return formula{}, err
 		}
 		f := formula{op: fOr}
-		for _, sub := range subs {
-			if left.Allows(sub) && s.c.e.schema.Member(sub.Type, e.Right) != nil {
-				f.kids = append(f.kids, formula{op: fAtom, atom: s.atom(node{sub.Object(), e.Right})})
+		for _, r := range rels {
+			if s.c.e.schema.Member(r.Subject.Type, e.Right) == nil {
+				continue
 			}
+			if v, err := s.decided(r); err != nil || !v {
+				if err != nil {
+					return formula{}, err
+				}
+				continue
+			}
+			f.kids = append(f.kids, formula{op: fAtom, atom: s.atom(node{r.Subject.Object(), e.Right})})
 		}
 		return f, nil
 	}
 	return formula{}, fmt.Errorf("unknown expression %T", e)
+}
+
+// errConditionalCycle is a caveat the context doesn't decide, inside a cycle
+// through an exclusion: the solver works in two values, so it says so
+// rather than guess.
+var errConditionalCycle = errors.New("the answer depends on caveat context inside a cycle through an exclusion")
+
+// decided returns whether r's caveat holds, for the solver: true or false;
+// its failure, if it fails; or errConditionalCycle when the context doesn't
+// decide it.
+func (s *solver) decided(r tuple.Relationship) (bool, error) {
+	v, err := s.c.caveat(r)
+	switch {
+	case err != nil:
+		return false, err
+	case v.failed != nil:
+		return false, v.failed
+	case v.cond:
+		return false, errConditionalCycle
+	}
+	return v.ok, nil
 }

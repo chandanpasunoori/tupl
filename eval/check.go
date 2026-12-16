@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/chandanpasunoori/tupl/datastore"
@@ -20,11 +22,21 @@ const certain = math.MaxInt
 // solved exactly by solve.
 var errNeedSolve = errors.New("needs the fixpoint solver")
 
-// outcome is a node's value. A false outcome with dep < certain is
-// provisional: it assumed the open node at path depth dep was false.
+// outcome is a node's value: allowed (ok); failed, when a caveat it rests
+// on failed to evaluate; conditional (cond: it depends on caveat context the
+// request lacks, named in missing); or none of these, a denial. Failed and
+// conditional are both unknown, and combine as unknowns do: allowed or
+// anything is allowed, denied and anything is denied, and failed wins over
+// conditional, since no context mends it. These rules don't depend on the
+// order operands are met in, so neither does an answer. A value that isn't
+// allowed, with dep < certain, is provisional: it assumed the open node at
+// path depth dep was false.
 type outcome struct {
-	ok  bool
-	dep int
+	ok      bool
+	cond    bool
+	missing []string
+	failed  error
+	dep     int
 }
 
 var (
@@ -32,9 +44,77 @@ var (
 	no  = outcome{ok: false, dep: certain}
 )
 
+func maybe(missing []string) outcome { return outcome{cond: true, missing: missing, dep: certain} }
+
+func (o outcome) denied() bool { return !o.ok && !o.cond && o.failed == nil }
+
+// unknown reports whether o is conditional or failed.
+func (o outcome) unknown() bool { return !o.ok && (o.cond || o.failed != nil) }
+
+// orInto folds o, not allowed, into acc for a union: acc becomes
+// conditional or failed if o is, and stays provisional while o is.
+func orInto(acc, o outcome) outcome {
+	if o.cond {
+		acc.cond = true
+		acc.missing = mergeMissing(acc.missing, o.missing)
+	}
+	acc.failed = firstFailure(acc.failed, o.failed)
+	acc.dep = min(acc.dep, o.dep)
+	return acc
+}
+
+// firstFailure picks one of two failures the same way whatever the order
+// they were met in: the one whose message sorts first.
+func firstFailure(a, b error) error {
+	switch {
+	case a == nil:
+		return b
+	case b == nil || a.Error() <= b.Error():
+		return a
+	}
+	return b
+}
+
+// and is Kleene's: a certain denial on either side decides; allowed and
+// allowed is allowed; anything else with a conditional is conditional.
+func and(a, b outcome) outcome {
+	switch {
+	case a.denied() && b.denied():
+		if a.dep == certain || b.dep == certain {
+			return no
+		}
+		return outcome{dep: min(a.dep, b.dep)}
+	case a.denied():
+		return a
+	case b.denied():
+		return b
+	case a.ok && b.ok:
+		return yes
+	}
+	dep := certain
+	for _, o := range []outcome{a, b} {
+		if !o.ok {
+			dep = min(dep, o.dep)
+		}
+	}
+	return outcome{cond: a.cond || b.cond, missing: mergeMissing(a.missing, b.missing), failed: firstFailure(a.failed, b.failed), dep: dep}
+}
+
+func mergeMissing(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	out := slices.Concat(a, b)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // check is one Check: a depth-first search that treats a node already on the
 // path as false, which gives the least fixpoint for +, &, -> and subject
-// sets. A false that depends on an open node is not memoised.
+// sets. A value that isn't allowed and depends on an open node is not
+// memoised. Operands are evaluated in schema order and relationships in key
+// order, each stopping at the first that decides, so which error, if any,
+// a check meets doesn't depend on write order: any error met is the answer.
 type check struct {
 	e       *Evaluator
 	ctx     context.Context
@@ -44,18 +124,19 @@ type check struct {
 	stack   []node
 	work    int
 	solved  int
+	// context supplies caveats' parameters, and ctxKey is it in canonical
+	// JSON, for the memo.
+	context map[string]any
+	ctxKey  string
 }
 
 func (c *check) visit(n node) (outcome, *Explanation, error) {
 	if n.obj.Type == c.sub.Type && n.obj.ID == c.sub.ID && n.rel == c.sub.Relation {
 		return yes, c.leaf(n, KindSelf, true, ""), nil
 	}
-	key := memoKey{n, c.sub}
+	key := memoKey{n, c.sub, c.ctxKey}
 	if v, ok := c.e.memo[key]; ok && (v.exp != nil || !c.explain) {
-		if v.ok {
-			return yes, v.exp, nil
-		}
-		return no, v.exp, nil
+		return outcome{ok: v.ok, cond: v.cond, missing: v.missing, failed: v.failed, dep: certain}, v.exp, nil
 	}
 	if d, ok := c.path[n]; ok {
 		return outcome{ok: false, dep: d}, c.leaf(n, KindCycle, false, "already being evaluated higher up; counts as no"), nil
@@ -82,7 +163,7 @@ func (c *check) visit(n node) (outcome, *Explanation, error) {
 		out.dep = certain
 	}
 	if out.dep == certain {
-		c.e.memo[key] = memoVal{ok: out.ok, exp: exp}
+		c.e.memo[key] = memoVal{ok: out.ok, cond: out.cond, missing: out.missing, failed: out.failed, exp: exp}
 	}
 	return out, exp, nil
 }
@@ -115,8 +196,26 @@ func (c *check) member(n node) (outcome, *Explanation, error) {
 	if c.explain {
 		exp = &Explanation{Object: n.obj, Relation: n.rel, Kind: KindPermission, Expr: schema.FormatExprShort(m.Expr, maxExprText), Allowed: out.ok}
 		exp.add(child)
+		exp.Note = unknownNote(out)
 	}
 	return out, exp, nil
+}
+
+func conditionalNote(missing []string) string {
+	return "conditional: the context lacks " + strings.Join(missing, ", ")
+}
+
+// unknownNote says why o is unknown, or nothing if it isn't.
+func unknownNote(o outcome) string {
+	switch {
+	case o.ok:
+		return ""
+	case o.failed != nil:
+		return "failed: " + o.failed.Error()
+	case o.cond:
+		return conditionalNote(o.missing)
+	}
+	return ""
 }
 
 func (c *check) relation(n node, m *schema.Member) (outcome, *Explanation, error) {
@@ -124,64 +223,110 @@ func (c *check) relation(n node, m *schema.Member) (outcome, *Explanation, error
 	if c.explain {
 		exp = &Explanation{Object: n.obj, Relation: n.rel, Kind: KindRelation}
 	}
-	if m.Allows(c.sub) {
-		found, err := c.exists(n, c.sub)
-		if err != nil {
-			return no, nil, err
+	acc := no
+	direct := func(kind Kind, s tuple.Subject) (bool, error) {
+		r, found, err := c.find(n, s)
+		if err != nil || !found {
+			return false, err
 		}
-		if found {
-			return c.granted(exp, n, KindTuple, c.sub), exp, nil
+		cv, err := c.caveat(r)
+		if err != nil {
+			return false, err
+		}
+		if cv.ok {
+			c.granted(exp, n, kind, r)
+			return true, nil
+		}
+		acc = orInto(acc, cv)
+		exp.add(c.tupleNode(n, r, cv, nil))
+		return false, nil
+	}
+	if m.Allows(c.sub) {
+		if ok, err := direct(KindTuple, c.sub); ok || err != nil {
+			return yes, exp, err
 		}
 	}
 	if c.sub.Relation == "" {
-		wild := tuple.Subject{Type: c.sub.Type, ID: tuple.Wildcard}
-		if m.Allows(wild) {
-			found, err := c.exists(n, wild)
-			if err != nil {
-				return no, nil, err
-			}
-			if found {
-				return c.granted(exp, n, KindWildcard, wild), exp, nil
+		if wild := (tuple.Subject{Type: c.sub.Type, ID: tuple.Wildcard}); m.Allows(wild) {
+			if ok, err := direct(KindWildcard, wild); ok || err != nil {
+				return yes, exp, err
 			}
 		}
 	}
-	out := no
 	for _, t := range subjectSets(m) {
-		subs, err := c.subjects(n, &datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
+		rels, err := c.rels(n, &datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
 		if err != nil {
 			return no, nil, err
 		}
-		for _, s := range subs {
-			o, child, err := c.visit(node{s.Object(), s.Relation})
+		for _, r := range rels {
+			cv, err := c.caveat(r)
 			if err != nil {
 				return no, nil, err
 			}
-			if o.ok {
+			if cv.denied() {
+				exp.add(c.tupleNode(n, r, cv, nil))
+				continue
+			}
+			o, child, err := c.visit(node{r.Subject.Object(), r.Subject.Relation})
+			if err != nil {
+				return no, nil, err
+			}
+			v := and(cv, o)
+			if v.ok {
 				if exp != nil {
 					exp.Allowed = true
-					exp.Children = nil
-					exp.add(&Explanation{Kind: KindTuple, Tuple: tupleString(n, s), Allowed: true, Children: []*Explanation{child}})
+					exp.Children, exp.More, exp.Note = nil, 0, ""
+					exp.add(c.tupleNode(n, r, v, child))
 				}
 				return yes, exp, nil
 			}
-			out.dep = min(out.dep, o.dep)
-			if exp != nil {
-				exp.add(&Explanation{Kind: KindTuple, Tuple: tupleString(n, s), Children: []*Explanation{child}})
-			}
+			acc = orInto(acc, v)
+			exp.add(c.tupleNode(n, r, v, child))
 		}
 	}
-	if exp != nil && len(exp.Children) == 0 && exp.More == 0 {
-		exp.Note = "no relationship grants " + c.sub.String()
+	if exp != nil {
+		switch {
+		case acc.unknown():
+			exp.Note = unknownNote(acc)
+		case len(exp.Children) == 0 && exp.More == 0:
+			exp.Note = "no relationship grants " + c.sub.String()
+		}
 	}
-	return out, exp, nil
+	return acc, exp, nil
 }
 
-func (c *check) granted(exp *Explanation, n node, kind Kind, s tuple.Subject) outcome {
+// granted records, in exp, the relationship r that grants n.
+func (c *check) granted(exp *Explanation, n node, kind Kind, r tuple.Relationship) {
 	if exp != nil {
 		exp.Allowed = true
-		exp.add(&Explanation{Kind: kind, Tuple: tupleString(n, s), Allowed: true})
+		exp.Children, exp.More, exp.Note = nil, 0, ""
+		node := c.tupleNode(n, r, yes, nil)
+		node.Kind = kind
+		exp.add(node)
 	}
-	return yes
+}
+
+// tupleNode explains relationship r on n's relation, with its value v and
+// the subject's explanation, child, when it is a subject set.
+func (c *check) tupleNode(n node, r tuple.Relationship, v outcome, child *Explanation) *Explanation {
+	if !c.explain {
+		return nil
+	}
+	e := &Explanation{Kind: KindTuple, Tuple: tupleString(n, r.Subject), Allowed: v.ok}
+	if child != nil {
+		e.Children = []*Explanation{child}
+	}
+	if r.Caveat.Name != "" {
+		switch {
+		case v.unknown():
+			e.Note = "caveat " + r.Caveat.Name + ": " + unknownNote(v)
+		case v.denied() && child == nil:
+			e.Note = "caveat " + r.Caveat.Name + ": false"
+		default:
+			e.Note = "caveat " + r.Caveat.Name + ": true"
+		}
+	}
+	return e
 }
 
 func tupleString(n node, s tuple.Subject) string { return n.String() + "@" + s.String() }
@@ -194,7 +339,7 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 		return no, c.op(KindNil, e, false), nil
 	case *schema.Union:
 		exp := c.op(KindUnion, e, false)
-		out := no
+		acc := no
 		for _, x := range e.Items {
 			o, child, err := c.expr(n, x)
 			if err != nil {
@@ -208,18 +353,19 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 				}
 				return yes, exp, nil
 			}
-			out.dep = min(out.dep, o.dep)
+			acc = orInto(acc, o)
 			exp.add(child)
 		}
-		return out, exp, nil
+		return acc, exp, nil
 	case *schema.Intersect:
 		exp := c.op(KindIntersection, e, true)
+		acc := yes
 		for _, x := range e.Items {
 			o, child, err := c.expr(n, x)
 			if err != nil {
 				return no, nil, err
 			}
-			if !o.ok {
+			if o.denied() {
 				// The terms it had stay listed before the one it lacked,
 				// so a denial shows how close it came.
 				if exp != nil {
@@ -228,9 +374,13 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 				}
 				return o, exp, nil
 			}
+			acc = and(acc, o)
 			exp.add(child)
 		}
-		return yes, exp, nil
+		if exp != nil {
+			exp.Allowed = acc.ok
+		}
+		return acc, exp, nil
 	case *schema.Exclude:
 		exp := c.op(KindExclusion, e, false)
 		base, bexp, err := c.expr(n, e.Base)
@@ -238,7 +388,7 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 			return no, nil, err
 		}
 		exp.add(bexp)
-		if !base.ok {
+		if base.denied() {
 			return base, exp, nil
 		}
 		sub, sexp, err := c.expr(n, e.Sub)
@@ -251,11 +401,15 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 			return no, exp, nil
 		case sub.dep != certain:
 			return no, nil, errNeedSolve
+		case sub.unknown():
+			// Taken away only if the caveat holds: unknown.
+			return outcome{cond: base.cond || sub.cond, missing: mergeMissing(base.missing, sub.missing),
+				failed: firstFailure(base.failed, sub.failed), dep: base.dep}, exp, nil
 		}
 		if exp != nil {
-			exp.Allowed = true
+			exp.Allowed = base.ok
 		}
-		return yes, exp, nil
+		return base, exp, nil
 	case *schema.Arrow:
 		return c.arrow(n, e)
 	}
@@ -264,24 +418,31 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 
 func (c *check) arrow(n node, a *schema.Arrow) (outcome, *Explanation, error) {
 	exp := c.op(KindArrow, a, false)
-	left := c.e.schema.Member(n.obj.Type, a.Left)
-	subs, err := c.subjects(node{n.obj, a.Left}, nil)
+	rels, err := c.rels(node{n.obj, a.Left}, nil)
 	if err != nil {
 		return no, nil, err
 	}
-	seen := map[tuple.Object]bool{}
-	out := no
-	for _, s := range subs {
-		if !left.Allows(s) || seen[s.Object()] || c.e.schema.Member(s.Type, a.Right) == nil {
+	acc := no
+	for _, r := range rels {
+		s := r.Subject
+		if c.e.schema.Member(s.Type, a.Right) == nil {
 			continue
 		}
-		seen[s.Object()] = true
+		cv, err := c.caveat(r)
+		if err != nil {
+			return no, nil, err
+		}
+		if cv.denied() {
+			exp.add(c.tupleNode(node{n.obj, a.Left}, r, cv, nil))
+			continue
+		}
 		o, child, err := c.visit(node{s.Object(), a.Right})
 		if err != nil {
 			return no, nil, err
 		}
-		link := &Explanation{Kind: KindTuple, Tuple: tupleString(node{n.obj, a.Left}, s), Allowed: o.ok, Children: []*Explanation{child}}
-		if o.ok {
+		v := and(cv, o)
+		link := c.tupleNode(node{n.obj, a.Left}, r, v, child)
+		if v.ok {
 			if exp != nil {
 				exp.Allowed = true
 				exp.Children, exp.More = nil, 0
@@ -289,13 +450,13 @@ func (c *check) arrow(n node, a *schema.Arrow) (outcome, *Explanation, error) {
 			}
 			return yes, exp, nil
 		}
-		out.dep = min(out.dep, o.dep)
+		acc = orInto(acc, v)
 		exp.add(link)
 	}
 	if exp != nil && len(exp.Children) == 0 {
 		exp.Note = "no " + a.Left + " relationships"
 	}
-	return out, exp, nil
+	return acc, exp, nil
 }
 
 func (c *check) op(kind Kind, e schema.Expr, allowed bool) *Explanation {
@@ -312,44 +473,89 @@ func (c *check) leaf(n node, kind Kind, allowed bool, note string) *Explanation 
 	return &Explanation{Object: n.obj, Relation: n.rel, Kind: kind, Allowed: allowed, Note: note}
 }
 
-// exists reports whether n has the relationship with exactly subject s, in
-// a form n's relation allows: expiring only where it lists the type "with
-// expiration". An expired relationship isn't there at all.
-func (c *check) exists(n node, s tuple.Subject) (bool, error) {
+// find returns n's relationship with exactly subject s, if there is one
+// that n's relation allows: expiring only where it lists the type "with
+// expiration", and under a caveat only where it lists "with" that caveat.
+// An expired relationship isn't there at all.
+func (c *check) find(n node, s tuple.Subject) (tuple.Relationship, bool, error) {
 	f := datastore.Filter{
 		ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel,
 		Subject: &datastore.SubjectFilter{Type: s.Type, ID: s.ID, Relation: new(s.Relation)},
 	}
 	for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {
 		if err != nil {
-			return false, err
+			return tuple.Relationship{}, false, err
 		}
-		return c.allowed(n, r), nil
+		return r, c.allowed(n, r), nil
 	}
-	return false, nil
+	return tuple.Relationship{}, false, nil
 }
 
-// subjects returns the subjects of n's relationships that its relation
-// allows, in key order.
-func (c *check) subjects(n node, sf *datastore.SubjectFilter) ([]tuple.Subject, error) {
+// rels returns n's relationships that its relation allows, in key order.
+func (c *check) rels(n node, sf *datastore.SubjectFilter) ([]tuple.Relationship, error) {
 	f := datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel, Subject: sf}
-	var out []tuple.Subject
+	var out []tuple.Relationship
 	for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{}) {
 		if err != nil {
 			return nil, err
 		}
 		if c.allowed(n, r) {
-			out = append(out, r.Subject)
+			out = append(out, r)
 		}
 	}
 	return out, nil
 }
 
-// allowed reports whether n's relation allows r as stored: its subject, and
-// whether it expires.
+// subjectsOf returns the subjects of n's relationships that its relation
+// allows, in key order, whatever their caveats: Expand lists them all.
+func (c *check) subjectsOf(n node, sf *datastore.SubjectFilter) ([]tuple.Subject, error) {
+	rels, err := c.rels(n, sf)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tuple.Subject, len(rels))
+	for i, r := range rels {
+		out[i] = r.Subject
+	}
+	return out, nil
+}
+
+// allowed reports whether n's relation allows r as stored: its subject,
+// whether it expires, and its caveat.
 func (c *check) allowed(n node, r tuple.Relationship) bool {
 	m := c.e.schema.Member(n.obj.Type, n.rel)
-	return m != nil && m.AllowsRelationship(r.Subject, r.Expiration != 0)
+	return m != nil && m.AllowsRelationship(r.Subject, r.Expiration != 0, r.Caveat.Name)
+}
+
+// caveat decides r's caveat: allowed without one; otherwise its program on
+// the request's context with r's stored context over it, so the stored
+// value wins where both set one.
+func (c *check) caveat(r tuple.Relationship) (outcome, error) {
+	if r.Caveat.Name == "" {
+		return yes, nil
+	}
+	_, prog := c.e.schema.Caveat(r.Caveat.Name)
+	if prog == nil {
+		return no, fmt.Errorf("%s: caveat %s isn't in the schema", r.Full(), r.Caveat.Name)
+	}
+	stored, err := r.Caveat.ContextMap()
+	if err != nil {
+		return no, fmt.Errorf("%s: %w", r.Full(), err)
+	}
+	merged := make(map[string]any, len(c.context)+len(stored))
+	maps.Copy(merged, c.context)
+	maps.Copy(merged, stored)
+	ok, missing, err := prog.Eval(merged)
+	switch {
+	case err != nil:
+		// A failure is a value, not an abort: the answer may not rest on it.
+		return outcome{failed: fmt.Errorf("%s: %w", r.Full(), err), dep: certain}, nil
+	case ok:
+		return yes, nil
+	case len(missing) > 0:
+		return maybe(missing), nil
+	}
+	return no, nil
 }
 
 // subjectSets returns the subject sets m lists, each once: a relation may
