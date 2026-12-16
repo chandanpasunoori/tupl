@@ -184,30 +184,40 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, "SET enable_seqscan = off"); err != nil {
 		t.Fatal(err)
 	}
+	plan := func(q string, args []any) string {
+		t.Helper()
+		rows, err := conn.QueryContext(ctx, "EXPLAIN "+rebind(q), args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var plan []string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, strings.TrimSpace(line))
+		}
+		return strings.Join(plan, "; ")
+	}
 	node := func(sf datastore.SubjectFilter) datastore.Filter {
 		return datastore.Filter{ResourceType: "doc", ResourceID: "1", Relation: "viewer", Subject: &sf}
 	}
-	q, args := sqlstore.QueryEachSQL([]datastore.Filter{
+	check := datastore.Coalesce([]datastore.Filter{
 		node(datastore.SubjectFilter{Type: "user", ID: "alice", Relation: new("")}),
 		node(datastore.SubjectFilter{Type: "user", ID: "*", Relation: new("")}),
 		node(datastore.SubjectFilter{Type: "team", Relation: new("member")}),
-	}, 1, 1001)
-	rows, err := conn.QueryContext(ctx, "EXPLAIN "+rebind(q), args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var plan []string
-	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
-			t.Fatal(err)
-		}
-		plan = append(plan, strings.TrimSpace(line))
-	}
-	_ = rows.Close()
-	got := strings.Join(plan, "; ")
+	}, 100)
+	got := plan(sqlstore.QueryEachSQL(check[0], 1, "", 1001))
 	if !strings.Contains(got, "relationships_pkey") || strings.Contains(got, "Seq Scan on relationships") {
 		t.Errorf("plan %q, want the primary key and no scan of the table", got)
+	}
+	// A lookup's wave: an IN list for each shape, read on from a key.
+	wave := datastore.Coalesce(conformance.WaveFilters(50), 4000)
+	got = plan(sqlstore.QueryEachSQL(wave[0], 1, "doc:w00010#parent@folder:f", 5001))
+	if !strings.Contains(got, "rel_forward") || strings.Contains(got, "Seq Scan on relationships") {
+		t.Errorf("wave plan %q, want a search of rel_forward and no scan of the table", got)
 	}
 }
 

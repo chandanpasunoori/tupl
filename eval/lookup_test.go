@@ -54,6 +54,8 @@ func TestLookupsMatchReference(t *testing.T) {
 			t.Fatal(err)
 		}
 		ev := New(c.Schema, ds.At(rev), Options{MaxDepth: 1000, MaxWork: 10_000_000})
+		// A store that batches, so the lookups prefetch.
+		evb := New(c.Schema, &batching{Reader: ds.At(rev)}, Options{MaxDepth: 1000, MaxWork: 10_000_000})
 		fail := func(format string, args ...any) {
 			t.Helper()
 			args = append([]any{seed, seed}, args...)
@@ -78,19 +80,26 @@ func TestLookupsMatchReference(t *testing.T) {
 							undef = true
 						}
 					}
-					got, err := pages(func(after string) ([]string, string, error) {
-						return ev.LookupResources(ctx, d.Name, m.Name, sub, after, 2)
-					})
+					slices.Sort(want)
+					for _, l := range []struct {
+						ev    *Evaluator
+						limit int
+					}{{ev, 2}, {evb, 3}} {
+						got, err := pages(func(after string) ([]string, string, error) {
+							return l.ev.LookupResources(ctx, d.Name, m.Name, sub, after, l.limit)
+						})
+						if undef {
+							if !errors.Is(err, ErrCycle) {
+								fail("LookupResources(%s, %s, %s), limit %d: got %v, %v; want ErrCycle", sub, m.Name, d.Name, l.limit, got, err)
+							}
+							continue
+						}
+						if err != nil || !slices.Equal(got, want) {
+							fail("LookupResources(%s, %s, %s), limit %d: got %v, %v; want %v", sub, m.Name, d.Name, l.limit, got, err, want)
+						}
+					}
 					if undef {
 						undefined++
-						if !errors.Is(err, ErrCycle) {
-							fail("LookupResources(%s, %s, %s): got %v, %v; want ErrCycle", sub, m.Name, d.Name, got, err)
-						}
-						continue
-					}
-					slices.Sort(want)
-					if err != nil || !slices.Equal(got, want) {
-						fail("LookupResources(%s, %s, %s): got %v, %v; want %v", sub, m.Name, d.Name, got, err, want)
 					}
 				}
 			}

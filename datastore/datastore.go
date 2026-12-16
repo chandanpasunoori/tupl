@@ -99,13 +99,28 @@ func QueryOneByOne(ctx context.Context, r Reader, fs []Filter) ([][]tuple.Relati
 }
 
 // Split sorts rels, which are in key order, into one list per filter in
-// fs: each relationship goes to every filter it matches.
+// fs: each relationship goes to every filter it matches. A relationship is
+// tried only against the filters that name its resource and relation, and
+// those that leave one of them open.
 func Split(fs []Filter, rels []tuple.Relationship) [][]tuple.Relationship {
+	type res struct{ typ, id, rel string }
 	out := make([][]tuple.Relationship, len(fs))
+	byRes := map[res][]int{}
+	var open []int
+	for i, f := range fs {
+		if f.ResourceType != "" && f.ResourceID != "" && f.Relation != "" {
+			k := res{f.ResourceType, f.ResourceID, f.Relation}
+			byRes[k] = append(byRes[k], i)
+		} else {
+			open = append(open, i)
+		}
+	}
 	for _, r := range rels {
-		for i, f := range fs {
-			if f.Matches(r) {
-				out[i] = append(out[i], r)
+		for _, list := range [][]int{byRes[res{r.Resource.Type, r.Resource.ID, r.Relation}], open} {
+			for _, i := range list {
+				if fs[i].Matches(r) {
+					out[i] = append(out[i], r)
+				}
 			}
 		}
 	}

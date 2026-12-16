@@ -39,6 +39,9 @@ func Live(r Reader, now time.Time) *Unexpired {
 	return &Unexpired{r: r, now: now}
 }
 
+// Reader returns the reader u reads from, which leaves nothing out.
+func (u *Unexpired) Reader() Reader { return u.r }
+
 // Revision returns the snapshot's revision.
 func (u *Unexpired) Revision() Revision { return u.r.Revision() }
 

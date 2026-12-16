@@ -488,23 +488,7 @@ type directRels struct {
 
 // direct reads n's directRels, in one round trip where the store can.
 func (c *check) direct(n node, m *schema.Member) (directRels, error) {
-	var fs []datastore.Filter
-	add := func(sf datastore.SubjectFilter) int {
-		fs = append(fs, datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel, Subject: &sf})
-		return len(fs) - 1
-	}
-	exact, wild := -1, -1
-	if m.Allows(c.sub) {
-		exact = add(datastore.SubjectFilter{Type: c.sub.Type, ID: c.sub.ID, Relation: new(c.sub.Relation)})
-	}
-	if w := (tuple.Subject{Type: c.sub.Type, ID: tuple.Wildcard}); c.sub.Relation == "" && m.Allows(w) {
-		wild = add(datastore.SubjectFilter{Type: w.Type, ID: w.ID, Relation: new("")})
-	}
-	sets := subjectSets(m)
-	first := len(fs)
-	for _, t := range sets {
-		add(datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
-	}
+	fs, exact, wild, first := directFilters(n, m, c.sub)
 	var d directRels
 	if len(fs) == 0 {
 		return d, nil
@@ -528,18 +512,46 @@ func (c *check) direct(n node, m *schema.Member) (directRels, error) {
 	if wild >= 0 {
 		d.wild = keep(got[wild])
 	}
-	d.sets = make([][]tuple.Relationship, len(sets))
-	for i := range sets {
+	d.sets = make([][]tuple.Relationship, len(fs)-first)
+	for i := range d.sets {
 		d.sets[i] = keep(got[first+i])
 	}
 	return d, nil
 }
 
+// directFilters returns the filters direct reads for relation node n and
+// subject sub: the subject's, at index exact, its type's wildcard's, at
+// wild, each -1 when the relation can't hold it, and one for each subject
+// set of subjectSets(m), from index first on.
+func directFilters(n node, m *schema.Member, sub tuple.Subject) (fs []datastore.Filter, exact, wild, first int) {
+	add := func(sf datastore.SubjectFilter) int {
+		fs = append(fs, relFilter(n, &sf))
+		return len(fs) - 1
+	}
+	exact, wild = -1, -1
+	if m.Allows(sub) {
+		exact = add(datastore.SubjectFilter{Type: sub.Type, ID: sub.ID, Relation: new(sub.Relation)})
+	}
+	if w := (tuple.Subject{Type: sub.Type, ID: tuple.Wildcard}); sub.Relation == "" && m.Allows(w) {
+		wild = add(datastore.SubjectFilter{Type: w.Type, ID: w.ID, Relation: new("")})
+	}
+	first = len(fs)
+	for _, t := range subjectSets(m) {
+		add(datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
+	}
+	return fs, exact, wild, first
+}
+
+// relFilter is the filter for n's relationships, with subjects sf selects:
+// all of them when sf is nil.
+func relFilter(n node, sf *datastore.SubjectFilter) datastore.Filter {
+	return datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel, Subject: sf}
+}
+
 // rels returns n's relationships that its relation allows, in key order.
 func (c *check) rels(n node, sf *datastore.SubjectFilter) ([]tuple.Relationship, error) {
-	f := datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel, Subject: sf}
 	var out []tuple.Relationship
-	for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{}) {
+	for r, err := range c.e.reader.Query(c.ctx, relFilter(n, sf), datastore.Page{}) {
 		if err != nil {
 			return nil, err
 		}

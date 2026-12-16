@@ -332,17 +332,22 @@ func readPipeline(f datastore.Filter, rev datastore.Revision, after string, n in
 	}
 }
 
-// eachPipeline reads, at rev, the first n versions that match any filter
-// in fs, and the head document, in one aggregation.
-func eachPipeline(fs []datastore.Filter, rev datastore.Revision, n int) mdb.Pipeline {
-	or := make(bson.A, len(fs))
-	for i, f := range fs {
-		or[i] = match(f)
+// eachPipeline reads, at rev, every version that matches a filter of a
+// batch from datastore.Coalesce, and the head document, in one
+// aggregation. The filters of a shape share one clause, with their resource
+// ids in $in. It doesn't sort, and read does: an $or sorted by _id leads
+// the planner to walk the _id index rather than search each clause's own.
+func eachPipeline(batch []datastore.Shape, rev datastore.Revision) mdb.Pipeline {
+	or := make(bson.A, len(batch))
+	for i, s := range batch {
+		q := match(s.Filter)
+		if len(s.IDs) > 0 {
+			q = append(q, bson.E{Key: "ri", Value: bson.D{{Key: "$in", Value: s.IDs}}})
+		}
+		or[i] = q
 	}
 	return mdb.Pipeline{
 		{{Key: "$match", Value: visibleAt(bson.D{{Key: "$or", Value: or}}, rev)}},
-		{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}}}},
-		{{Key: "$limit", Value: n}},
 		{{Key: "$unionWith", Value: headUnion}},
 	}
 }
@@ -396,9 +401,14 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 	}
 }
 
-// QueryEach reads for every filter in fs with one aggregation, which
-// returns at most one batch. When together they match more, it reads them
-// one at a time instead.
+// eachSize is how many filters one aggregation of a batched read asks for.
+const eachSize = 4000
+
+// QueryEach reads for every filter in fs with as few aggregations as it
+// can: filters that differ only in their resource ids share a clause, with
+// the ids in $in, eachSize filters to an aggregation. An aggregation's
+// cursor reads at one snapshot to its end, which the driver fetches in
+// batches.
 func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
 	if err := r.s.open(ctx); err != nil {
 		return nil, err
@@ -406,15 +416,23 @@ func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tupl
 	if err := datastore.ValidateEach(fs); err != nil {
 		return nil, err
 	}
-	docs, err := r.read(ctx, eachPipeline(fs, r.rev, queryBatch+1))
-	if err != nil {
-		return nil, err
+	batches := datastore.Coalesce(fs, eachSize)
+	var all []relDoc
+	for _, b := range batches {
+		docs, err := r.read(ctx, eachPipeline(b, r.rev))
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, docs...)
 	}
-	if len(docs) > queryBatch {
-		return datastore.QueryOneByOne(ctx, r, fs)
+	if len(batches) > 1 {
+		// Two aggregations may both find a version that matches filters of
+		// each.
+		slices.SortFunc(all, func(a, b relDoc) int { return strings.Compare(a.ID, b.ID) })
+		all = slices.CompactFunc(all, func(a, b relDoc) bool { return a.ID == b.ID })
 	}
-	rels := make([]tuple.Relationship, len(docs))
-	for i, d := range docs {
+	rels := make([]tuple.Relationship, len(all))
+	for i, d := range all {
 		rels[i] = d.rel()
 	}
 	return datastore.Split(fs, rels), nil

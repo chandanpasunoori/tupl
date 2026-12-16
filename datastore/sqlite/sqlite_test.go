@@ -70,25 +70,43 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	q, args := sqlstore.QueryEachSQL(checkFilters(), 1, 1001)
-	rows, err := s.read.Query("EXPLAIN QUERY PLAN "+q, args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var plan []string
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+	plan := func(q string, args []any) string {
+		t.Helper()
+		rows, err := s.read.Query("EXPLAIN QUERY PLAN "+q, args...)
+		if err != nil {
 			t.Fatal(err)
 		}
-		plan = append(plan, detail)
+		defer func() { _ = rows.Close() }()
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		return strings.Join(plan, "; ")
 	}
-	_ = rows.Close()
-	got := strings.Join(plan, "; ")
+	batches := datastore.Coalesce(checkFilters(), 100)
+	if len(batches) != 1 || len(batches[0]) != 3 {
+		t.Fatalf("a check's filters coalesced into %v, want three shapes in one batch", batches)
+	}
+	got := plan(sqlstore.QueryEachSQL(batches[0], 1, "", 1001))
 	if !strings.Contains(got, "MULTI-INDEX OR") || strings.Count(got, "USING PRIMARY KEY (key=?") != 2 ||
 		!strings.Contains(got, "USING INDEX") || strings.Contains(got, "SCAN relationships") {
 		t.Errorf("plan %q, want two primary-key searches and an index search, ORed, and no scan", got)
+	}
+
+	// A lookup's wave: one IN list for each of its four shapes, read on
+	// from a key.
+	wave := datastore.Coalesce(conformance.WaveFilters(50), 4000)
+	if len(wave) != 1 || len(wave[0]) != 4 || len(wave[0][0].IDs) != 50 {
+		t.Fatalf("a wave coalesced into %d batches, want one of four shapes with 50 ids each", len(wave))
+	}
+	got = plan(sqlstore.QueryEachSQL(wave[0], 1, "doc:w00010#parent@folder:f", 5001))
+	if !strings.Contains(got, "MULTI-INDEX OR") || strings.Count(got, "USING INDEX") != 4 || strings.Contains(got, "SCAN relationships") {
+		t.Errorf("wave plan %q, want four index searches, ORed, and no scan", got)
 	}
 }
 

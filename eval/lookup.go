@@ -29,7 +29,22 @@ func (e *Evaluator) LookupResources(ctx context.Context, typ, permission string,
 	if from < len(candidates) && after != "" && candidates[from] == after {
 		from++
 	}
-	for _, id := range candidates[from:] {
+	// Each chunk of candidates, as many as the limit up to maxChunk, is
+	// prefetched, so its checks find most of what they read in the read
+	// cache.
+	ctxKey, kerr := contextKey(e.opts.Context)
+	defer e.cache.reset()
+	rest := candidates[from:]
+	size := min(limit, maxChunk)
+	for i, id := range rest {
+		if i%size == 0 && kerr == nil {
+			chunk := rest[i:min(i+size, len(rest))]
+			objs := make([]tuple.Object, len(chunk))
+			for j, id := range chunk {
+				objs[j] = tuple.Object{Type: typ, ID: id}
+			}
+			e.prefetch(ctx, objs, permission, sub, ctxKey)
+		}
 		res, err := e.Check(ctx, Request{Resource: tuple.Object{Type: typ, ID: id}, Permission: permission, Subject: sub})
 		if err != nil {
 			return ids, pageEnd(ids, limit), err
@@ -70,6 +85,9 @@ func (e *Evaluator) candidates(ctx context.Context, typ, permission string, sub 
 	}
 	return ids, nil
 }
+
+// maxChunk bounds the candidates one prefetch reads for.
+const maxChunk = 1000
 
 func pageEnd(ids []string, limit int) string {
 	if len(ids) == limit && limit > 0 {

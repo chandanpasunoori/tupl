@@ -156,3 +156,71 @@ func testQueryEachLarge(t *testing.T, b Backend) {
 		t.Fatalf("got %d viewers, %d editors and %d exact, want 1250, 1250 and 1", len(got[0]), len(got[1]), len(got[2]))
 	}
 }
+
+// WaveFilters is what a lookup's prefetch reads of n documents w00000,
+// w00001, ... at once: on each, the viewer relation's subject user:alice,
+// its wildcard and its team#member subject sets, and the parent relation
+// whole, as an arrow reads it.
+func WaveFilters(n int) []datastore.Filter {
+	var fs []datastore.Filter
+	for i := range n {
+		on := func(rel string, sf *datastore.SubjectFilter) datastore.Filter {
+			return datastore.Filter{ResourceType: "doc", ResourceID: fmt.Sprintf("w%05d", i), Relation: rel, Subject: sf}
+		}
+		fs = append(fs,
+			on("viewer", &datastore.SubjectFilter{Type: "user", ID: "alice", Relation: new("")}),
+			on("viewer", &datastore.SubjectFilter{Type: "user", ID: "*", Relation: new("")}),
+			on("viewer", &datastore.SubjectFilter{Type: "team", Relation: new("member")}),
+			on("parent", nil))
+	}
+	return fs
+}
+
+// testQueryEachWave: a lookup's wave, thousands of filters that differ only
+// in their resource ids, matching thousands of relationships, comes back
+// as each filter read alone would, alone and with a filter that overlaps
+// them all.
+func testQueryEachWave(t *testing.T, b Backend) {
+	ds := open(t, b)
+	const docs = 1200
+	var ups []datastore.Update
+	add := func(k string) {
+		ups = append(ups, datastore.Update{Op: datastore.Touch, Rel: rel(k)})
+		if len(ups) == 1000 {
+			write(t, ds, ups)
+			ups = nil
+		}
+	}
+	for i := range docs {
+		d := fmt.Sprintf("doc:w%05d", i)
+		add(fmt.Sprintf("%s#parent@folder:f%d", d, i%7))
+		if i%2 == 0 {
+			add(d + "#viewer@user:alice")
+		}
+		if i%3 == 0 {
+			add(d + "#viewer@user:*")
+		}
+		for j := range 5 {
+			add(fmt.Sprintf("%s#viewer@team:t%d#member", d, j))
+		}
+	}
+	add("doc:other#viewer@user:alice")
+	write(t, ds, ups)
+	r := ds.At(head(t, ds))
+	// 4,000 filters matching about 6,800 relationships: the SQL stores read
+	// them with one statement, in pages, so a row a page repeats or skips
+	// shows.
+	wantEach(t, r, WaveFilters(1000))
+	// All of them, with a filter that overlaps them all: the SQL stores and
+	// MongoDB read them in two statements or aggregations, which both find
+	// some of the same relationships.
+	fs := append(WaveFilters(docs), datastore.Filter{ResourceType: "doc", Relation: "parent"})
+	wantEach(t, r, fs)
+	got, err := eachFull(r, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(got[len(got)-1]); n != docs {
+		t.Fatalf("the overlapping filter got %d parents, want %d", n, docs)
+	}
+}

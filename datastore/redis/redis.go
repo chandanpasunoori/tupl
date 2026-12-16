@@ -469,9 +469,10 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 	}
 }
 
-// QueryEach sends a query script for every filter in fs in one pipeline. A
-// filter whose script stopped early, at a batch or at its scan budget, is
-// read on from where it stopped.
+// QueryEach sends a query script for every filter in fs in one pipeline.
+// The filters whose scripts stopped early, at a batch or at their scan
+// budget, are read on from where each stopped, together in the next
+// pipeline, until none is left.
 func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
 	if err := r.s.open(ctx); err != nil {
 		return nil, err
@@ -479,53 +480,62 @@ func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tupl
 	if err := datastore.ValidateEach(fs); err != nil {
 		return nil, err
 	}
+	args := make([]string, len(fs))
+	for i, f := range fs {
+		args[i] = jsonString(toJSON(f))
+	}
+	out := make([][]tuple.Relationship, len(fs))
+	after := make([]string, len(fs))
+	left := make([]int, len(fs))
+	for i := range fs {
+		left[i] = i
+	}
 	send := func() ([]*goredis.Cmd, error) {
-		cmds := make([]*goredis.Cmd, len(fs))
+		cmds := make([]*goredis.Cmd, len(left))
 		_, err := r.s.client.Pipelined(ctx, func(p goredis.Pipeliner) error {
-			for i, f := range fs {
-				cmds[i] = queryScript.EvalSha(ctx, p, r.s.keys, jsonString(toJSON(f)), uint64(r.rev), "", queryBatch, scanBudget)
+			for j, i := range left {
+				cmds[j] = queryScript.EvalSha(ctx, p, r.s.keys, args[i], uint64(r.rev), after[i], queryBatch, scanBudget)
 			}
 			return nil
 		})
 		return cmds, err
 	}
-	cmds, err := send()
-	if goredis.HasErrorPrefix(err, "NOSCRIPT") {
-		// The server hasn't seen the script, or has dropped it since.
-		if err := queryScript.Load(ctx, r.s.client).Err(); err != nil {
-			return nil, err
+	for len(left) > 0 {
+		cmds, err := send()
+		if goredis.HasErrorPrefix(err, "NOSCRIPT") {
+			// The server hasn't seen the script, or has dropped it since.
+			if err := queryScript.Load(ctx, r.s.client).Err(); err != nil {
+				return nil, err
+			}
+			cmds, err = send()
 		}
-		cmds, err = send()
-	}
-	if err != nil {
-		return nil, err
-	}
-	out := make([][]tuple.Relationship, len(fs))
-	for i, cmd := range cmds {
-		res, err := cmd.Slice()
 		if err != nil {
 			return nil, err
 		}
-		head, oldest := rangeOf(res)
-		if err := readable(r.rev, head, oldest); err != nil {
-			return nil, err
-		}
-		for _, v := range res[4:] {
-			rel, err := relOf(v.(string))
+		var more []int
+		for j, cmd := range cmds {
+			i := left[j]
+			res, err := cmd.Slice()
 			if err != nil {
 				return nil, err
 			}
-			out[i] = append(out[i], rel)
-		}
-		if res[2].(string) == "1" {
-			continue
-		}
-		for rel, err := range r.Query(ctx, fs[i], datastore.Page{After: res[3].(string)}) {
-			if err != nil {
+			head, oldest := rangeOf(res)
+			if err := readable(r.rev, head, oldest); err != nil {
 				return nil, err
 			}
-			out[i] = append(out[i], rel)
+			for _, v := range res[4:] {
+				rel, err := relOf(v.(string))
+				if err != nil {
+					return nil, err
+				}
+				out[i] = append(out[i], rel)
+			}
+			if res[2].(string) != "1" {
+				after[i] = res[3].(string)
+				more = append(more, i)
+			}
 		}
+		left = more
 	}
 	return out, nil
 }

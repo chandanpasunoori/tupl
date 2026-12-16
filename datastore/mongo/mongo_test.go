@@ -166,18 +166,35 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 		node(datastore.SubjectFilter{Type: "user", ID: "*", Relation: new("")}),
 		node(datastore.SubjectFilter{Type: "team", Relation: new("member")}),
 	}
-	var plan bson.Raw
-	err := s.rels.Database().RunCommand(context.Background(), bson.D{
-		{Key: "explain", Value: bson.D{{Key: "aggregate", Value: "relationships"}, {Key: "pipeline", Value: eachPipeline(fs, 1, 1001)}, {Key: "cursor", Value: bson.D{}}}},
-		{Key: "verbosity", Value: "queryPlanner"},
-	}).Decode(&plan)
-	if err != nil {
-		t.Fatal(err)
+	explain := func(pipe any) string {
+		t.Helper()
+		var plan bson.Raw
+		err := s.rels.Database().RunCommand(context.Background(), bson.D{
+			{Key: "explain", Value: bson.D{{Key: "aggregate", Value: "relationships"}, {Key: "pipeline", Value: pipe}, {Key: "cursor", Value: bson.D{}}}},
+			{Key: "verbosity", Value: "queryPlanner"},
+		}).Decode(&plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The relationships' plan, without the $unionWith's, which reads
+		// the head document by _id.
+		text, _, ok := strings.Cut(plan.String(), `"$unionWith"`)
+		if !ok {
+			t.Fatalf("no $unionWith stage in the plan:\n%s", plan)
+		}
+		return text
 	}
-	text := plan.String()
+	text := explain(eachPipeline(datastore.Coalesce(fs, 100)[0], 1))
 	if !strings.Contains(text, `"indexName": "_id_"`) || !strings.Contains(text, `"indexName": "rt_1_ri_1_rl_1_st_1_sr_1_si_1_d_1"`) ||
 		!strings.Contains(text, "doc:1#viewer@user:alice!") || strings.Contains(text, "COLLSCAN") {
 		t.Errorf("the plan doesn't scan the _id and resource indexes:\n%s", text)
+	}
+	// A lookup's wave: $in for each shape. It must search the resource
+	// index, not walk the _id index.
+	wave := datastore.Coalesce(conformance.WaveFilters(50), 4000)
+	text = explain(eachPipeline(wave[0], 1))
+	if !strings.Contains(text, `"indexName": "rt_1_ri_1_rl_1_st_1_sr_1_si_1_d_1"`) || strings.Contains(text, `"indexName": "_id_"`) || strings.Contains(text, "COLLSCAN") {
+		t.Errorf("the wave's plan doesn't scan only the resource index:\n%s", text)
 	}
 }
 

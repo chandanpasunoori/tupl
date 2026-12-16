@@ -103,9 +103,11 @@ var (
 type Evaluator struct {
 	schema *schema.Schema
 	reader *datastore.Unexpired
-	opts   Options
-	memo   map[memoKey]memoVal
-	stats  Stats
+	// cache is the reader under reader: lookups prefetch into it.
+	cache *readCache
+	opts  Options
+	memo  map[memoKey]memoVal
+	stats Stats
 	// uses is built from schema the first time Reach needs it.
 	uses *uses
 }
@@ -155,7 +157,12 @@ func New(s *schema.Schema, r datastore.Reader, opts Options) *Evaluator {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
-	return &Evaluator{schema: s, reader: datastore.Live(r, opts.Now), opts: opts, memo: map[memoKey]memoVal{}}
+	if u, ok := r.(*datastore.Unexpired); ok {
+		r = u.Reader()
+	}
+	_, batches := r.(datastore.BatchReader)
+	c := &readCache{r: r, batches: batches, limit: maxPrefetched}
+	return &Evaluator{schema: s, reader: datastore.Live(c, opts.Now), cache: c, opts: opts, memo: map[memoKey]memoVal{}}
 }
 
 // Now returns the moment the evaluator answers at.

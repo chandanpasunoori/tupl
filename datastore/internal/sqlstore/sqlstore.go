@@ -288,17 +288,24 @@ func QuerySQL(f datastore.Filter, rev datastore.Revision, after string, limit in
 }
 
 // QueryEachSQL returns the statement that reads, at rev, the first limit
-// relationships that match any filter in fs, in one round trip like
-// QuerySQL's.
-func QueryEachSQL(fs []datastore.Filter, rev datastore.Revision, limit int) (string, []any) {
-	conds := make([]string, len(fs))
+// relationships after the key after that match any filter of a batch from
+// datastore.Coalesce, in one round trip like QuerySQL's. The filters of a
+// shape share one condition, with their resource ids in an IN list.
+func QueryEachSQL(batch []datastore.Shape, rev datastore.Revision, after string, limit int) (string, []any) {
+	conds := make([]string, len(batch))
 	var args []any
-	for i, f := range fs {
-		c, a := Where(f)
+	for i, s := range batch {
+		c, a := Where(s.Filter)
+		if len(s.IDs) > 0 {
+			c += " AND res_id IN (?" + strings.Repeat(", ?", len(s.IDs)-1) + ")"
+			for _, id := range s.IDs {
+				a = append(a, id)
+			}
+		}
 		conds[i] = "(" + c + ")"
 		args = append(args, a...)
 	}
-	return querySQL("("+strings.Join(conds, " OR ")+")", args, rev, "", limit)
+	return querySQL("("+strings.Join(conds, " OR ")+")", args, rev, after, limit)
 }
 
 func querySQL(cond string, args []any, rev datastore.Revision, after string, limit int) (string, []any) {
@@ -360,9 +367,23 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 	}
 }
 
-// QueryEach reads for every filter in fs with one statement, which returns
-// at most one batch. When together they match more, it reads them one at a
-// time instead.
+const (
+	// eachSize is how many filters one statement of a batched read asks
+	// for, which keeps its arguments well under SQLite's 32,766.
+	eachSize = 4000
+	// eachBatch is how many rows one statement of a batched read returns.
+	eachBatch = 5 * queryBatch
+	// maxPrepared is how many filters a batched read may have and still be
+	// prepared: a check's reads have a few shapes, which the schema bounds,
+	// while a lookup's waves vary every time.
+	maxPrepared = 16
+)
+
+// QueryEach reads for every filter in fs with as few statements as it can:
+// filters that differ only in their resource ids share a condition, with
+// the ids in an IN list, eachSize filters to a statement, and a statement
+// is read eachBatch rows at a time, in key order, all at the reader's
+// revision.
 func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
 	if err := r.s.open(ctx); err != nil {
 		return nil, err
@@ -370,13 +391,38 @@ func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tupl
 	if err := datastore.ValidateEach(fs); err != nil {
 		return nil, err
 	}
-	q, args := QueryEachSQL(fs, r.rev, queryBatch+1)
-	rels, _, err := r.read(ctx, q, args)
-	if err != nil {
-		return nil, err
+	batches := datastore.Coalesce(fs, eachSize)
+	type found struct {
+		key string
+		rel tuple.Relationship
 	}
-	if len(rels) > queryBatch {
-		return datastore.QueryOneByOne(ctx, r, fs)
+	var all []found
+	for _, b := range batches {
+		prepare := len(b) <= maxPrepared && !slices.ContainsFunc(b, func(s datastore.Shape) bool { return s.IDs != nil })
+		for after := ""; ; {
+			q, args := QueryEachSQL(b, r.rev, after, eachBatch)
+			rels, keys, err := r.read(ctx, q, args, prepare)
+			if err != nil {
+				return nil, err
+			}
+			for i, rel := range rels {
+				all = append(all, found{keys[i], rel})
+			}
+			if len(rels) < eachBatch {
+				break
+			}
+			after = keys[len(keys)-1]
+		}
+	}
+	if len(batches) > 1 {
+		// Two statements may both find a relationship that matches filters
+		// of each.
+		slices.SortFunc(all, func(a, b found) int { return strings.Compare(a.key, b.key) })
+		all = slices.CompactFunc(all, func(a, b found) bool { return a.key == b.key })
+	}
+	rels := make([]tuple.Relationship, len(all))
+	for i, x := range all {
+		rels[i] = x.rel
 	}
 	return datastore.Split(fs, rels), nil
 }
@@ -386,17 +432,24 @@ func (r *reader) batch(ctx context.Context, f datastore.Filter, after string, n 
 		return nil, nil, err
 	}
 	q, args := QuerySQL(f, r.rev, after, n)
-	return r.read(ctx, q, args)
+	return r.read(ctx, q, args, true)
 }
 
 // read runs a statement from querySQL: the head row, LEFT JOINed with the
-// relationships, which come back in key order.
-func (r *reader) read(ctx context.Context, q string, args []any) ([]tuple.Relationship, []string, error) {
-	st, err := r.s.prepared(ctx, q)
-	if err != nil {
-		return nil, nil, err
+// relationships, which come back in key order. A statement whose text
+// varies from call to call isn't prepared, so as not to keep each one.
+func (r *reader) read(ctx context.Context, q string, args []any, prepare bool) ([]tuple.Relationship, []string, error) {
+	var rows *sql.Rows
+	var err error
+	if prepare {
+		var st *sql.Stmt
+		if st, err = r.s.prepared(ctx, q); err != nil {
+			return nil, nil, err
+		}
+		rows, err = st.QueryContext(ctx, args...)
+	} else {
+		rows, err = r.s.rows(ctx, r.s.cfg.Read, q, args...)
 	}
-	rows, err := st.QueryContext(ctx, args...)
 	if err != nil {
 		return nil, nil, err
 	}
