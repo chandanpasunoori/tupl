@@ -61,6 +61,50 @@ func TestExactLookupUsesPrimaryKey(t *testing.T) {
 	}
 }
 
+// A check's batched read of one relation searches the primary key for the
+// subject and its wildcard and an index for the subject sets: it never
+// scans the table.
+func TestBatchedReadUsesIndexes(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "plan.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	q, args := sqlstore.QueryEachSQL(checkFilters(), 1, 1001)
+	rows, err := s.read.Query("EXPLAIN QUERY PLAN "+q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	_ = rows.Close()
+	got := strings.Join(plan, "; ")
+	if !strings.Contains(got, "MULTI-INDEX OR") || strings.Count(got, "USING PRIMARY KEY (key=?") != 2 ||
+		!strings.Contains(got, "USING INDEX") || strings.Contains(got, "SCAN relationships") {
+		t.Errorf("plan %q, want two primary-key searches and an index search, ORed, and no scan", got)
+	}
+}
+
+// checkFilters is what a check reads of one relation: the subject, its
+// type's wildcard, and a subject set.
+func checkFilters() []datastore.Filter {
+	node := func(sf datastore.SubjectFilter) datastore.Filter {
+		return datastore.Filter{ResourceType: "doc", ResourceID: "1", Relation: "viewer", Subject: &sf}
+	}
+	return []datastore.Filter{
+		node(datastore.SubjectFilter{Type: "user", ID: "alice", Relation: new("")}),
+		node(datastore.SubjectFilter{Type: "user", ID: "*", Relation: new("")}),
+		node(datastore.SubjectFilter{Type: "team", Relation: new("member")}),
+	}
+}
+
 // Writes start compaction in the background, with nothing to do it returns
 // nil, and Close waits for it.
 func TestBackgroundCompaction(t *testing.T) {

@@ -224,40 +224,32 @@ func (c *check) relation(n node, m *schema.Member) (outcome, *Explanation, error
 		exp = &Explanation{Object: n.obj, Relation: n.rel, Kind: KindRelation}
 	}
 	acc := no
-	direct := func(kind Kind, s tuple.Subject) (bool, error) {
-		r, found, err := c.find(n, s)
-		if err != nil || !found {
-			return false, err
+	d, err := c.direct(n, m)
+	if err != nil {
+		return no, nil, err
+	}
+	grants := func(kind Kind, rels []tuple.Relationship) (bool, error) {
+		for _, r := range rels {
+			cv, err := c.caveat(r)
+			if err != nil {
+				return false, err
+			}
+			if cv.ok {
+				c.granted(exp, n, kind, r)
+				return true, nil
+			}
+			acc = orInto(acc, cv)
+			exp.add(c.tupleNode(n, r, cv, nil))
 		}
-		cv, err := c.caveat(r)
-		if err != nil {
-			return false, err
-		}
-		if cv.ok {
-			c.granted(exp, n, kind, r)
-			return true, nil
-		}
-		acc = orInto(acc, cv)
-		exp.add(c.tupleNode(n, r, cv, nil))
 		return false, nil
 	}
-	if m.Allows(c.sub) {
-		if ok, err := direct(KindTuple, c.sub); ok || err != nil {
-			return yes, exp, err
-		}
+	if ok, err := grants(KindTuple, d.exact); ok || err != nil {
+		return yes, exp, err
 	}
-	if c.sub.Relation == "" {
-		if wild := (tuple.Subject{Type: c.sub.Type, ID: tuple.Wildcard}); m.Allows(wild) {
-			if ok, err := direct(KindWildcard, wild); ok || err != nil {
-				return yes, exp, err
-			}
-		}
+	if ok, err := grants(KindWildcard, d.wild); ok || err != nil {
+		return yes, exp, err
 	}
-	for _, t := range subjectSets(m) {
-		rels, err := c.rels(n, &datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
-		if err != nil {
-			return no, nil, err
-		}
+	for _, rels := range d.sets {
 		for _, r := range rels {
 			cv, err := c.caveat(r)
 			if err != nil {
@@ -482,22 +474,65 @@ func (c *check) leaf(n node, kind Kind, allowed bool, note string) *Explanation 
 	return &Explanation{Object: n.obj, Relation: n.rel, Kind: kind, Allowed: allowed, Note: note}
 }
 
-// find returns n's relationship with exactly subject s, if there is one
-// that n's relation allows: expiring only where it lists the type "with
-// expiration", and under a caveat only where it lists "with" that caveat.
-// An expired relationship isn't there at all.
-func (c *check) find(n node, s tuple.Subject) (tuple.Relationship, bool, error) {
-	f := datastore.Filter{
-		ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel,
-		Subject: &datastore.SubjectFilter{Type: s.Type, ID: s.ID, Relation: new(s.Relation)},
+// directRels is what relation node n holds for the check's subject
+// directly: its relationship with the subject itself, the one with the
+// subject type's wildcard, and those with each subject set the relation
+// names, in subjectSets order. Each holds only what n's relation allows:
+// expiring only where it lists the type "with expiration", and under a
+// caveat only where it lists "with" that caveat. An expired relationship
+// isn't there at all.
+type directRels struct {
+	exact, wild []tuple.Relationship // at most one each
+	sets        [][]tuple.Relationship
+}
+
+// direct reads n's directRels, in one round trip where the store can.
+func (c *check) direct(n node, m *schema.Member) (directRels, error) {
+	var fs []datastore.Filter
+	add := func(sf datastore.SubjectFilter) int {
+		fs = append(fs, datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel, Subject: &sf})
+		return len(fs) - 1
 	}
-	for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {
-		if err != nil {
-			return tuple.Relationship{}, false, err
+	exact, wild := -1, -1
+	if m.Allows(c.sub) {
+		exact = add(datastore.SubjectFilter{Type: c.sub.Type, ID: c.sub.ID, Relation: new(c.sub.Relation)})
+	}
+	if w := (tuple.Subject{Type: c.sub.Type, ID: tuple.Wildcard}); c.sub.Relation == "" && m.Allows(w) {
+		wild = add(datastore.SubjectFilter{Type: w.Type, ID: w.ID, Relation: new("")})
+	}
+	sets := subjectSets(m)
+	first := len(fs)
+	for _, t := range sets {
+		add(datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
+	}
+	var d directRels
+	if len(fs) == 0 {
+		return d, nil
+	}
+	got, err := c.e.reader.QueryEach(c.ctx, fs)
+	if err != nil {
+		return d, err
+	}
+	keep := func(rels []tuple.Relationship) []tuple.Relationship {
+		var out []tuple.Relationship
+		for _, r := range rels {
+			if c.allowed(n, r) {
+				out = append(out, r)
+			}
 		}
-		return r, c.allowed(n, r), nil
+		return out
 	}
-	return tuple.Relationship{}, false, nil
+	if exact >= 0 {
+		d.exact = keep(got[exact])
+	}
+	if wild >= 0 {
+		d.wild = keep(got[wild])
+	}
+	d.sets = make([][]tuple.Relationship, len(sets))
+	for i := range sets {
+		d.sets[i] = keep(got[first+i])
+	}
+	return d, nil
 }
 
 // rels returns n's relationships that its relation allows, in key order.

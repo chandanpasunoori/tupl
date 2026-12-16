@@ -32,8 +32,8 @@ duplicate updates allowed @@ datastore/datastore.go @@ ./datastore/memory @@ if 
 eval exclusion evaluated as union @@ eval/check.go @@ ./eval @@ if base.denied() {<NL><TAB><TAB><TAB>return base, exp, nil<NL><TAB><TAB>} @@ if base.denied() {<NL><TAB><TAB><TAB>return c.expr(n, e.Sub)<NL><TAB><TAB>}<NL><TAB><TAB>if true {<NL><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB>}
 eval exclusion ignored @@ eval/check.go @@ ./eval @@ case sub.ok:<NL><TAB><TAB><TAB>return no, exp, nil @@ case sub.ok:<NL><TAB><TAB><TAB>return yes, exp, nil
 eval intersection evaluated as union @@ eval/check.go @@ ./eval @@ if o.denied() {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed @@ if o.ok {<NL><TAB><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>if false {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed
-eval finds relationships the schema doesn't allow @@ eval/check.go @@ ./eval @@ return r, c.allowed(n, r), nil @@ return r, true, nil
-eval wildcard matches subject sets @@ eval/check.go @@ ./eval @@ if c.sub.Relation == "" {<NL><TAB><TAB>if wild := @@ if true {<NL><TAB><TAB>if wild :=
+eval finds relationships the schema doesn't allow @@ eval/check.go @@ ./eval @@ if c.allowed(n, r) {<NL><TAB><TAB><TAB><TAB>out = append(out, r) @@ if true {<NL><TAB><TAB><TAB><TAB>out = append(out, r)
+eval wildcard matches subject sets @@ eval/check.go @@ ./eval @@ c.sub.Relation == "" && m.Allows(w) { @@ m.Allows(w) {
 eval reads relationships the schema doesn't allow @@ eval/check.go @@ ./eval @@ if c.allowed(n, r) {<NL><TAB><TAB><TAB>out = append(out, r) @@ if true {<NL><TAB><TAB><TAB>out = append(out, r)
 eval arrow follows the subject relation @@ eval/check.go @@ ./eval @@ o, child, err := c.visit(node{s.Object(), a.Right}) @@ o, child, err := c.visit(node{s.Object(), s.Relation + a.Right})
 eval self rule removed @@ eval/check.go @@ ./eval @@ if n.obj.Type == c.sub.Type && n.obj.ID == c.sub.ID && n.rel == c.sub.Relation { @@ if false {
@@ -41,14 +41,14 @@ eval memo ignores the subject @@ eval/check.go @@ ./eval @@ key := memoKey{n, c.
 eval cycle counts as true @@ eval/check.go @@ ./eval @@ return outcome{ok: false, dep: d} @@ return outcome{ok: true, dep: d}
 eval provisional results memoised @@ eval/check.go @@ ./eval @@ if out.dep == certain {<NL><TAB><TAB>c.e.memo @@ if true {<NL><TAB><TAB>c.e.memo
 eval guesses instead of solving @@ eval/check.go @@ ./eval @@ case sub.dep != certain:<NL><TAB><TAB><TAB>return no, nil, errNeedSolve @@ case false:<NL><TAB><TAB><TAB>return no, nil, errNeedSolve
-eval datastore error ignored @@ eval/check.go @@ ./eval @@ for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return tuple.Relationship{}, false, err @@ for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return tuple.Relationship{}, true, nil
+eval datastore error ignored @@ eval/check.go @@ ./eval @@ got, err := c.e.reader.QueryEach(c.ctx, fs)<NL><TAB>if err != nil {<NL><TAB><TAB>return d, err<NL><TAB>} @@ got, err := c.e.reader.QueryEach(c.ctx, fs)<NL><TAB>if err != nil {<NL><TAB><TAB>got = make([][]tuple.Relationship, len(fs))<NL><TAB>}
 eval no depth limit @@ eval/check.go @@ ./eval @@ if depth > c.e.opts.MaxDepth { @@ if false {
 eval wildcard subject accepted @@ eval/eval.go @@ ./eval @@ if req.Subject.IsWildcard() { @@ if false {
 eval explain shows a tuple that isn't there @@ eval/check.go @@ ./eval @@ node := c.tupleNode(n, r, yes, nil) @@ node := c.tupleNode(n, tuple.Relationship{Subject: tuple.Subject{Type: "user", ID: "ghost"}}, yes, nil)
 solver negation reads the wrong model @@ eval/solve.go @@ ./eval @@ return !neg[f.atom] @@ return !x[f.atom]
 solver stops after one round @@ eval/solve.go @@ ./eval @@ if slices.Equal(next, known) { @@ if true || slices.Equal(next, known) {
 solver exclusion as union @@ eval/solve.go @@ ./eval @@ return formula{op: fAnd, kids: []formula{base, {op: fNot, atom: sub}}}, nil @@ return formula{op: fOr, kids: []formula{base, {op: fAtom, atom: sub}}}, nil
-solver ignores wildcards @@ eval/solve.go @@ ./eval @@ c.sub.Relation == "" && m.Allows(wild) { @@ false {
+solver ignores wildcards @@ eval/solve.go @@ ./eval @@ for _, r := range slices.Concat(d.exact, d.wild) { @@ for _, r := range d.exact {
 reference exclusion as union @@ internal/refeval/refeval.go @@ ./eval @@ return m.expr(o, e.Base, x, neg) && !neg[aux{o, e}] @@ return m.expr(o, e.Base, x, neg) || neg[aux{o, e}]
 reference ignores the schema for stray tuples @@ internal/refeval/refeval.go @@ ./eval @@ r.Relation != n.Rel || !mem.Allows(r.Subject) { @@ r.Relation != n.Rel {
 memory watch boundary off by one @@ datastore/memory/memory.go @@ ./datastore/memory @@ if after < s.oldest || after > s.head { @@ if after+1 < s.oldest || after > s.head {
@@ -179,7 +179,7 @@ redis schema CAS ignored @@ datastore/redis/schema.lua @@ ./datastore/redis @@ i
 redis compaction never drops old versions @@ datastore/redis/compact.lua @@ ./datastore/redis @@ if v[2] == 0 or v[2] > o then @@ if true then
 mongo reads at local read concern @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ relsSnap: db.Collection("relationships", options.Collection().SetReadConcern(readconcern.Snapshot())), @@ relsSnap: db.Collection("relationships", options.Collection().SetReadConcern(readconcern.Local())),
 mongo schema read at local read concern @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ snap := r.s.schemas.Database().Collection("schemas", options.Collection().SetReadConcern(readconcern.Snapshot())) @@ snap := r.s.schemas.Database().Collection("schemas", options.Collection().SetReadConcern(readconcern.Local()))
-mongo split read: head then rows in two round trips @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ <TAB>cur, err := r.s.relsSnap.Aggregate(ctx, readPipeline(f, r.rev, after, n))<NL><TAB>if err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>defer func() { _ = cur.Close(ctx) }()<NL><TAB>var out []relDoc<NL><TAB>var head *headDoc<NL> @@ <TAB>var head *headDoc<NL><TAB>var h0 headDoc<NL><TAB>if err := r.s.meta.FindOne(ctx, bson.D{{Key: "_id", Value: "head"}}).Decode(&h0); err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>head = &h0<NL><TAB>cur, err := r.s.rels.Aggregate(ctx, readPipeline(f, r.rev, after, n)[:3])<NL><TAB>if err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>defer func() { _ = cur.Close(ctx) }()<NL><TAB>var out []relDoc<NL>
+mongo split read: head then rows in two round trips @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ <TAB>cur, err := r.s.relsSnap.Aggregate(ctx, pipe)<NL><TAB>if err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>defer func() { _ = cur.Close(ctx) }()<NL><TAB>var out []relDoc<NL><TAB>var head *headDoc<NL> @@ <TAB>var head *headDoc<NL><TAB>var h0 headDoc<NL><TAB>if err := r.s.meta.FindOne(ctx, bson.D{{Key: "_id", Value: "head"}}).Decode(&h0); err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>head = &h0<NL><TAB>cur, err := r.s.rels.Aggregate(ctx, pipe[:3])<NL><TAB>if err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>defer func() { _ = cur.Close(ctx) }()<NL><TAB>var out []relDoc<NL>
 
 client trusts the allowed field @@ client/client.go @@ ./client @@ return decisionIn(resp.Msg.GetResult(), resp.Msg.GetMissingContext()), nil @@ return decisionIn(map[bool]tuplv1.Result{true: tuplv1.Result_RESULT_HAS_PERMISSION}[resp.Msg.GetAllowed()], resp.Msg.GetMissingContext()), nil
 client stops after the first page @@ client/client.go @@ ./client @@ cursor = next @@ return
@@ -618,7 +618,7 @@ walk cache counts only id bytes @@ eval/walkcache.go @@ ./eval @@ size += int64(
 lookup page repeats the cursor's id @@ eval/lookup.go @@ ./eval @@ 		from++ @@ 		from += 0
 server never uses its walk cache @@ server/server.go @@ ./server @@ 		opts = append(opts, tupl.WithWalkCache(walks)) @@ 		_ = walks
 serve ignores TUPL_WALK_CACHE_BYTES @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ 			cfg.WalkCacheBytes, err = strconv.ParseInt(v, 10, 64) @@ 			_, err = strconv.ParseInt(v, 10, 64)
-expiry reader keeps expired relationships @@ datastore/expiry.go @@ ./datastore ./eval @@ if r.Expiration.Expired(u.now) { @@ if false {
+expiry reader keeps expired relationships @@ datastore/expiry.go @@ ./datastore ./eval @@ if r.Expiration.Expired(u.now) {<NL><TAB><TAB><TAB><TAB><TAB>continue @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>continue
 expiry reader forgets expirations @@ datastore/expiry.go @@ ./datastore ./eval ./server @@ u.note(r.Expiration) @@ _ = r.Expiration
 expiry reader stops a page short @@ datastore/expiry.go @@ ./datastore @@ if p.Limit <= 0 || left == 0 || read < asked { @@ if true {
 check cache serves a request older than its result @@ server/cache.go @@ ./server @@ return !now.Before(e.from) && ( @@ return (
@@ -744,7 +744,7 @@ zig client sends an expiration at the epoch as none @@ sdk/zig/src/tupl.zig @@ z
 # its cap, the cache and memo kept per context, the trait, CEL's limits, and
 # every store keeping a caveat through reads, changes, touches and sweeps.
 server caches answers that read a caveat @@ server/handlers.go @@ ./server @@ if !explain && !ev.TouchedCaveat() { @@ if !explain {
-store never notes a caveat read @@ datastore/expiry.go @@ ./server @@ u.mu.Lock()<NL><TAB><TAB><TAB><TAB><TAB>u.caveat = true @@ u.mu.Lock()<NL><TAB><TAB><TAB><TAB><TAB>u.caveat = false
+store never notes a caveat read @@ datastore/expiry.go @@ ./server @@ u.mu.Lock()<NL><TAB><TAB>u.caveat = true @@ u.mu.Lock()<NL><TAB><TAB>u.caveat = false
 eval memo ignores the context @@ eval/check.go @@ ./eval @@ key := memoKey{n, c.sub, c.ctxKey} @@ key := memoKey{n, c.sub, ""}
 eval request context wins over the stored @@ eval/check.go @@ ./eval @@ maps.Copy(merged, stored) @@ maps.Copy(stored, merged)<NL><TAB><TAB>merged = stored
 eval union drops a conditional branch @@ eval/check.go @@ ./eval @@ if o.cond {<NL><TAB><TAB>acc.cond = true @@ if o.cond && false {<NL><TAB><TAB>acc.cond = true
@@ -996,3 +996,19 @@ subject lookup ignores a wildcard @@ eval/lookup.go @@ ./eval @@ case s.IsWildca
 subject lookup walks a union's first item @@ eval/lookup.go @@ ./eval @@ case *schema.Union:<NL><TAB><TAB><TAB>for _, it := range x.Items { @@ case *schema.Union:<NL><TAB><TAB><TAB>for _, it := range x.Items[:1] {
 subject lookup walks the subtracted side @@ eval/lookup.go @@ ./eval @@ return walk(obj, x.Base) @@ return walk(obj, x.Sub)
 subject lookup skips computed relations @@ eval/lookup.go @@ ./eval @@ case *schema.Ref:<NL><TAB><TAB><TAB>return visit(node{obj, x.Name}) @@ case *schema.Ref:<NL><TAB><TAB><TAB>return visit(node{obj, x.Name + "!"})
+datastore never batches @@ datastore/datastore.go @@ ./datastore ./eval @@ if b, ok := r.(BatchReader); ok && len(fs) > 1 { @@ if b, ok := r.(BatchReader); ok && false {
+datastore split gives a relationship to its first filter only @@ datastore/datastore.go @@ ./datastore/sqlite @@ if f.Matches(r) {<NL><TAB><TAB><TAB><TAB>out[i] = append(out[i], r)<NL><TAB><TAB><TAB>} @@ if f.Matches(r) {<NL><TAB><TAB><TAB><TAB>out[i] = append(out[i], r)<NL><TAB><TAB><TAB><TAB>break<NL><TAB><TAB><TAB>}
+datastore one-by-one reads only the first filter @@ datastore/datastore.go @@ ./datastore/memory @@ for i, f := range fs {<NL><TAB><TAB>for rel, err := range r.Query(ctx, f, Page{}) { @@ for i, f := range fs[:1] {<NL><TAB><TAB>for rel, err := range r.Query(ctx, f, Page{}) {
+expiry batched reads keep expired relationships @@ datastore/expiry.go @@ ./datastore ./eval @@ if r.Expiration.Expired(u.now) {<NL><TAB><TAB><TAB><TAB>continue @@ if false {<NL><TAB><TAB><TAB><TAB>continue
+expiry batched reads note nothing @@ datastore/expiry.go @@ ./datastore ./server @@ <TAB><TAB><TAB>u.noteRel(r)<NL><TAB><TAB><TAB>live = append(live, r) @@ <TAB><TAB><TAB>live = append(live, r)
+sql batched read ANDs its filters @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ strings.Join(conds, " OR ") @@ strings.Join(conds, " AND ")
+sql batched read stops at a batch @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if len(rels) > queryBatch {<NL><TAB><TAB>return datastore.QueryOneByOne(ctx, r, fs) @@ if false {<NL><TAB><TAB>return datastore.QueryOneByOne(ctx, r, fs)
+sql batched read at the wrong revision @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ QueryEachSQL(fs, r.rev, queryBatch+1) @@ QueryEachSQL(fs, r.rev+1, queryBatch+1)
+mongo batched read ANDs its filters @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ visibleAt(bson.D{{Key: "$or", Value: or}}, rev) @@ visibleAt(bson.D{{Key: "$and", Value: or}}, rev)
+mongo batched read stops at a batch @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ if len(docs) > queryBatch {<NL><TAB><TAB>return datastore.QueryOneByOne(ctx, r, fs) @@ if false {<NL><TAB><TAB>return datastore.QueryOneByOne(ctx, r, fs)
+mongo batched read at the wrong revision @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ eachPipeline(fs, r.rev, queryBatch+1) @@ eachPipeline(fs, r.rev+1, queryBatch+1)
+redis batched read stops at a batch @@ datastore/redis/redis.go @@ ./datastore/redis @@ if res[2].(string) == "1" {<NL><TAB><TAB><TAB>continue @@ if true {<NL><TAB><TAB><TAB>continue
+redis batched read skips the history check @@ datastore/redis/redis.go @@ ./datastore/redis @@ <TAB><TAB>if err := readable(r.rev, head, oldest); err != nil {<NL><TAB><TAB><TAB>return nil, err @@ <TAB><TAB>if err := readable(r.rev, head, oldest); err != nil && false {<NL><TAB><TAB><TAB>return nil, err
+redis batched read doesn't reload its script @@ datastore/redis/redis.go @@ ./datastore/redis @@ if goredis.HasErrorPrefix(err, "NOSCRIPT") { @@ if goredis.HasErrorPrefix(err, "NOSCRIPT") && false {
+eval batched read misplaces the subject sets @@ eval/check.go @@ ./eval @@ d.sets[i] = keep(got[first+i]) @@ d.sets[i] = keep(got[i+0*first])
+eval batched read skips the subject's own relationship @@ eval/check.go @@ ./eval @@ if ok, err := grants(KindTuple, d.exact); ok || err != nil { @@ if ok, err := grants(KindTuple, nil); ok || err != nil {

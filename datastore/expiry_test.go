@@ -72,3 +72,87 @@ func TestLive(t *testing.T) {
 		t.Fatalf("Live over Live before t0: %v, want all 10", got)
 	}
 }
+
+// batching is a reader that answers QueryEach itself, as a store over the
+// network does, and counts the calls.
+type batching struct {
+	datastore.Reader
+	calls int
+}
+
+func (b *batching) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
+	b.calls++
+	return datastore.QueryOneByOne(ctx, b.Reader, fs)
+}
+
+// Read together through Live, each filter gets what it would read alone:
+// without what has expired, with the next expiration and any caveat noted,
+// in one call to a store that batches.
+func TestLiveQueryEach(t *testing.T) {
+	ctx := context.Background()
+	ds := memory.New()
+	t0 := time.Now().Add(time.Hour)
+	expiring := func(s string, at time.Time) tuple.Relationship {
+		r := tuple.MustParse(s)
+		r.Expiration = tuple.ExpiresAt(at)
+		return r
+	}
+	caveated := tuple.MustParse("doc:a#viewer@team:t#member")
+	caveated.Caveat.Name = "on_weekdays"
+	var ups []datastore.Update
+	for _, r := range []tuple.Relationship{
+		expiring("doc:a#viewer@user:u1", t0),
+		tuple.MustParse("doc:a#viewer@user:u2"),
+		caveated,
+		expiring("doc:a#editor@user:u1", t0.Add(time.Hour)),
+	} {
+		ups = append(ups, datastore.Update{Op: datastore.Touch, Rel: r})
+	}
+	rev, err := ds.Write(ctx, datastore.WriteRequest{Updates: ups})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := func(rel string, sf *datastore.SubjectFilter) datastore.Filter {
+		return datastore.Filter{ResourceType: "doc", ResourceID: "a", Relation: rel, Subject: sf}
+	}
+	u1 := &datastore.SubjectFilter{Type: "user", ID: "u1", Relation: new("")}
+	users := &datastore.SubjectFilter{Type: "user"}
+	read := func(u *datastore.Unexpired, fs ...datastore.Filter) [][]string {
+		t.Helper()
+		got, err := u.QueryEach(ctx, fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([][]string, len(got))
+		for i, rels := range got {
+			out[i] = []string{}
+			for _, r := range rels {
+				out[i] = append(out[i], r.String())
+			}
+		}
+		return out
+	}
+	str := func(v [][]string) string { return fmt.Sprint(v) }
+
+	b := &batching{Reader: ds.At(rev)}
+	before := datastore.Live(b, t0.Add(-time.Second))
+	got := read(before, doc("viewer", u1), doc("viewer", users), doc("editor", nil))
+	if want := "[[doc:a#viewer@user:u1] [doc:a#viewer@user:u1 doc:a#viewer@user:u2] [doc:a#editor@user:u1]]"; str(got) != want {
+		t.Fatalf("before t0: %v, want %v", got, want)
+	}
+	if b.calls != 1 {
+		t.Fatalf("a store that batches was called %d times, want once", b.calls)
+	}
+	if before.Next() != tuple.ExpiresAt(t0) || before.TouchedCaveat() {
+		t.Fatalf("before t0: next %v and caveat %v, want %v and none read", before.Next(), before.TouchedCaveat(), tuple.ExpiresAt(t0))
+	}
+
+	at := datastore.Live(b, t0)
+	got = read(at, doc("viewer", u1), doc("viewer", nil), doc("editor", nil))
+	if want := "[[] [doc:a#viewer@team:t#member doc:a#viewer@user:u2] [doc:a#editor@user:u1]]"; str(got) != want {
+		t.Fatalf("at t0: %v, want %v", got, want)
+	}
+	if at.Next() != tuple.ExpiresAt(t0.Add(time.Hour)) || !at.TouchedCaveat() {
+		t.Fatalf("at t0: next %v and caveat %v, want %v and one read", at.Next(), at.TouchedCaveat(), tuple.ExpiresAt(t0.Add(time.Hour)))
+	}
+}

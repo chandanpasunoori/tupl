@@ -469,6 +469,67 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 	}
 }
 
+// QueryEach sends a query script for every filter in fs in one pipeline. A
+// filter whose script stopped early, at a batch or at its scan budget, is
+// read on from where it stopped.
+func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
+	if err := r.s.open(ctx); err != nil {
+		return nil, err
+	}
+	if err := datastore.ValidateEach(fs); err != nil {
+		return nil, err
+	}
+	send := func() ([]*goredis.Cmd, error) {
+		cmds := make([]*goredis.Cmd, len(fs))
+		_, err := r.s.client.Pipelined(ctx, func(p goredis.Pipeliner) error {
+			for i, f := range fs {
+				cmds[i] = queryScript.EvalSha(ctx, p, r.s.keys, jsonString(toJSON(f)), uint64(r.rev), "", queryBatch, scanBudget)
+			}
+			return nil
+		})
+		return cmds, err
+	}
+	cmds, err := send()
+	if goredis.HasErrorPrefix(err, "NOSCRIPT") {
+		// The server hasn't seen the script, or has dropped it since.
+		if err := queryScript.Load(ctx, r.s.client).Err(); err != nil {
+			return nil, err
+		}
+		cmds, err = send()
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]tuple.Relationship, len(fs))
+	for i, cmd := range cmds {
+		res, err := cmd.Slice()
+		if err != nil {
+			return nil, err
+		}
+		head, oldest := rangeOf(res)
+		if err := readable(r.rev, head, oldest); err != nil {
+			return nil, err
+		}
+		for _, v := range res[4:] {
+			rel, err := relOf(v.(string))
+			if err != nil {
+				return nil, err
+			}
+			out[i] = append(out[i], rel)
+		}
+		if res[2].(string) == "1" {
+			continue
+		}
+		for rel, err := range r.Query(ctx, fs[i], datastore.Page{After: res[3].(string)}) {
+			if err != nil {
+				return nil, err
+			}
+			out[i] = append(out[i], rel)
+		}
+	}
+	return out, nil
+}
+
 func (r *reader) Schema(ctx context.Context) (datastore.StoredSchema, error) {
 	if err := r.s.open(ctx); err != nil {
 		return datastore.StoredSchema{}, err

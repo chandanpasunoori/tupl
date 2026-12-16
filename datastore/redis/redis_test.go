@@ -269,6 +269,30 @@ func TestCompactionFreesVersions(t *testing.T) {
 	}
 }
 
+// A batched read works after the server drops its scripts, as a restart or
+// SCRIPT FLUSH does: it loads the query script again.
+func TestBatchedReadAfterScriptFlush(t *testing.T) {
+	url, prefix := freshPrefix(t)
+	s := open(t, url, WithPrefix(prefix))
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	rev, err := s.Write(ctx, datastore.WriteRequest{Updates: []datastore.Update{{Op: datastore.Touch, Rel: tuple.MustParse("doc:1#viewer@user:a")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.client.ScriptFlush(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+	viewer := func(id string) datastore.Filter {
+		return datastore.Filter{ResourceType: "doc", ResourceID: "1", Relation: "viewer",
+			Subject: &datastore.SubjectFilter{Type: "user", ID: id, Relation: new("")}}
+	}
+	got, err := s.At(rev).(datastore.BatchReader).QueryEach(ctx, []datastore.Filter{viewer("a"), viewer("b")})
+	if err != nil || len(got) != 2 || len(got[0]) != 1 || len(got[1]) != 0 {
+		t.Fatalf("after a script flush: %v, %v; want a's relationship and nothing for b", got, err)
+	}
+}
+
 func TestUnreachableServerFails(t *testing.T) {
 	testURL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

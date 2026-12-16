@@ -2,11 +2,12 @@
 # Plants each bug listed in scripts/mutants.txt in a scratch copy of the
 # module, one at a time, and checks that the tests catch it. In patterns,
 # <NL> is a newline and <TAB> a tab.
-# Usage: scripts/mutants.sh [substring of mutant names]
+# Usage: scripts/mutants.sh [substring of mutant names ...]: with any, only
+# the mutants whose names contain one of them.
 set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-filter=${1:-}
+filters=("$@")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Mutants run in work/src; work/orig is the pristine copy files are restored
@@ -77,7 +78,13 @@ while IFS= read -r line; do
   old=${rest%%@@*}; new=${rest#*@@}
   name=$(trim "$name"); file=$(trim "$file"); pkgs=$(trim "$pkgs")
   old=$(trim "$old"); new=$(trim "$new")
-  [[ -n "$filter" && "$name" != *"$filter"* ]] && continue
+  if (( ${#filters[@]} )); then
+    hit=
+    for f in "${filters[@]}"; do
+      [[ "$name" == *"$f"* ]] && hit=1
+    done
+    [[ -z $hit ]] && continue
+  fi
   total=$((total + 1))
   if ! python3 - "$file" "$old" "$new" <<'PY'
 import sys

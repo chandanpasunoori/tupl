@@ -151,6 +151,36 @@ func TestExactLookupUsesID(t *testing.T) {
 	}
 }
 
+// A check's batched read of one relation scans the _id index for the
+// subject and its wildcard and the resource index for the subject sets: it
+// never scans the collection.
+func TestBatchedReadUsesIndexes(t *testing.T) {
+	uri, db := freshDatabase(t)
+	s := open(t, uri, WithDatabase(db))
+	defer func() { _ = s.Close() }()
+	node := func(sf datastore.SubjectFilter) datastore.Filter {
+		return datastore.Filter{ResourceType: "doc", ResourceID: "1", Relation: "viewer", Subject: &sf}
+	}
+	fs := []datastore.Filter{
+		node(datastore.SubjectFilter{Type: "user", ID: "alice", Relation: new("")}),
+		node(datastore.SubjectFilter{Type: "user", ID: "*", Relation: new("")}),
+		node(datastore.SubjectFilter{Type: "team", Relation: new("member")}),
+	}
+	var plan bson.Raw
+	err := s.rels.Database().RunCommand(context.Background(), bson.D{
+		{Key: "explain", Value: bson.D{{Key: "aggregate", Value: "relationships"}, {Key: "pipeline", Value: eachPipeline(fs, 1, 1001)}, {Key: "cursor", Value: bson.D{}}}},
+		{Key: "verbosity", Value: "queryPlanner"},
+	}).Decode(&plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := plan.String()
+	if !strings.Contains(text, `"indexName": "_id_"`) || !strings.Contains(text, `"indexName": "rt_1_ri_1_rl_1_st_1_sr_1_si_1_d_1"`) ||
+		!strings.Contains(text, "doc:1#viewer@user:alice!") || strings.Contains(text, "COLLSCAN") {
+		t.Errorf("the plan doesn't scan the _id and resource indexes:\n%s", text)
+	}
+}
+
 // Polling, not the change stream, makes Watch correct: with the stream
 // stopped, a watcher still sees another handle's writes.
 func TestWatchPollsWithoutChangeStream(t *testing.T) {

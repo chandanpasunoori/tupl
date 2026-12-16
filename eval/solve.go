@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/schema"
 	"github.com/chandanpasunoori/tupl/tuple"
 )
@@ -178,30 +177,18 @@ func (s *solver) define(n node) (formula, error) {
 		return s.expr(n, m.Expr)
 	}
 	or := formula{op: fOr}
-	direct := func(sub tuple.Subject) error {
-		r, found, err := c.find(n, sub)
-		if err != nil || !found {
-			return err
-		}
+	d, err := c.direct(n, m)
+	if err != nil {
+		return formula{}, err
+	}
+	for _, r := range slices.Concat(d.exact, d.wild) {
 		v, err := s.decided(r)
 		or.kids = append(or.kids, constant(v))
-		return err
-	}
-	if m.Allows(c.sub) {
-		if err := direct(c.sub); err != nil {
-			return formula{}, err
-		}
-	}
-	if wild := (tuple.Subject{Type: c.sub.Type, ID: tuple.Wildcard}); c.sub.Relation == "" && m.Allows(wild) {
-		if err := direct(wild); err != nil {
-			return formula{}, err
-		}
-	}
-	for _, t := range subjectSets(m) {
-		rels, err := c.rels(n, &datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
 		if err != nil {
 			return formula{}, err
 		}
+	}
+	for _, rels := range d.sets {
 		for _, r := range rels {
 			if v, err := s.decided(r); err != nil || !v {
 				if err != nil {

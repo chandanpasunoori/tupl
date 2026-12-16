@@ -284,6 +284,24 @@ const queryBatch = 1000
 // snapshot in both SQLite (WAL) and PostgreSQL.
 func QuerySQL(f datastore.Filter, rev datastore.Revision, after string, limit int) (string, []any) {
 	cond, args := Where(f)
+	return querySQL(cond, args, rev, after, limit)
+}
+
+// QueryEachSQL returns the statement that reads, at rev, the first limit
+// relationships that match any filter in fs, in one round trip like
+// QuerySQL's.
+func QueryEachSQL(fs []datastore.Filter, rev datastore.Revision, limit int) (string, []any) {
+	conds := make([]string, len(fs))
+	var args []any
+	for i, f := range fs {
+		c, a := Where(f)
+		conds[i] = "(" + c + ")"
+		args = append(args, a...)
+	}
+	return querySQL("("+strings.Join(conds, " OR ")+")", args, rev, "", limit)
+}
+
+func querySQL(cond string, args []any, rev datastore.Revision, after string, limit int) (string, []any) {
 	inner := "SELECT key, " + relColumns + " FROM relationships WHERE " + cond + " AND created <= ? AND deleted > ?"
 	args = append(args, int64(rev), int64(rev))
 	if after != "" {
@@ -342,11 +360,38 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 	}
 }
 
+// QueryEach reads for every filter in fs with one statement, which returns
+// at most one batch. When together they match more, it reads them one at a
+// time instead.
+func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
+	if err := r.s.open(ctx); err != nil {
+		return nil, err
+	}
+	if err := datastore.ValidateEach(fs); err != nil {
+		return nil, err
+	}
+	q, args := QueryEachSQL(fs, r.rev, queryBatch+1)
+	rels, _, err := r.read(ctx, q, args)
+	if err != nil {
+		return nil, err
+	}
+	if len(rels) > queryBatch {
+		return datastore.QueryOneByOne(ctx, r, fs)
+	}
+	return datastore.Split(fs, rels), nil
+}
+
 func (r *reader) batch(ctx context.Context, f datastore.Filter, after string, n int) ([]tuple.Relationship, []string, error) {
 	if err := r.s.open(ctx); err != nil {
 		return nil, nil, err
 	}
 	q, args := QuerySQL(f, r.rev, after, n)
+	return r.read(ctx, q, args)
+}
+
+// read runs a statement from querySQL: the head row, LEFT JOINed with the
+// relationships, which come back in key order.
+func (r *reader) read(ctx context.Context, q string, args []any) ([]tuple.Relationship, []string, error) {
 	st, err := r.s.prepared(ctx, q)
 	if err != nil {
 		return nil, nil, err

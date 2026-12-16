@@ -332,6 +332,21 @@ func readPipeline(f datastore.Filter, rev datastore.Revision, after string, n in
 	}
 }
 
+// eachPipeline reads, at rev, the first n versions that match any filter
+// in fs, and the head document, in one aggregation.
+func eachPipeline(fs []datastore.Filter, rev datastore.Revision, n int) mdb.Pipeline {
+	or := make(bson.A, len(fs))
+	for i, f := range fs {
+		or[i] = match(f)
+	}
+	return mdb.Pipeline{
+		{{Key: "$match", Value: visibleAt(bson.D{{Key: "$or", Value: or}}, rev)}},
+		{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}}}},
+		{{Key: "$limit", Value: n}},
+		{{Key: "$unionWith", Value: headUnion}},
+	}
+}
+
 var headUnion = bson.D{
 	{Key: "coll", Value: "meta"},
 	{Key: "pipeline", Value: bson.A{bson.D{{Key: "$match", Value: bson.D{{Key: "_id", Value: "head"}}}}}},
@@ -381,8 +396,38 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 	}
 }
 
+// QueryEach reads for every filter in fs with one aggregation, which
+// returns at most one batch. When together they match more, it reads them
+// one at a time instead.
+func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
+	if err := r.s.open(ctx); err != nil {
+		return nil, err
+	}
+	if err := datastore.ValidateEach(fs); err != nil {
+		return nil, err
+	}
+	docs, err := r.read(ctx, eachPipeline(fs, r.rev, queryBatch+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(docs) > queryBatch {
+		return datastore.QueryOneByOne(ctx, r, fs)
+	}
+	rels := make([]tuple.Relationship, len(docs))
+	for i, d := range docs {
+		rels[i] = d.rel()
+	}
+	return datastore.Split(fs, rels), nil
+}
+
 func (r *reader) batch(ctx context.Context, f datastore.Filter, after string, n int) ([]relDoc, error) {
-	cur, err := r.s.relsSnap.Aggregate(ctx, readPipeline(f, r.rev, after, n))
+	return r.read(ctx, readPipeline(f, r.rev, after, n))
+}
+
+// read runs a pipeline that ends with the head document, checks the
+// reader's revision against it, and returns the versions in key order.
+func (r *reader) read(ctx context.Context, pipe mdb.Pipeline) ([]relDoc, error) {
+	cur, err := r.s.relsSnap.Aggregate(ctx, pipe)
 	if err != nil {
 		return nil, err
 	}

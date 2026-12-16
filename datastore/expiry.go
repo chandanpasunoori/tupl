@@ -67,6 +67,38 @@ func (u *Unexpired) note(e tuple.Expiration) {
 	u.mu.Unlock()
 }
 
+// QueryEach returns, for each filter in fs, the relationships that match it
+// and haven't expired at now, in key order, read in one round trip when the
+// store can. Like Query, it notes each one it returns.
+func (u *Unexpired) QueryEach(ctx context.Context, fs []Filter) ([][]tuple.Relationship, error) {
+	all, err := QueryEach(ctx, u.r, fs)
+	if err != nil {
+		return nil, err
+	}
+	for i, rels := range all {
+		live := make([]tuple.Relationship, 0, len(rels))
+		for _, r := range rels {
+			if r.Expiration.Expired(u.now) {
+				continue
+			}
+			u.noteRel(r)
+			live = append(live, r)
+		}
+		all[i] = live
+	}
+	return all, nil
+}
+
+// noteRel records r's expiration, and whether it has a caveat.
+func (u *Unexpired) noteRel(r tuple.Relationship) {
+	u.note(r.Expiration)
+	if r.Caveat.Name != "" {
+		u.mu.Lock()
+		u.caveat = true
+		u.mu.Unlock()
+	}
+}
+
 // Query yields the relationships that match f and haven't expired at now, in
 // key order. A page's limit counts only those, so a page with expired
 // relationships in it reads on past them.
@@ -85,12 +117,7 @@ func (u *Unexpired) Query(ctx context.Context, f Filter, p Page) iter.Seq2[tuple
 				if r.Expiration.Expired(u.now) {
 					continue
 				}
-				u.note(r.Expiration)
-				if r.Caveat.Name != "" {
-					u.mu.Lock()
-					u.caveat = true
-					u.mu.Unlock()
-				}
+				u.noteRel(r)
 				if !yield(r, nil) {
 					return
 				}

@@ -169,6 +169,48 @@ func TestExactLookupUsesPrimaryKey(t *testing.T) {
 	}
 }
 
+// A check's batched read of one relation uses the primary key for the
+// subject and its wildcard and an index for the subject sets: it never
+// scans the table.
+func TestBatchedReadUsesIndexes(t *testing.T) {
+	s := open(t, freshSchema(t))
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "SET enable_seqscan = off"); err != nil {
+		t.Fatal(err)
+	}
+	node := func(sf datastore.SubjectFilter) datastore.Filter {
+		return datastore.Filter{ResourceType: "doc", ResourceID: "1", Relation: "viewer", Subject: &sf}
+	}
+	q, args := sqlstore.QueryEachSQL([]datastore.Filter{
+		node(datastore.SubjectFilter{Type: "user", ID: "alice", Relation: new("")}),
+		node(datastore.SubjectFilter{Type: "user", ID: "*", Relation: new("")}),
+		node(datastore.SubjectFilter{Type: "team", Relation: new("member")}),
+	}, 1, 1001)
+	rows, err := conn.QueryContext(ctx, "EXPLAIN "+rebind(q), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, strings.TrimSpace(line))
+	}
+	_ = rows.Close()
+	got := strings.Join(plan, "; ")
+	if !strings.Contains(got, "relationships_pkey") || strings.Contains(got, "Seq Scan on relationships") {
+		t.Errorf("plan %q, want the primary key and no scan of the table", got)
+	}
+}
+
 // Notifications sent while the listener is disconnected are lost. The
 // listener polls again when it reconnects, so a waiting watcher still sees a
 // write made while it was down, though its poll interval is an hour.

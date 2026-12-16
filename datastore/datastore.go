@@ -62,6 +62,66 @@ type Reader interface {
 	Schema(ctx context.Context) (StoredSchema, error)
 }
 
+// BatchReader is a Reader that reads for several filters in one round trip.
+// A store that answers each query over the network implements it; the
+// package function QueryEach reads one filter at a time from a store that
+// doesn't.
+type BatchReader interface {
+	Reader
+	// QueryEach returns, for each filter in fs, every relationship that
+	// matches it, in key order. A relationship that matches more than one
+	// filter is in each of their lists.
+	QueryEach(ctx context.Context, fs []Filter) ([][]tuple.Relationship, error)
+}
+
+// QueryEach returns, for each filter in fs, every relationship r holds
+// that matches it, in key order: in one round trip when r is a BatchReader.
+func QueryEach(ctx context.Context, r Reader, fs []Filter) ([][]tuple.Relationship, error) {
+	if b, ok := r.(BatchReader); ok && len(fs) > 1 {
+		return b.QueryEach(ctx, fs)
+	}
+	return QueryOneByOne(ctx, r, fs)
+}
+
+// QueryOneByOne answers QueryEach with one Query per filter. A BatchReader
+// falls back on it when a batch is too big for one round trip.
+func QueryOneByOne(ctx context.Context, r Reader, fs []Filter) ([][]tuple.Relationship, error) {
+	out := make([][]tuple.Relationship, len(fs))
+	for i, f := range fs {
+		for rel, err := range r.Query(ctx, f, Page{}) {
+			if err != nil {
+				return nil, err
+			}
+			out[i] = append(out[i], rel)
+		}
+	}
+	return out, nil
+}
+
+// Split sorts rels, which are in key order, into one list per filter in
+// fs: each relationship goes to every filter it matches.
+func Split(fs []Filter, rels []tuple.Relationship) [][]tuple.Relationship {
+	out := make([][]tuple.Relationship, len(fs))
+	for _, r := range rels {
+		for i, f := range fs {
+			if f.Matches(r) {
+				out[i] = append(out[i], r)
+			}
+		}
+	}
+	return out
+}
+
+// ValidateEach reports the first malformed filter in fs.
+func ValidateEach(fs []Filter) error {
+	for _, f := range fs {
+		if err := f.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Page bounds a query. After is a relationship key; Limit 0 means no limit.
 type Page struct {
 	After string
