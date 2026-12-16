@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
@@ -40,12 +41,12 @@ class ConformanceTest {
             List<String> relationships, List<Step> steps) {}
 
     record Step(String op, String key, String consistency, boolean expiredDeadline, int pageSize, String error, String reason, String save,
-            JsonNode want, Boolean legacyAllowed, String resource, String permission, String subject, List<CheckJson> checks,
-            List<String> relationships, List<String> touch, List<String> create, List<String> delete, List<FilterJson> require,
-            List<FilterJson> forbid, List<FilterJson> ensure, List<FilterJson> ensureNone, FilterJson filter, String resourceType,
-            String subjectType, String relation, String schema, boolean force, boolean dryRun) {}
+            JsonNode want, Boolean legacyAllowed, Map<String, Object> context, List<String> missing, String resource, String permission,
+            String subject, List<CheckJson> checks, List<String> relationships, List<String> touch, List<String> create, List<String> delete,
+            List<FilterJson> require, List<FilterJson> forbid, List<FilterJson> ensure, List<FilterJson> ensureNone, FilterJson filter,
+            String resourceType, String subjectType, String relation, String schema, boolean force, boolean dryRun) {}
 
-    record CheckJson(String resource, String permission, String subject, Boolean legacyAllowed) {}
+    record CheckJson(String resource, String permission, String subject, Boolean legacyAllowed, Map<String, Object> context) {}
 
     record FilterJson(String resourceType, String resourceId, String relation, SubjectJson subject) {}
 
@@ -64,17 +65,60 @@ class ConformanceTest {
     }
 
     static Relationship relationship(String s) {
-        // An expiration ends it: [expiration:<RFC 3339 time>].
-        Instant expiresAt = null;
-        int x = s.indexOf("[expiration:");
-        if (x >= 0 && s.endsWith("]")) {
-            expiresAt = Instant.parse(s.substring(x + "[expiration:".length(), s.length() - 1));
-            s = s.substring(0, x);
-        }
         // '@' may appear in a subject id, but not before the relation ends.
         int h = s.indexOf('#');
         int at = s.indexOf('@', h);
-        return new Relationship(object(s.substring(0, h)), s.substring(h + 1, at), subject(s.substring(at + 1)), expiresAt);
+        // Suffixes end it, as the Go parser reads them, in any order: [expiration:<RFC 3339 time>], and a caveat,
+        // [name] or [name:<JSON object>].
+        int b = s.indexOf('[', at);
+        Instant expiresAt = null;
+        Caveat caveat = null;
+        for (String rest = b < 0 ? "" : s.substring(b); !rest.isEmpty(); ) {
+            assertEquals('[', rest.charAt(0), s);
+            int end = 1;
+            while (end < rest.length() && rest.charAt(end) != ':' && rest.charAt(end) != ']') end++;
+            assertTrue(end < rest.length(), "an unterminated suffix in " + s);
+            String name = rest.substring(1, end);
+            String value = "";
+            if (rest.charAt(end) == ':') {
+                rest = rest.substring(end + 1);
+                int n = !name.equals("expiration") && rest.startsWith("{") ? jsonObjectEnd(rest) : rest.indexOf(']');
+                assertTrue(n >= 0 && n < rest.length() && rest.charAt(n) == ']', "no closing ] in " + s);
+                value = rest.substring(0, n);
+                rest = rest.substring(n + 1);
+            } else {
+                rest = rest.substring(end + 1);
+            }
+            if (name.equals("expiration")) {
+                expiresAt = Instant.parse(value);
+            } else {
+                caveat = value.isEmpty() ? new Caveat(name) : new Caveat(name, Support.JSON.readValue(value, new TypeReference<Map<String, Object>>() {}));
+            }
+        }
+        return new Relationship(object(s.substring(0, h)), s.substring(h + 1, at), subject(s.substring(at + 1, b < 0 ? s.length() : b)), expiresAt, caveat);
+    }
+
+    /** Where the JSON object at the start of s ends: one past its closing brace, or -1. */
+    static int jsonObjectEnd(String s) {
+        int depth = 0;
+        boolean inString = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (inString) {
+                if (c == '\\') {
+                    i++;
+                } else if (c == '"') {
+                    inString = false;
+                }
+            } else if (c == '"') {
+                inString = true;
+            } else if (c == '{' || c == '[') {
+                depth++;
+            } else if ((c == '}' || c == ']') && --depth == 0) {
+                return i + 1;
+            }
+        }
+        return -1;
     }
 
     static Relationship[] rels(List<String> ss) {
@@ -86,9 +130,10 @@ class ConformanceTest {
         return new Filter(f.resourceType(), f.resourceId(), f.relation(), sub);
     }
 
-    static CheckRequest checkOf(String resource, String permission, String sub, Boolean legacy) {
+    static CheckRequest checkOf(String resource, String permission, String sub, Boolean legacy, Map<String, Object> context) {
         ObjectRef r = object(resource);
         CheckRequest c = subject(sub).can(permission).on(r.type(), r.id());
+        if (context != null) c = c.with(context);
         return legacy == null ? c : c.comparedWith(legacy);
     }
 
@@ -117,13 +162,21 @@ class ConformanceTest {
 
     record Got(Object value, String token) {}
 
-    static Got call(Client z, Step s) {
+    static Got call(Client z, Step s, String at) {
         return switch (s.op()) {
-            case "check" -> new Got(z.check(checkOf(s.resource(), s.permission(), s.subject(), s.legacyAllowed())), "");
+            case "check" -> {
+                // decide, so that false is a denial and a conditional answer is "conditional", with what it lacks.
+                Decision d = z.decide(checkOf(s.resource(), s.permission(), s.subject(), s.legacyAllowed(), s.context()));
+                if (d.result() == Result.CONDITIONAL) {
+                    if (s.missing() != null) assertEquals(s.missing(), d.missing(), at + ": the parameters the conditional answer lacks");
+                    yield new Got("conditional", "");
+                }
+                yield new Got(d.result() == Result.ALLOWED, "");
+            }
             case "check_all" -> new Got(z.checkAll(s.checks().stream()
-                    .map(c -> checkOf(c.resource(), c.permission(), c.subject(), c.legacyAllowed())).toList()), "");
+                    .map(c -> checkOf(c.resource(), c.permission(), c.subject(), c.legacyAllowed(), c.context())).toList()), "");
             case "explain" -> {
-                Explained e = z.explain(checkOf(s.resource(), s.permission(), s.subject(), null));
+                Explained e = z.explain(checkOf(s.resource(), s.permission(), s.subject(), null, null));
                 TreeSet<String> found = new TreeSet<>();
                 walk(e.explanation(), found);
                 for (String r : or(s.relationships())) {
@@ -145,10 +198,14 @@ class ConformanceTest {
                 yield new Got(null, z.write(ops.toArray(WriteOp[]::new)));
             }
             case "read" -> new Got(z.read(filter(s.filter())).map(Relationship::toString).toList(), "");
-            case "lookup" -> new Got(z.lookup(subject(s.subject()).can(s.permission()).all(s.resourceType())).toList(), "");
+            case "lookup" -> {
+                LookupRequest l = subject(s.subject()).can(s.permission()).all(s.resourceType());
+                yield new Got(z.lookup(s.context() == null ? l : l.with(s.context())).toList(), "");
+            }
             case "lookup_subjects" -> {
                 ObjectRef r = object(s.resource());
-                yield new Got(z.lookupSubjects(subjects(s.subjectType()).can(s.permission()).on(r.type(), r.id())).map(Subject::toString).toList(), "");
+                SubjectsRequest l = subjects(s.subjectType()).can(s.permission()).on(r.type(), r.id());
+                yield new Got(z.lookupSubjects(s.context() == null ? l : l.with(s.context())).map(Subject::toString).toList(), "");
             }
             case "expand" -> {
                 ObjectRef r = object(s.resource());
@@ -203,7 +260,7 @@ class ConformanceTest {
             if (s.expiredDeadline()) z = z.withDeadline(Instant.now().minusSeconds(1));
             Got got;
             try {
-                got = "compared".equals(s.op()) ? new Got(compared(adminUrl), "") : call(z, s);
+                got = "compared".equals(s.op()) ? new Got(compared(adminUrl), "") : call(z, s, at);
             } catch (TuplException e) {
                 assertNotNull(s.error(), at + ": " + e.getMessage());
                 assertEquals(s.error(), e.code().toString(), at + ": " + e.getMessage());

@@ -9,8 +9,10 @@ ok = z.using(at_least(tok)).check(user("alice").can("edit").on("document", "read
 
 from ._client import AsyncClient, Client, __version__
 from ._types import (
+    Caveat,
     CheckRequest,
     Consistency,
+    Decision,
     Explanation,
     Filter,
     LookupRequest,
@@ -44,9 +46,11 @@ from ._types import (
 
 __all__ = [
     "AsyncClient",
+    "Caveat",
     "CheckRequest",
     "Client",
     "Consistency",
+    "Decision",
     "Explanation",
     "Filter",
     "LookupRequest",

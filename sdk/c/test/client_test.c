@@ -30,8 +30,8 @@ static const char *current;
 
 static const tupl_options fast = {0, 0, 1};
 
-static const tupl_check_request ALICE_EDITS = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE};
-static const tupl_relationship BOB_EDITS = {{"document", "readme"}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION};
+static const tupl_check_request ALICE_EDITS = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE, TUPL_NO_CONTEXT};
+static const tupl_relationship BOB_EDITS = {{"document", "readme"}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION, TUPL_NO_CAVEAT};
 
 static tupl_client *client(fakeserver *s, const char *key) {
     tupl_error err;
@@ -357,7 +357,7 @@ static void test_nuls_in_replies_are_refused(void) {
     lookup.len = strlen(lookup.body);
     fakeserver *s = fs_start(reply_bytes, &lookup);
     tupl_client *z = client(s, NULL);
-    tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
+    tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}, TUPL_NO_CONTEXT};
     tupl_iter *it = tupl_lookup(z, NULL, &lr);
     const char *item = "x";
     tupl_error err;
@@ -549,7 +549,7 @@ static void test_http_errors(void) {
 }
 
 /* The replies every SDK must deny (sdk/conformance/deny.json): a check
- * returns false or fails, and is never allowed. */
+ * returns false or fails, and is never allowed; nor is a decision. */
 static void test_shared_denials(void) {
     char *text = slurp("../conformance/deny.json");
     CHECK(text, "can't read ../conformance/deny.json");
@@ -563,6 +563,13 @@ static void test_shared_denials(void) {
         tupl_error err;
         tupl_code c = tupl_check(z, NULL, &ALICE_EDITS, &allowed, &err);
         CHECK(!allowed, "%s: allowed (%s)", cJSON_GetObjectItem(w, "name")->valuestring, tupl_code_name(c));
+        tupl_decision *dec = NULL;
+        c = tupl_decide(z, NULL, &ALICE_EDITS, &dec, &err);
+        CHECK(!dec || dec->result != TUPL_ALLOWED, "%s: decided allowed (%s)", cJSON_GetObjectItem(w, "name")->valuestring,
+              tupl_code_name(c));
+        CHECK((c == TUPL_OK) == (dec != NULL), "%s: %s with a decision of %p", cJSON_GetObjectItem(w, "name")->valuestring,
+              tupl_code_name(c), (void *)dec);
+        tupl_decision_free(dec);
         tupl_client_free(z);
         fs_stop(s);
         rows++;
@@ -899,7 +906,7 @@ static void test_lookups(void) {
     tupl_options o = {0, 2, 1};
     tupl_error err;
     tupl_client *z = tupl_client_new(fs_url(s), NULL, &o, &err);
-    tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
+    tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}, TUPL_NO_CONTEXT};
     tupl_iter *it = tupl_lookup(z, NULL, &lr);
     const char *item;
     char got[256] = "";
@@ -913,7 +920,7 @@ static void test_lookups(void) {
     CHECK(body && strstr(body, "\"limit\":2"), "the page size wasn't sent: %s", body);
     free(body);
 
-    tupl_subjects_request sr = {{"document", "readme"}, "view", "user"};
+    tupl_subjects_request sr = {{"document", "readme"}, "view", "user", TUPL_NO_CONTEXT};
     it = tupl_lookup_subjects(z, NULL, &sr);
     got[0] = '\0';
     while (tupl_next(it, &item, &err) == TUPL_OK && item) {
@@ -953,7 +960,7 @@ static void repeated_cursor(const fs_request *req, fs_reply *r, void *arg) {
 static void test_a_repeated_cursor_ends_the_read(void) {
     fakeserver *s = fs_start(repeated_cursor, NULL);
     tupl_client *z = client(s, NULL);
-    tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
+    tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}, TUPL_NO_CONTEXT};
     tupl_iter *it = tupl_lookup(z, NULL, &lr);
     char got[128] = "";
     const char *item;
@@ -974,7 +981,7 @@ static void test_a_repeated_cursor_ends_the_read(void) {
 static void test_write_body(void) {
     fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"t9\"}");
     tupl_client *z = client(s, NULL);
-    tupl_relationship team = {{"document", "readme"}, "editor", {"team", "eng", "member"}, TUPL_NO_EXPIRATION};
+    tupl_relationship team = {{"document", "readme"}, "editor", {"team", "eng", "member"}, TUPL_NO_EXPIRATION, TUPL_NO_CAVEAT};
     tupl_subject_filter plain = {"user", NULL, "", true};
     tupl_filter f1 = {"document", "readme", "owner", NULL};
     tupl_filter f2 = {"document", NULL, NULL, &plain};
@@ -1235,15 +1242,456 @@ static void test_time_text(void) {
     }
 }
 
+/* The JSON at path ("updates.0.relationship.caveat") in a request's body,
+ * compact, or "(none)"; the caller's to free. */
+static char *sent_at(fakeserver *s, int i, const char *path) {
+    char *body = fs_body(s, i);
+    cJSON *b = body ? cJSON_Parse(body) : NULL;
+    const cJSON *v = b;
+    char key[64];
+    for (const char *p = path; v && *p;) {
+        size_t n = strcspn(p, ".");
+        snprintf(key, sizeof key, "%.*s", (int)n, p);
+        v = cJSON_IsArray(v) ? cJSON_GetArrayItem(v, atoi(key)) : cJSON_GetObjectItemCaseSensitive(v, key);
+        p += n + (p[n] == '.');
+    }
+    char *out = v ? cJSON_PrintUnformatted(v) : NULL;
+    char *copy = strdup(out ? out : "(none)");
+    cJSON_free(out);
+    cJSON_Delete(b);
+    free(body);
+    return copy;
+}
+
+/* A caveat goes out with its name and its context as a JSON object, on a
+ * touch, a create, a delete and a grant alike; none, no caveat at all. */
+static void test_caveats_are_sent(void) {
+    fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"t1\"}");
+    tupl_client *z = client(s, NULL);
+    tupl_relationship rels[5];
+    for (int i = 0; i < 5; i++) {
+        rels[i] = BOB_EDITS;
+    }
+    rels[1].caveat = (tupl_caveat){"on_net", NULL};
+    rels[2].caveat = (tupl_caveat){"on_net", " {\"cidr\": \"10.0.0.0/8\", \"tags\": [\"a\", {\"b\": true}]}\n"};
+    rels[3].caveat = (tupl_caveat){"on_net", ""};
+    rels[4].caveat = (tupl_caveat){"", NULL};
+    rels[4].expires_us = INT64_C(4102444800000000);
+    tupl_relationship both = rels[2];
+    both.expires_us = INT64_C(4102444800000000);
+    const char *want[] = {
+        "(none)",
+        "{\"name\":\"on_net\"}",
+        "{\"name\":\"on_net\",\"context\":{\"cidr\":\"10.0.0.0/8\",\"tags\":[\"a\",{\"b\":true}]}}",
+        "{\"name\":\"on_net\"}",
+        "(none)",
+    };
+    tupl_write_op ops[] = {{TUPL_TOUCH, rels, 5, NULL}, {TUPL_CREATE, &rels[2], 1, NULL}, {TUPL_DELETE, &rels[1], 1, NULL}};
+    tupl_token tok;
+    tupl_error err;
+    CHECK(tupl_write(z, NULL, ops, 3, &tok, &err) == TUPL_OK, "%s", err.message);
+    CHECK(tupl_grant(z, NULL, &both, 1, &tok, &err) == TUPL_OK, "%s", err.message);
+    for (int i = 0; i < 7; i++) {
+        char path[64];
+        snprintf(path, sizeof path, "updates.%d.relationship.caveat", i);
+        char *got = sent_at(s, 0, path);
+        const char *w = i < 5 ? want[i] : i == 5 ? want[2] : want[1];
+        CHECK(strcmp(got, w) == 0, "update %d sent %s, want %s", i, got, w);
+        free(got);
+    }
+    char *got = sent_at(s, 1, "updates.0.relationship");
+    CHECK(same_json(got, "{\"resource\":{\"type\":\"document\",\"id\":\"readme\"},\"relation\":\"editor\",\"subject\":{\"type\":\"user\","
+                         "\"id\":\"bob\"},\"expiresAt\":\"2100-01-01T00:00:00Z\",\"caveat\":{\"name\":\"on_net\",\"context\":"
+                         "{\"cidr\":\"10.0.0.0/8\",\"tags\":[\"a\",{\"b\":true}]}}}"),
+          "a grant with both sent %s", got);
+    free(got);
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* A context that isn't one JSON object, or one without a caveat's name, is
+ * refused before anything is sent. */
+static void test_bad_caveats_are_not_sent(void) {
+    fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"t1\"}");
+    tupl_client *z = client(s, NULL);
+    const char *bad[] = {"[1]", "\"x\"", "1", "null", "true", "{", "{\"a\":1} x", "{}{}", "{\"a\":}", "x"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        tupl_relationship r = BOB_EDITS;
+        r.caveat = (tupl_caveat){"on_net", bad[i]};
+        tupl_token tok;
+        tupl_error err;
+        CHECK(tupl_grant(z, NULL, &r, 1, &tok, &err) == TUPL_INVALID_ARGUMENT && strcmp(err.reason, "invalid") == 0 &&
+                  strstr(err.message, "context"),
+              "%s: %s %s", bad[i], tupl_code_name(err.code), err.message);
+    }
+    tupl_caveat nameless[] = {{NULL, "{\"cidr\":\"10.0.0.0/8\"}"}, {"", "{}"}};
+    for (size_t i = 0; i < 2; i++) {
+        tupl_relationship r = BOB_EDITS;
+        r.caveat = nameless[i];
+        tupl_token tok;
+        tupl_error err;
+        CHECK(tupl_grant(z, NULL, &r, 1, &tok, &err) == TUPL_INVALID_ARGUMENT && strcmp(err.reason, "invalid") == 0 &&
+                  strstr(err.message, "name"),
+              "a context without a name: %s %s", tupl_code_name(err.code), err.message);
+    }
+    CHECK(fs_count(s) == 0, "%d sent", fs_count(s));
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+static void reply_by_path(const fs_request *req, fs_reply *r, void *arg) {
+    (void)arg;
+    if (strstr(req->path, "BulkCheck")) {
+        r->body = "{\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"},{\"result\":\"RESULT_HAS_PERMISSION\"},"
+                  "{\"result\":\"RESULT_HAS_PERMISSION\"}]}";
+    } else if (strstr(req->path, "Lookup")) {
+        bool subjects = strstr(req->path, "LookupSubjects") != NULL;
+        bool first = strstr(req->body, "\"cursor\":\"\"") != NULL;
+        r->body = subjects ? (first ? "{\"subjectIds\":[\"alice\"],\"nextCursor\":\"n\"}" : "{\"subjectIds\":[\"bob\"]}")
+                           : (first ? "{\"resourceIds\":[\"a\"],\"nextCursor\":\"n\"}" : "{\"resourceIds\":[\"b\"]}");
+    } else {
+        r->body = "{\"result\":\"RESULT_HAS_PERMISSION\"}";
+    }
+}
+
+static void drain_all(tupl_iter *it) {
+    const char *item;
+    tupl_error err;
+    while (tupl_next(it, &item, &err) == TUPL_OK && item) {
+    }
+    CHECK(err.code == TUPL_OK, "%s", err.message);
+    tupl_iter_free(it);
+}
+
+/* A request's context goes out as a JSON object: on a check, a decide, an
+ * explain, each check of a check_all, and every page of both lookups. None,
+ * NULL or "", sends no context at all. */
+static void test_contexts_are_sent(void) {
+    fakeserver *s = fs_start(reply_by_path, NULL);
+    tupl_client *z = client(s, NULL);
+    const char *ip = "{\"user_ip\": \"10.1.2.3\"}";
+    const char *want = "{\"user_ip\":\"10.1.2.3\"}";
+    tupl_check_request with = ALICE_EDITS, empty = ALICE_EDITS;
+    with.context = ip;
+    empty.context = "";
+    tupl_error err;
+    bool allowed;
+    CHECK(tupl_check(z, NULL, &with, &allowed, &err) == TUPL_OK && allowed, "%s", err.message);
+    tupl_decision *d = NULL;
+    CHECK(tupl_decide(z, NULL, &with, &d, &err) == TUPL_OK && d, "%s", err.message);
+    tupl_decision_free(d);
+    tupl_explanation *e = NULL;
+    CHECK(tupl_explain(z, NULL, &with, &allowed, &e, &err) == TUPL_OK, "%s", err.message);
+    tupl_explanation_free(e);
+    CHECK(tupl_check(z, NULL, &ALICE_EDITS, &allowed, &err) == TUPL_OK, "%s", err.message);
+    CHECK(tupl_check(z, NULL, &empty, &allowed, &err) == TUPL_OK, "%s", err.message);
+    tupl_check_request reqs[3] = {with, ALICE_EDITS, with};
+    reqs[2].context = "{\"cidr\":\"10.0.0.0/8\"}";
+    bool all[3];
+    CHECK(tupl_check_all(z, NULL, reqs, 3, all, &err) == TUPL_OK && all[0] && all[1] && all[2], "%s", err.message);
+    const char *checks[] = {want, want, want, "(none)", "(none)"};
+    for (int i = 0; i < 5; i++) {
+        char *got = sent_at(s, i, "context");
+        CHECK(strcmp(got, checks[i]) == 0, "check %d sent the context %s, want %s", i, got, checks[i]);
+        free(got);
+    }
+    const char *items[] = {want, "(none)", "{\"cidr\":\"10.0.0.0/8\"}"};
+    for (int i = 0; i < 3; i++) {
+        char path[32];
+        snprintf(path, sizeof path, "items.%d.context", i);
+        char *got = sent_at(s, 5, path);
+        CHECK(strcmp(got, items[i]) == 0, "check_all item %d sent the context %s, want %s", i, got, items[i]);
+        free(got);
+    }
+
+    tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}, ip};
+    drain_all(tupl_lookup(z, NULL, &lr));
+    tupl_subjects_request sr = {{"document", "readme"}, "view", "user", ip};
+    drain_all(tupl_lookup_subjects(z, NULL, &sr));
+    lr.context = TUPL_NO_CONTEXT;
+    drain_all(tupl_lookup(z, NULL, &lr));
+    sr.context = "";
+    drain_all(tupl_lookup_subjects(z, NULL, &sr));
+    CHECK(fs_count(s) == 14, "%d requests, want 6 and 4 lookups of 2 pages", fs_count(s));
+    for (int i = 6; i < 14; i++) {
+        char *got = sent_at(s, i, "context");
+        const char *w = i < 10 ? want : "(none)";
+        CHECK(strcmp(got, w) == 0, "lookup page %d sent the context %s, want %s", i, got, w);
+        free(got);
+    }
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* A request's context that isn't one JSON object is refused, with what is
+ * wrong, before anything is sent. */
+static void test_bad_contexts_are_not_sent(void) {
+    fakeserver *s = fs_start(reply_by_path, NULL);
+    tupl_client *z = client(s, NULL);
+    const char *bad[] = {"[]", "\"x\"", "7", "null", "{", "{} {}", "{\"a\":1}]"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        tupl_check_request r = ALICE_EDITS;
+        r.context = bad[i];
+        tupl_check_request reqs[2] = {ALICE_EDITS, r};
+        tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}, bad[i]};
+        tupl_subjects_request sr = {{"document", "readme"}, "view", "user", bad[i]};
+        tupl_error errs[6];
+        bool allowed = true, all[2] = {true, true};
+        tupl_decision *d = (tupl_decision *)1;
+        tupl_explanation *e = (tupl_explanation *)1;
+        tupl_code got[6] = {
+            tupl_check(z, NULL, &r, &allowed, &errs[0]),
+            tupl_check_all(z, NULL, reqs, 2, all, &errs[1]),
+            tupl_decide(z, NULL, &r, &d, &errs[2]),
+            tupl_explain(z, NULL, &r, &allowed, &e, &errs[3]),
+        };
+        const char *item = "x";
+        tupl_iter *it = tupl_lookup(z, NULL, &lr);
+        got[4] = tupl_next(it, &item, &errs[4]);
+        CHECK(!item, "%s: a lookup gave an item", bad[i]);
+        tupl_iter_free(it);
+        it = tupl_lookup_subjects(z, NULL, &sr);
+        got[5] = tupl_next(it, &item, &errs[5]);
+        CHECK(!item, "%s: a subject lookup gave an item", bad[i]);
+        tupl_iter_free(it);
+        for (int k = 0; k < 6; k++) {
+            CHECK(got[k] == TUPL_INVALID_ARGUMENT && errs[k].code == TUPL_INVALID_ARGUMENT && strcmp(errs[k].reason, "invalid") == 0 &&
+                      strstr(errs[k].message, "context"),
+                  "%s, call %d: %s %s", bad[i], k, tupl_code_name(got[k]), errs[k].message);
+        }
+        CHECK(!allowed && !all[0] && !all[1] && !d && !e, "%s: a refused call gave an answer", bad[i]);
+    }
+    CHECK(fs_count(s) == 0, "%d sent", fs_count(s));
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* A read's caveats come back with their names and their contexts, compact
+ * with the keys sorted at every level, before any expiration: in the text
+ * and in the struct. An empty context is none. */
+static void test_caveats_are_read(void) {
+    fakeserver *s = fs_start(reply_json, "{\"relationships\":["
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"user\",\"id\":\"alice\"},\"caveat\":{\"name\":\"on_net\",\"context\":"
+                                         "{\"zone\": \"b\", \"cidr\": \"10.0.0.0/8\", \"tags\": [\"y\", {\"z\": true, \"a\": null}],"
+                                         " \"m\": {\"q\": \"1\", \"p\": false}}}},"
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"user\",\"id\":\"bob\"},\"expiresAt\":\"2100-01-01T00:00:00Z\",\"caveat\":"
+                                         "{\"name\":\"on_net\",\"context\":{\"cidr\":\"10.0.0.0/8\"}}},"
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"c\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"team\",\"id\":\"eng\",\"relation\":\"member\"},\"caveat\":{\"name\":\"weekday\"}},"
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"d\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"user\",\"id\":\"carol\"},\"caveat\":{\"name\":\"on_net\",\"context\":{}}},"
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"e\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"user\",\"id\":\"dave\"}}]}");
+    tupl_client *z = client(s, NULL);
+    tupl_filter f = {"document", NULL, NULL, NULL};
+    tupl_iter *it = tupl_read(z, NULL, &f);
+    struct {
+        const char *name, *context, *text;
+    } want[] = {
+        {"on_net", "{\"cidr\":\"10.0.0.0/8\",\"m\":{\"p\":false,\"q\":\"1\"},\"tags\":[\"y\",{\"a\":null,\"z\":true}],\"zone\":\"b\"}",
+         "document:a#viewer@user:alice[on_net:{\"cidr\":\"10.0.0.0/8\",\"m\":{\"p\":false,\"q\":\"1\"},\"tags\":[\"y\",{\"a\":null,"
+         "\"z\":true}],\"zone\":\"b\"}]"},
+        {"on_net", "{\"cidr\":\"10.0.0.0/8\"}",
+         "document:b#viewer@user:bob[on_net:{\"cidr\":\"10.0.0.0/8\"}][expiration:2100-01-01T00:00:00Z]"},
+        {"weekday", "", "document:c#viewer@team:eng#member[weekday]"},
+        {"on_net", "", "document:d#viewer@user:carol[on_net]"},
+        {"", "", "document:e#viewer@user:dave"},
+    };
+    const char *item;
+    tupl_error err;
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        CHECK(tupl_next(it, &item, &err) == TUPL_OK && item && strcmp(item, want[i].text) == 0, "item %zu: %s", i,
+              item ? item : err.message);
+        const tupl_relationship *r = tupl_item_relationship(it);
+        CHECK(r && r->caveat.name && r->caveat.context && strcmp(r->caveat.name, want[i].name) == 0 &&
+                  strcmp(r->caveat.context, want[i].context) == 0,
+              "item %zu: caveat %s, context %s", i, r && r->caveat.name ? r->caveat.name : "NULL",
+              r && r->caveat.context ? r->caveat.context : "NULL");
+    }
+    CHECK(tupl_next(it, &item, &err) == TUPL_OK && !item, "the read didn't end");
+    tupl_iter_free(it);
+
+    /* An iterator freed at an item with a context leaks nothing. */
+    it = tupl_read(z, NULL, &f);
+    CHECK(tupl_next(it, &item, &err) == TUPL_OK && item && tupl_item_relationship(it) &&
+              *tupl_item_relationship(it)->caveat.context,
+          "%s", item ? item : err.message);
+    tupl_iter_free(it);
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* A caveat that can't be one is an error, never a relationship without
+ * one: on a read, after the items before it, and in a schema result's
+ * sample. */
+static void test_bad_caveats_in_replies_are_internal(void) {
+    const char *bad[] = {
+        "\"on_net\"", "1", "null", "[]", "{}", "{\"name\":\"\"}", "{\"name\":1}", "{\"name\":null}", "{\"context\":{\"a\":\"b\"}}",
+        "{\"name\":\"on_net\",\"context\":[]}", "{\"name\":\"on_net\",\"context\":\"{}\"}", "{\"name\":\"on_net\",\"context\":null}",
+        "{\"name\":\"on_net\",\"context\":1}",
+    };
+    const char *good = "{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":"
+                       "{\"type\":\"user\",\"id\":\"alice\"},\"caveat\":{\"name\":\"on_net\"}}";
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char reply[1024];
+        snprintf(reply, sizeof reply,
+                 "{\"relationships\":[%s,{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":"
+                 "{\"type\":\"user\",\"id\":\"bob\"},\"caveat\":%s},%s]}",
+                 good, bad[i], good);
+        fakeserver *s = fs_start(reply_json, reply);
+        tupl_client *z = client(s, NULL);
+        tupl_filter f = {"document", NULL, NULL, NULL};
+        tupl_iter *it = tupl_read(z, NULL, &f);
+        const char *item;
+        tupl_error err;
+        CHECK(tupl_next(it, &item, &err) == TUPL_OK && item, "%s: the good item before it: %s", bad[i], err.message);
+        CHECK(tupl_next(it, &item, &err) == TUPL_INTERNAL && !item && strstr(err.message, "caveat"), "%s: %s %s", bad[i],
+              tupl_code_name(err.code), item ? item : err.message);
+        CHECK(!tupl_item_relationship(it), "%s: an item after the error", bad[i]);
+        CHECK(tupl_next(it, &item, &err) == TUPL_OK && !item, "%s: the read went on after the error", bad[i]);
+        tupl_iter_free(it);
+        tupl_client_free(z);
+        fs_stop(s);
+
+        snprintf(reply, sizeof reply,
+                 "{\"writtenAt\":\"w1\",\"orphans\":[{\"count\":1,\"sample\":[{\"resource\":{\"type\":\"document\","
+                 "\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"caveat\":%s}]}]}",
+                 bad[i]);
+        s = fs_start(reply_json, reply);
+        z = client(s, NULL);
+        tupl_schema_result *res = NULL;
+        CHECK(tupl_write_schema(z, NULL, "definition user {}", true, false, &res, &err) == TUPL_INTERNAL && !res,
+              "%s in a sample: %s", bad[i], tupl_code_name(err.code));
+        tupl_schema_result_free(res);
+        tupl_client_free(z);
+        fs_stop(s);
+    }
+}
+
+/* A sample's caveat is read too, its context sorted. */
+static void test_samples_carry_caveats(void) {
+    fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"w1\",\"orphans\":[{\"count\":2,\"sample\":[{\"resource\":"
+                                         "{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":{\"type\":"
+                                         "\"user\",\"id\":\"alice\"},\"caveat\":{\"name\":\"on_net\",\"context\":{\"z\":\"1\","
+                                         "\"cidr\":\"10.0.0.0/8\"}}},{\"resource\":{\"type\":\"document\",\"id\":\"b\"},"
+                                         "\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"}}]}]}");
+    tupl_client *z = client(s, NULL);
+    tupl_schema_result *res = NULL;
+    tupl_error err;
+    CHECK(tupl_write_schema(z, NULL, "definition user {}", true, false, &res, &err) == TUPL_OK && res, "%s", err.message);
+    if (res) {
+        CHECK(res->n_orphans == 1 && res->orphans[0].n_sample == 2, "%zu groups", res->n_orphans);
+        if (res->n_orphans == 1 && res->orphans[0].n_sample == 2) {
+            const tupl_caveat *a = &res->orphans[0].sample[0].caveat, *b = &res->orphans[0].sample[1].caveat;
+            CHECK(strcmp(a->name, "on_net") == 0 && strcmp(a->context, "{\"cidr\":\"10.0.0.0/8\",\"z\":\"1\"}") == 0, "%s %s", a->name,
+                  a->context);
+            CHECK(b->name && b->context && !*b->name && !*b->context, "a sample without a caveat has one");
+        }
+    }
+    tupl_schema_result_free(res);
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* A decision is allowed only on RESULT_HAS_PERMISSION, conditional on
+ * RESULT_CONDITIONAL with the missing parameters in the server's order, and
+ * denied on anything else; tupl_check and tupl_check_all read a
+ * conditional answer as false. */
+static void test_decisions(void) {
+    struct {
+        const char *reply;
+        tupl_result want;
+        const char *missing; /* joined by spaces */
+    } rs[] = {
+        {"{\"result\":\"RESULT_HAS_PERMISSION\",\"checkedAt\":\"t\"}", TUPL_ALLOWED, ""},
+        {"{\"result\":\"RESULT_CONDITIONAL\",\"checkedAt\":\"t\",\"missingContext\":[\"cidr\",\"user_ip\"]}", TUPL_CONDITIONAL,
+         "cidr user_ip"},
+        {"{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[\"user_ip\"],\"allowed\":true}", TUPL_CONDITIONAL, "user_ip"},
+        {"{\"result\":\"RESULT_CONDITIONAL\"}", TUPL_CONDITIONAL, ""},
+        {"{\"result\":\"RESULT_NO_PERMISSION\",\"missingContext\":[\"user_ip\"]}", TUPL_DENIED, ""},
+        {"{\"result\":\"RESULT_HAS_PERMISSION\",\"missingContext\":[\"user_ip\"]}", TUPL_ALLOWED, ""},
+        {"{\"result\":\"RESULT_SOMETHING_NEW\",\"allowed\":true}", TUPL_DENIED, ""},
+        {"{\"result\":3}", TUPL_DENIED, ""},
+        {"{}", TUPL_DENIED, ""},
+    };
+    for (size_t i = 0; i < sizeof rs / sizeof rs[0]; i++) {
+        fakeserver *s = fs_start(reply_json, (void *)rs[i].reply);
+        tupl_client *z = client(s, NULL);
+        tupl_decision *d = NULL;
+        tupl_error err;
+        CHECK(tupl_decide(z, NULL, &ALICE_EDITS, &d, &err) == TUPL_OK && d, "%s: %s", rs[i].reply, err.message);
+        if (d) {
+            char missing[128] = "";
+            for (size_t j = 0; j < d->n_missing; j++) {
+                snprintf(missing + strlen(missing), sizeof missing - strlen(missing), "%s%s", j ? " " : "", d->missing[j]);
+            }
+            CHECK(d->result == rs[i].want && strcmp(missing, rs[i].missing) == 0 && (d->n_missing > 0) == (d->missing != NULL),
+                  "%s: result %d, missing \"%s\"", rs[i].reply, d->result, missing);
+        }
+        tupl_decision_free(d);
+        bool allowed = rs[i].want != TUPL_ALLOWED;
+        CHECK(tupl_check(z, NULL, &ALICE_EDITS, &allowed, &err) == TUPL_OK && allowed == (rs[i].want == TUPL_ALLOWED),
+              "check %s: allowed %d", rs[i].reply, allowed);
+        char *body = fs_body(s, 0);
+        CHECK(same_json(body, "{\"consistency\":{\"minimizeLatency\":true},\"resource\":{\"type\":\"document\",\"id\":\"readme\"},"
+                              "\"permission\":\"edit\",\"subject\":{\"type\":\"user\",\"id\":\"alice\"},\"explain\":false}"),
+              "decide sent %s", body);
+        free(body);
+        tupl_client_free(z);
+        fs_stop(s);
+
+        char bulk[256];
+        snprintf(bulk, sizeof bulk, "{\"results\":[%s]}", rs[i].reply);
+        s = fs_start(reply_json, bulk);
+        z = client(s, NULL);
+        allowed = rs[i].want != TUPL_ALLOWED;
+        CHECK(tupl_check_all(z, NULL, &ALICE_EDITS, 1, &allowed, &err) == TUPL_OK && allowed == (rs[i].want == TUPL_ALLOWED),
+              "check_all %s: allowed %d", rs[i].reply, allowed);
+        tupl_client_free(z);
+        fs_stop(s);
+    }
+
+    /* missingContext is read strictly: anything but a list of strings is
+     * internal, and no decision. */
+    const char *bad[] = {
+        "{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":\"user_ip\"}",
+        "{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[1]}",
+        "{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[\"a\",null]}",
+        "{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":{}}",
+        "{\"result\":\"RESULT_HAS_PERMISSION\",\"missingContext\":[[]]}",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        fakeserver *s = fs_start(reply_json, (void *)bad[i]);
+        tupl_client *z = client(s, NULL);
+        tupl_decision *d = (tupl_decision *)1;
+        tupl_error err;
+        CHECK(tupl_decide(z, NULL, &ALICE_EDITS, &d, &err) == TUPL_INTERNAL && !d, "%s: %s", bad[i], tupl_code_name(err.code));
+        tupl_client_free(z);
+        fs_stop(s);
+    }
+
+    /* An error gives no decision. */
+    row r = {503, "Content-Type: application/json\r\n", "{\"code\":\"unavailable\",\"message\":\"down\"}"};
+    fakeserver *s = fs_start(reply_row, &r);
+    tupl_client *z = client(s, NULL);
+    tupl_decision *d = (tupl_decision *)1;
+    tupl_error err;
+    CHECK(tupl_decide(z, NULL, &ALICE_EDITS, &d, &err) == TUPL_UNAVAILABLE && !d, "%s", tupl_code_name(err.code));
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
 static void test_nulls_are_invalid(void) {
     fakeserver *s = fs_start(reply_json, "{}");
     tupl_client *z = client(s, NULL);
     tupl_error err;
     bool allowed;
     tupl_token tok;
-    tupl_check_request no_permission = {{"document", "readme"}, NULL, {"user", "alice", NULL}, TUPL_LEGACY_NONE};
-    tupl_check_request bad_legacy = {{"document", "readme"}, "edit", {"user", "alice", NULL}, (tupl_legacy)7};
-    tupl_relationship no_id = {{"document", NULL}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION};
+    tupl_check_request no_permission = {{"document", "readme"}, NULL, {"user", "alice", NULL}, TUPL_LEGACY_NONE, TUPL_NO_CONTEXT};
+    tupl_check_request bad_legacy = {{"document", "readme"}, "edit", {"user", "alice", NULL}, (tupl_legacy)7, TUPL_NO_CONTEXT};
+    tupl_relationship no_id = {{"document", NULL}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION, TUPL_NO_CAVEAT};
     tupl_write_op no_rels = {TUPL_TOUCH, NULL, 2, NULL};
     tupl_write_op no_filter = {TUPL_REQUIRE, NULL, 0, NULL};
     tupl_write_op bad_kind = {(tupl_op_kind)99, NULL, 0, NULL};
@@ -1262,6 +1710,10 @@ static void test_nulls_are_invalid(void) {
         tupl_write(z, NULL, &bad_kind, 1, &tok, &err),
         tupl_write(z, NULL, NULL, 1, &tok, &err),
         tupl_write_schema(z, NULL, NULL, false, false, &(tupl_schema_result *){NULL}, &err),
+        tupl_decide(NULL, NULL, &ALICE_EDITS, &(tupl_decision *){NULL}, &err),
+        tupl_decide(z, NULL, &ALICE_EDITS, NULL, &err),
+        tupl_decide(z, NULL, NULL, &(tupl_decision *){NULL}, &err),
+        tupl_decide(z, NULL, &bad_legacy, &(tupl_decision *){NULL}, &err),
     };
     for (size_t i = 0; i < sizeof got / sizeof got[0]; i++) {
         CHECK(got[i] == TUPL_INVALID_ARGUMENT, "call %zu: %s", i, tupl_code_name(got[i]));
@@ -1456,6 +1908,42 @@ static void test_explanations(void) {
     }
 }
 
+/* conditional is read on every node, nested ones too: absent is false,
+ * and anything but a bool is internal. */
+static void test_conditional_explanations(void) {
+    fakeserver *s = fs_start(reply_json, "{\"result\":\"RESULT_CONDITIONAL\",\"explanation\":{\"kind\":\"permission\",\"conditional\":true,\"children\":[{\"kind\":\"union\",\"conditional\":true,\"children\":[{\"kind\":\"relationship\",\"conditional\":true,\"relationship\":\"document:readme#viewer@user:alice[on_net]\"},{\"kind\":\"relationship\",\"conditional\":false},{\"kind\":\"nil\"}]}]}}");
+    tupl_client *z = client(s, NULL);
+    bool allowed = true;
+    tupl_explanation *e = NULL;
+    tupl_error err;
+    CHECK(tupl_explain(z, NULL, &ALICE_EDITS, &allowed, &e, &err) == TUPL_OK && !allowed && e, "%s", err.message);
+    if (e && e->n_children == 1 && e->children[0].n_children == 3) {
+        const tupl_explanation *u = &e->children[0];
+        CHECK(e->conditional && u->conditional && u->children[0].conditional && !u->children[1].conditional &&
+                  !u->children[2].conditional,
+              "conditional: root %d, union %d, its children %d %d %d", e->conditional, u->conditional, u->children[0].conditional,
+              u->children[1].conditional, u->children[2].conditional);
+    } else {
+        CHECK(false, "the tree's shape: %zu children", e ? e->n_children : 0);
+    }
+    tupl_explanation_free(e);
+    tupl_client_free(z);
+    fs_stop(s);
+
+    const char *bad[] = {"{\"conditional\":\"yes\"}", "{\"children\":[{\"conditional\":1}]}"};
+    for (size_t i = 0; i < 2; i++) {
+        char reply[256];
+        snprintf(reply, sizeof reply, "{\"result\":\"RESULT_CONDITIONAL\",\"explanation\":%s}", bad[i]);
+        s = fs_start(reply_json, reply);
+        z = client(s, NULL);
+        e = (tupl_explanation *)1;
+        tupl_code c = tupl_explain(z, NULL, &ALICE_EDITS, &allowed, &e, &err);
+        CHECK(c == TUPL_INTERNAL && !e, "%s: %s", bad[i], tupl_code_name(c));
+        tupl_client_free(z);
+        fs_stop(s);
+    }
+}
+
 /* A result bigger than an arena chunk spans several, the strings after a
  * full chunk among them, and every one reads back whole. */
 static void test_big_explanations(void) {
@@ -1578,7 +2066,7 @@ static void test_big_writes_send_no_expect(void) {
     char *id = malloc(n + 1);
     memset(id, 'a', n);
     id[n] = '\0';
-    tupl_relationship big = {{"document", "readme"}, "editor", {"user", id, NULL}, TUPL_NO_EXPIRATION};
+    tupl_relationship big = {{"document", "readme"}, "editor", {"user", id, NULL}, TUPL_NO_EXPIRATION, TUPL_NO_CAVEAT};
     tupl_token tok;
     tupl_error err;
     int64_t start = tupl_now_ms();
@@ -1694,11 +2182,20 @@ int main(void) {
         T(test_bad_expirations_in_replies_are_internal),
         T(test_samples_carry_expirations),
         T(test_time_text),
+        T(test_caveats_are_sent),
+        T(test_bad_caveats_are_not_sent),
+        T(test_contexts_are_sent),
+        T(test_bad_contexts_are_not_sent),
+        T(test_caveats_are_read),
+        T(test_bad_caveats_in_replies_are_internal),
+        T(test_samples_carry_caveats),
+        T(test_decisions),
         T(test_nulls_are_invalid),
         T(test_schema_calls),
         T(test_schema_results_are_read_strictly),
         T(test_options),
         T(test_explanations),
+        T(test_conditional_explanations),
         T(test_big_explanations),
         T(test_trees),
         T(test_big_replies_are_refused),

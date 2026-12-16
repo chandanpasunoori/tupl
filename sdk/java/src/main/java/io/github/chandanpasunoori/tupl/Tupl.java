@@ -1,7 +1,9 @@
 package io.github.chandanpasunoori.tupl;
 
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The values the client takes and returns, and their builders.
@@ -77,11 +79,42 @@ public final class Tupl {
     }
 
     /**
-     * The subject has the relation on the resource, until {@code expiresAt} when it is not null. The server keeps an
-     * expiration to the microsecond: a write refuses one with nanoseconds, one at or before 1970, and one past the year
-     * 9999, rather than round it.
+     * A caveat of the schema, by name, and the context stored with it: a JSON object of some of its parameters, empty
+     * for none. A check's context gives the rest; where both set a parameter, the stored one wins.
+     *
+     * <p>The context is taken as JSON takes it (strings, booleans, numbers, nulls, lists, maps, and anything Jackson
+     * writes as one of those) and kept as plain values, unmodifiable, its keys sorted at every level. The API carries
+     * numbers as doubles, so an integer past 2^53 can't come back exactly. A value JSON can't hold is
+     * {@code invalid_argument}.
      */
-    public record Relationship(ObjectRef resource, String relation, Subject subject, Instant expiresAt) {
+    public record Caveat(String name, Map<String, Object> context) {
+        public Caveat {
+            need(name, "a caveat's name");
+            // An empty name on the wire is no caveat: refused, rather than a relationship written without its condition.
+            if (name.isEmpty()) {
+                throw TuplException.invalid("a caveat's name is empty");
+            }
+            context = Wire.context(context, "caveat " + name + "'s context");
+        }
+
+        /** A caveat with no stored context. */
+        public Caveat(String name) {
+            this(name, null);
+        }
+
+        /** {@code on_net}, or {@code on_net:{"cidr":"10.0.0.0/8"}} with a context: compact JSON, its keys sorted. */
+        @Override
+        public String toString() {
+            return context.isEmpty() ? name : name + ":" + Wire.compact(context);
+        }
+    }
+
+    /**
+     * The subject has the relation on the resource, until {@code expiresAt} when it is not null, and only where
+     * {@code caveat} holds when it is not null. The server keeps an expiration to the microsecond: a write refuses one
+     * with nanoseconds, one at or before 1970, and one past the year 9999, rather than round it.
+     */
+    public record Relationship(ObjectRef resource, String relation, Subject subject, Instant expiresAt, Caveat caveat) {
         public Relationship {
             need(resource, "a relationship's resource");
             need(relation, "a relationship's relation");
@@ -90,35 +123,66 @@ public final class Tupl {
 
         /** A relationship that doesn't expire. */
         public Relationship(ObjectRef resource, String relation, Subject subject) {
-            this(resource, relation, subject, null);
+            this(resource, relation, subject, null, null);
+        }
+
+        /** A relationship without a caveat, expiring at {@code expiresAt} when it is not null. */
+        public Relationship(ObjectRef resource, String relation, Subject subject, Instant expiresAt) {
+            this(resource, relation, subject, expiresAt, null);
         }
 
         /** The relationship, expiring at {@code t}: {@code user("alice").as("viewer").on("document", "readme").until(t)}. */
         public Relationship until(Instant t) {
-            return new Relationship(resource, relation, subject, need(t, "an expiration"));
+            return new Relationship(resource, relation, subject, need(t, "an expiration"), caveat);
+        }
+
+        /** The relationship under caveat {@code name}, with no stored context. */
+        public Relationship caveated(String name) {
+            return new Relationship(resource, relation, subject, expiresAt, new Caveat(name));
         }
 
         /**
-         * The canonical form, {@code document:readme#viewer@user:alice}, ending in
-         * {@code [expiration:2026-12-31T00:00:00Z]} when it expires.
+         * The relationship under caveat {@code name}, with {@code context} stored with it:
+         * {@code user("alice").as("viewer").on("document", "readme").caveated("on_net", Map.of("cidr", "10.0.0.0/8"))}.
+         */
+        public Relationship caveated(String name, Map<String, ?> context) {
+            return new Relationship(resource, relation, subject, expiresAt, new Caveat(name, Collections.unmodifiableMap(need(context, "a caveat's context"))));
+        }
+
+        /**
+         * The canonical form, {@code document:readme#viewer@user:alice}, ending in {@code [on_net]} or
+         * {@code [on_net:{"cidr":"10.0.0.0/8"}]} under a caveat, then in {@code [expiration:2026-12-31T00:00:00Z]} when it
+         * expires.
          */
         @Override
         public String toString() {
             String s = resource + "#" + relation + "@" + subject;
+            if (caveat != null) {
+                s += "[" + caveat + "]";
+            }
             return expiresAt == null ? s : s + "[expiration:" + Wire.time(expiresAt) + "]";
         }
     }
 
-    /** A check. {@code legacyAllowed} is another system's decision for the same question, or null to send none. */
-    public record CheckRequest(ObjectRef resource, String permission, Subject subject, Boolean legacyAllowed) {
+    /**
+     * A check. {@code legacyAllowed} is another system's decision for the same question, or null to send none.
+     * {@code context} gives caveats' parameters, at most 4 KiB as JSON; empty sends none. Where a relationship stores a
+     * value for the same parameter, the stored one wins.
+     */
+    public record CheckRequest(ObjectRef resource, String permission, Subject subject, Boolean legacyAllowed, Map<String, Object> context) {
         public CheckRequest {
             need(resource, "a check's resource");
             need(permission, "a check's permission");
             need(subject, "a check's subject");
+            context = Wire.context(context, "a check's context");
         }
 
         public CheckRequest(ObjectRef resource, String permission, Subject subject) {
-            this(resource, permission, subject, null);
+            this(resource, permission, subject, null, null);
+        }
+
+        public CheckRequest(ObjectRef resource, String permission, Subject subject, Boolean legacyAllowed) {
+            this(resource, permission, subject, legacyAllowed, null);
         }
 
         /**
@@ -126,23 +190,71 @@ public final class Tupl {
          * answer doesn't change: the server compares the two, counts the outcome and logs a disagreement.
          */
         public CheckRequest comparedWith(boolean allowed) {
-            return new CheckRequest(resource, permission, subject, allowed);
+            return new CheckRequest(resource, permission, subject, allowed, context);
+        }
+
+        /**
+         * The check with caveats' parameters:
+         * {@code user("alice").can("view").on("document", "readme").with(Map.of("user_ip", ip))}.
+         */
+        public CheckRequest with(Map<String, ?> context) {
+            return new CheckRequest(resource, permission, subject, legacyAllowed, Collections.unmodifiableMap(need(context, "a check's context")));
         }
     }
 
-    public record LookupRequest(String resourceType, String permission, Subject subject) {
+    /**
+     * A lookup of resources. {@code context} gives caveats' parameters, as in a check; empty sends none. A lookup returns
+     * only what is allowed, not what a caveat leaves conditional.
+     */
+    public record LookupRequest(String resourceType, String permission, Subject subject, Map<String, Object> context) {
         public LookupRequest {
             need(resourceType, "a lookup's resource type");
             need(permission, "a lookup's permission");
             need(subject, "a lookup's subject");
+            context = Wire.context(context, "a lookup's context");
+        }
+
+        public LookupRequest(String resourceType, String permission, Subject subject) {
+            this(resourceType, permission, subject, null);
+        }
+
+        /** The lookup with caveats' parameters. */
+        public LookupRequest with(Map<String, ?> context) {
+            return new LookupRequest(resourceType, permission, subject, Collections.unmodifiableMap(need(context, "a lookup's context")));
         }
     }
 
-    public record SubjectsRequest(ObjectRef resource, String permission, String subjectType) {
+    /** A lookup of subjects. {@code context} gives caveats' parameters, as in a lookup of resources. */
+    public record SubjectsRequest(ObjectRef resource, String permission, String subjectType, Map<String, Object> context) {
         public SubjectsRequest {
             need(resource, "a subject lookup's resource");
             need(permission, "a subject lookup's permission");
             need(subjectType, "a subject lookup's subject type");
+            context = Wire.context(context, "a subject lookup's context");
+        }
+
+        public SubjectsRequest(ObjectRef resource, String permission, String subjectType) {
+            this(resource, permission, subjectType, null);
+        }
+
+        /** The subject lookup with caveats' parameters. */
+        public SubjectsRequest with(Map<String, ?> context) {
+            return new SubjectsRequest(resource, permission, subjectType, Collections.unmodifiableMap(need(context, "a subject lookup's context")));
+        }
+    }
+
+    /** A check's result: allowed, denied, or conditional on caveat parameters the request's context didn't give. */
+    public enum Result {
+        ALLOWED,
+        DENIED,
+        CONDITIONAL
+    }
+
+    /** A check's answer, and for {@link Result#CONDITIONAL} the caveat parameters its context lacks, sorted; else none. */
+    public record Decision(Result result, List<String> missing) {
+        public Decision {
+            need(result, "a decision's result");
+            missing = missing == null ? List.of() : List.copyOf(missing);
         }
     }
 
@@ -357,7 +469,10 @@ public final class Tupl {
         return new Full();
     }
 
-    /** Why a check was decided. */
+    /**
+     * Why a check was decided. {@code conditional}, on a node that isn't allowed, means it is neither allowed nor
+     * denied: it rests on a caveat the context leaves undecided, or one that failed; the note says which.
+     */
     public record Explanation(
             String kind,
             boolean allowed,
@@ -367,7 +482,14 @@ public final class Tupl {
             String relationship,
             String note,
             List<Explanation> children,
-            int more) {}
+            int more,
+            boolean conditional) {
+        /** A node that isn't conditional. */
+        public Explanation(String kind, boolean allowed, ObjectRef object, String relation, String expr, String relationship, String note,
+                List<Explanation> children, int more) {
+            this(kind, allowed, object, relation, expr, relationship, note, children, more, false);
+        }
+    }
 
     /** A check's answer, and why. */
     public record Explained(boolean allowed, Explanation explanation) {}

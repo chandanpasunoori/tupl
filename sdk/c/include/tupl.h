@@ -3,7 +3,7 @@
  *
  *   tupl_error err;
  *   tupl_client *z = tupl_client_new("http://localhost:8080", getenv("TUPL_KEY"), NULL, &err);
- *   tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE};
+ *   tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE, TUPL_NO_CONTEXT};
  *   bool allowed;
  *   if (tupl_check(z, NULL, &req, &allowed, &err) != TUPL_OK) { ... err.code, err.message ... }
  *   tupl_client_free(z);
@@ -99,20 +99,40 @@ typedef struct tupl_subject {
     const char *relation;
 } tupl_subject;
 
+/* A caveat a relationship holds under: the name of a caveat in the schema,
+ * and the context stored with it, the text of a JSON object such as
+ * {"cidr":"10.0.0.0/8"}. A NULL or "" name is none, and so is a NULL or ""
+ * context. A write refuses a context that isn't a JSON object, or one
+ * without a name, with invalid_argument; the server refuses a caveat the
+ * relation doesn't allow. A read gives "" for none, and the context
+ * compact, with its keys sorted. */
+typedef struct tupl_caveat {
+    const char *name;
+    const char *context;
+} tupl_caveat;
+
+/* No caveat, for a relationship's caveat in an initializer. */
+#define TUPL_NO_CAVEAT {NULL, NULL}
+
 /* expires_us is when the relationship stops counting, in microseconds
  * since the Unix epoch, in UTC: (int64_t)t * 1000000 for a time_t t. 0,
  * a zero-initialised relationship's, is none. A write refuses a negative
  * one, or one past the end of the year 9999, with invalid_argument; the
- * server refuses one that has already passed. */
+ * server refuses one that has already passed. caveat is the condition it
+ * holds under; a zero-initialised relationship has none. */
 typedef struct tupl_relationship {
     tupl_object resource;
     const char *relation;
     tupl_subject subject;
     int64_t expires_us;
+    tupl_caveat caveat;
 } tupl_relationship;
 
 /* No expiration, for a relationship's expires_us. */
 #define TUPL_NO_EXPIRATION 0
+
+/* No context, for a check's or a lookup's context. */
+#define TUPL_NO_CONTEXT NULL
 
 /* Another system's decision for the same question as a check, such as the
  * system tupl replaces. The server compares its answer with it, counts the
@@ -124,23 +144,33 @@ typedef enum tupl_legacy {
     TUPL_LEGACY_DENIED
 } tupl_legacy;
 
+/* A request's context gives caveats' parameters: the text of a JSON object,
+ * such as {"user_ip":"10.1.2.3"}, at most 4 KiB. Where a relationship
+ * stores a value for the same parameter, the stored one wins. NULL or "",
+ * a zero-initialised request's, sends none; one that isn't a JSON object
+ * is invalid_argument, and nothing is sent. */
 typedef struct tupl_check_request {
     tupl_object resource;
     const char *permission;
     tupl_subject subject;
     tupl_legacy legacy;
+    const char *context;
 } tupl_check_request;
 
+/* A lookup gives only what is allowed, never what a caveat leaves
+ * conditional. */
 typedef struct tupl_lookup_request {
     const char *resource_type;
     const char *permission;
     tupl_subject subject;
+    const char *context;
 } tupl_lookup_request;
 
 typedef struct tupl_subjects_request {
     tupl_object resource;
     const char *permission;
     const char *subject_type;
+    const char *context;
 } tupl_subjects_request;
 
 /* The subject part of a filter. relation NULL matches any; "" matches only
@@ -203,15 +233,31 @@ typedef struct tupl_options {
 } tupl_options; /* zero takes the default; a negative value is invalid_argument */
 
 /* What a server returns is read strictly: a field of the wrong JSON type,
- * a count that isn't a whole number from 0 to INT32_MAX, or an expiresAt
- * that isn't an RFC 3339 time after 1970, exact to the microsecond, makes
- * the call internal (a read ends with it at that item). A field the server
- * left out is "", 0, false or no elements. Strings are never NULL, except
- * where NULL means something: a filter's subject, and that subject's
- * relation (NULL for any). */
+ * a count that isn't a whole number from 0 to INT32_MAX, an expiresAt
+ * that isn't an RFC 3339 time after 1970, exact to the microsecond, or a
+ * caveat without a name or with a context that isn't an object, makes the
+ * call internal (a read ends with it at that item). A field the server left out is "", 0, false or no elements.
+ * Strings are never NULL, except where NULL means something: a filter's
+ * subject, and that subject's relation (NULL for any). */
+
+/* What a check decides: allowed, denied, or conditional, when a caveat the
+ * request's context doesn't decide stands in the way. */
+typedef enum tupl_result {
+    TUPL_DENIED = 0,
+    TUPL_ALLOWED,
+    TUPL_CONDITIONAL
+} tupl_result;
+
+typedef struct tupl_decision {
+    tupl_result result;
+    const char *const *missing; /* for a conditional one, the parameters the context lacks, sorted */
+    size_t n_missing;
+} tupl_decision;
 
 /* How a check was decided: for an allowed check, the relationships that
- * grant access; for a denied one, where each path stopped. */
+ * grant access; for a denied one, where each path stopped. A conditional
+ * node is neither allowed nor denied: it rests on a caveat the context
+ * leaves undecided, or one that failed. */
 typedef struct tupl_explanation {
     const char *kind; /* permission, relation, union, intersection, exclusion, arrow, nil, ... */
     bool allowed;
@@ -223,6 +269,7 @@ typedef struct tupl_explanation {
     const struct tupl_explanation *children;
     size_t n_children;
     int32_t more; /* children not listed */
+    bool conditional;
 } tupl_explanation;
 
 /* The expansion of a relation or permission: a relation is a leaf with its
@@ -270,8 +317,18 @@ int64_t tupl_now_ms(void);
 tupl_client *tupl_client_new(const char *url, const char *key, const tupl_options *opts, tupl_error *err);
 void tupl_client_free(tupl_client *z);
 
+/* *allowed is true only when the check is allowed: a conditional answer
+ * is false, as a denial is. tupl_decide tells the two apart. */
 tupl_code tupl_check(tupl_client *z, const tupl_call *call, const tupl_check_request *req, bool *allowed, tupl_error *err);
-/* Answers n requests at one revision, into allowed[0..n). Fails if any fails. */
+/* A check that tells a denial from a conditional answer: RESULT_HAS_PERMISSION
+ * is TUPL_ALLOWED, RESULT_CONDITIONAL is TUPL_CONDITIONAL with the
+ * parameters the context lacks, and anything else is TUPL_DENIED.
+ * *decision is the caller's to tupl_decision_free; NULL on an error. */
+tupl_code tupl_decide(tupl_client *z, const tupl_call *call, const tupl_check_request *req, tupl_decision **decision,
+                      tupl_error *err);
+void tupl_decision_free(tupl_decision *d);
+/* Answers n requests at one revision, into allowed[0..n), each true only
+ * when allowed. Fails if any fails. */
 tupl_code tupl_check_all(tupl_client *z, const tupl_call *call, const tupl_check_request *reqs, size_t n, bool *allowed,
                          tupl_error *err);
 /* *explanation is how the check was decided, the caller's to
@@ -299,7 +356,8 @@ tupl_code tupl_write_schema(tupl_client *z, const tupl_call *call, const char *s
 void tupl_schema_result_free(tupl_schema_result *r);
 
 /* Paged reads. Each item is text: a relationship
- * ("document:readme#owner@user:alice", ending in
+ * ("document:readme#owner@user:alice", then "[on_net]" or
+ * "[on_net:{"cidr":"10.0.0.0/8"}]" under a caveat, and
  * "[expiration:2026-12-31T00:00:00Z]" when it expires), a resource id, or a
  * subject ("user:alice"; a last "user:*" means every other user too). Pages
  * are fetched as tupl_next goes; NULL only when out of memory. */

@@ -91,6 +91,17 @@ struct Subject {
     std::string to_string() const;
 };
 
+// A caveat a relationship holds under: the name of a caveat in the schema,
+// and the context stored with it, the text of a JSON object such as
+// {"cidr":"10.0.0.0/8"}, or empty for none. A write refuses a context that
+// isn't one JSON object with invalid_argument; the server refuses a caveat
+// the relation doesn't allow. A read gives the context compact, with its
+// keys sorted.
+struct Caveat {
+    std::string name;
+    std::string context = {};
+};
+
 // When a relationship stops counting: a time in UTC, to the microsecond.
 // On libc++ it is std::chrono::system_clock::time_point; where that clock is
 // finer, floor or round a time to microseconds first.
@@ -104,35 +115,73 @@ struct Relationship {
     // A write refuses one at or before 1970, or past the year 9999, with
     // invalid_argument; the server refuses one that has already passed.
     std::optional<Expiration> expires_at = std::nullopt;
+    // The condition it holds under, where the schema allows that; empty for
+    // none. A write refuses one without a name with invalid_argument.
+    std::optional<Caveat> caveat = std::nullopt;
     // The relationship, stopping at t: grant(user("carol").as("viewer").on("document", "readme").until(t)).
     Relationship until(Expiration t) const;
-    // document:readme#owner@user:alice, ending in
-    // [expiration:2026-12-31T00:00:00Z] when it expires.
+    // The relationship, under caveat name with context stored with it (the
+    // text of a JSON object, or empty for none):
+    // grant(user("alice").as("viewer").on("document", "readme").caveated("on_net", R"({"cidr":"10.0.0.0/8"})")).
+    Relationship caveated(std::string_view name, std::string_view context = {}) const;
+    // document:readme#owner@user:alice, then [on_net] or
+    // [on_net:{"cidr":"10.0.0.0/8"}] under a caveat (its context as it is
+    // held), and [expiration:2026-12-31T00:00:00Z] when it expires.
     std::string to_string() const;
 };
 
+// A request's context gives caveats' parameters: the text of a JSON object,
+// such as {"user_ip":"10.1.2.3"}; empty, the default, sends none. Where a
+// relationship stores a value for the same parameter, the stored one wins.
+// One that isn't a JSON object throws invalid_argument, and nothing is sent.
 struct CheckRequest {
     Object resource;
     std::string permission;
     Subject subject;
     // Another system's decision for the same question; empty sends none.
     std::optional<bool> legacy_allowed = std::nullopt;
+    // Caveats' parameters; empty sends none.
+    std::string context = {};
     // The check, carrying another system's decision for the same question,
     // such as the system tupl replaces. The answer doesn't change: the
     // server compares the two, counts the outcome and logs a disagreement.
     CheckRequest compared_with(bool allowed) const;
+    // The check, with caveats' parameters:
+    // user("alice").can("view").on("document", "readme").with(R"({"user_ip":"10.1.2.3"})").
+    // A caveat they don't decide makes the answer conditional, which decide
+    // tells apart from a denial.
+    CheckRequest with(std::string_view context) const;
 };
 
+// A lookup gives only what is allowed, never what a caveat leaves
+// conditional.
 struct LookupRequest {
     std::string resource_type;
     std::string permission;
     Subject subject;
+    // Caveats' parameters; empty sends none.
+    std::string context = {};
+    // The lookup, with caveats' parameters.
+    LookupRequest with(std::string_view context) const;
 };
 
 struct SubjectsRequest {
     Object resource;
     std::string permission;
     std::string subject_type;
+    // Caveats' parameters; empty sends none.
+    std::string context = {};
+    // The lookup, with caveats' parameters.
+    SubjectsRequest with(std::string_view context) const;
+};
+
+// What a check decides: allowed, denied, or conditional, when a caveat the
+// request's context doesn't decide stands in the way.
+struct Decision {
+    enum class Result { denied, allowed, conditional };
+    Result result = Result::denied;
+    // For a conditional one, the parameters the context lacks, sorted.
+    std::vector<std::string> missing;
 };
 
 // The subject part of a filter. No relation matches any; "" only plain
@@ -255,7 +304,9 @@ WriteOp ensure(Filter f);
 WriteOp ensure_none(Filter f);
 
 // How a check was decided: for an allowed check, the relationships that
-// grant access; for a denied one, where each path stopped.
+// grant access; for a denied one, where each path stopped. A conditional
+// node is neither allowed nor denied: it rests on a caveat the context
+// leaves undecided, or one that failed.
 struct Explanation {
     std::string kind;
     bool allowed = false;
@@ -266,6 +317,7 @@ struct Explanation {
     std::string note;
     std::vector<Explanation> children;
     int more = 0; // children not listed
+    bool conditional = false;
 };
 
 struct Explained {
@@ -398,8 +450,14 @@ class Client {
     // A view whose calls end by this time, if that's sooner than the timeout.
     Client with_deadline(std::chrono::steady_clock::time_point deadline) const;
 
+    // True only when allowed: a conditional answer is false, as a denial is.
     bool check(const CheckRequest& r) const;
-    // Answers several requests at one revision; fails if any fails.
+    // A check that tells a denial from a conditional answer:
+    // RESULT_HAS_PERMISSION is allowed, RESULT_CONDITIONAL conditional, with
+    // the parameters the context lacks, and anything else denied.
+    Decision decide(const CheckRequest& r) const;
+    // Answers several requests at one revision, each true only when allowed;
+    // fails if any fails.
     std::vector<bool> check_all(const std::vector<CheckRequest>& rs) const;
     Explained explain(const CheckRequest& r) const;
     Token grant(const Relationship& r) const;

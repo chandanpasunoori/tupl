@@ -68,33 +68,67 @@ static tupl_subject subject(const char *s) {
 }
 
 /* "document:readme#owner@user:alice": '@' may be in a subject id, but not
- * before the relation ends. It may end in [expiration:<RFC 3339 time>]. */
+ * before the relation ends. Then, in either order, it may have a caveat,
+ * [name] or [name:<JSON object>], and [expiration:<RFC 3339 time>]; '['
+ * ends the subject, as ids never hold one. */
 static tupl_relationship relationship(const char *s) {
     char *c = keep(strdup(s));
     char *h = strchr(c, '#');
     char *at = h ? strchr(h, '@') : NULL;
     if (!at) {
         failf("%s isn't a relationship", s);
-        return (tupl_relationship){{"", ""}, "", {"", "", NULL}, TUPL_NO_EXPIRATION};
+        return (tupl_relationship){{"", ""}, "", {"", "", NULL}, TUPL_NO_EXPIRATION, TUPL_NO_CAVEAT};
     }
     *h = '\0';
     *at = '\0';
-    int64_t expires_us = TUPL_NO_EXPIRATION;
-    char *exp = strstr(at + 1, "[expiration:");
-    if (exp) {
-        size_t n = strlen(exp);
-        *exp = '\0';
-        exp += strlen("[expiration:");
-        if (n < strlen("[expiration:]") || exp[strlen(exp) - 1] != ']') {
-            failf("%s: the expiration doesn't end in ]", s);
-        } else {
-            exp[strlen(exp) - 1] = '\0';
-            if (!tupl__parse_time(exp, &expires_us)) {
-                failf("%s: %s isn't an RFC 3339 time", s, exp);
+    tupl_relationship r = {object(c), h + 1, {"", "", NULL}, TUPL_NO_EXPIRATION, TUPL_NO_CAVEAT};
+    char *p = strchr(at + 1, '[');
+    char *suffixes = p ? keep(strdup(p)) : NULL;
+    if (p) {
+        *p = '\0';
+    }
+    r.subject = subject(at + 1);
+    for (p = suffixes; p && *p;) {
+        size_t n = strcspn(p + 1, ":]");
+        if (*p != '[' || !p[1 + n]) {
+            failf("%s: a suffix isn't [name] or [name:value]", s);
+            break;
+        }
+        char *name = p + 1, *value = NULL;
+        bool has_value = name[n] == ':';
+        name[n] = '\0';
+        p = name + n + 1;
+        if (has_value && strcmp(name, "expiration") != 0 && *p == '{') {
+            /* A JSON object, which may hold brackets: cJSON finds its end. */
+            const char *end = p;
+            cJSON *o = cJSON_ParseWithOpts(p, &end, false);
+            cJSON_Delete(o);
+            if (!o || *end != ']') {
+                failf("%s: the caveat's context isn't a JSON object and then ]", s);
+                break;
             }
+            value = p;
+            p = (char *)end;
+        } else if (has_value) {
+            value = p;
+            p = strchr(p, ']');
+            if (!p) {
+                failf("%s: [%s: has no ]", s, name);
+                break;
+            }
+        } else {
+            p--; /* at the ] */
+        }
+        *p++ = '\0';
+        if (strcmp(name, "expiration") == 0) {
+            if (!value || !tupl__parse_time(value, &r.expires_us)) {
+                failf("%s: %s isn't an RFC 3339 time", s, value ? value : "(none)");
+            }
+        } else {
+            r.caveat = (tupl_caveat){name, value};
         }
     }
-    return (tupl_relationship){object(c), h + 1, subject(at + 1), expires_us};
+    return r;
 }
 
 static tupl_relationship *relationships(const cJSON *a, size_t *n) {
@@ -126,6 +160,21 @@ static tupl_filter *filter(const cJSON *f) {
     return out;
 }
 
+/* A step's context, as the text the SDK takes; NULL when it has none. */
+static const char *context_of(const cJSON *o) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, "context");
+    if (!v) {
+        return TUPL_NO_CONTEXT;
+    }
+    if (!cJSON_IsObject(v)) {
+        failf("context isn't an object");
+    }
+    char *text = cJSON_PrintUnformatted(v);
+    char *out = keep(strdup(text ? text : ""));
+    cJSON_free(text);
+    return out;
+}
+
 static tupl_check_request check_of(const cJSON *o) {
     tupl_object r = object(str(o, "resource"));
     const cJSON *l = cJSON_GetObjectItemCaseSensitive(o, "legacy_allowed");
@@ -133,7 +182,7 @@ static tupl_check_request check_of(const cJSON *o) {
         failf("legacy_allowed isn't a bool");
     }
     tupl_legacy legacy = !l ? TUPL_LEGACY_NONE : cJSON_IsTrue(l) ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED;
-    return (tupl_check_request){r, str(o, "permission"), subject(str(o, "subject")), legacy};
+    return (tupl_check_request){r, str(o, "permission"), subject(str(o, "subject")), legacy, context_of(o)};
 }
 
 /* Ops. Each returns what the call gave, as JSON (NULL for nothing). */
@@ -207,10 +256,27 @@ static tupl_code call(tupl_client *z, const tupl_call *k, const cJSON *s, cJSON 
     tok->s[0] = '\0';
     tupl_code c;
     if (strcmp(op, "check") == 0) {
+        /* tupl_decide, so that false is a denial and a conditional answer
+         * is "conditional", with what it lacks. */
         tupl_check_request r = check_of(s);
-        bool allowed;
-        if ((c = tupl_check(z, k, &r, &allowed, err)) == TUPL_OK) {
-            *got = cJSON_CreateBool(allowed);
+        tupl_decision *d;
+        if ((c = tupl_decide(z, k, &r, &d, err)) == TUPL_OK) {
+            const cJSON *want = cJSON_GetObjectItemCaseSensitive(s, "missing");
+            if (d->result == TUPL_CONDITIONAL && want) {
+                cJSON *missing = cJSON_CreateArray();
+                for (size_t i = 0; i < d->n_missing; i++) {
+                    cJSON_AddItemToArray(missing, cJSON_CreateString(d->missing[i]));
+                }
+                if (!cJSON_Compare(missing, want, true)) {
+                    char *g = cJSON_PrintUnformatted(missing), *w = cJSON_PrintUnformatted(want);
+                    failf("conditional, lacking %s; want it to lack %s", g, w);
+                    cJSON_free(g);
+                    cJSON_free(w);
+                }
+                cJSON_Delete(missing);
+            }
+            *got = d->result == TUPL_CONDITIONAL ? cJSON_CreateString("conditional") : cJSON_CreateBool(d->result == TUPL_ALLOWED);
+            tupl_decision_free(d);
         }
     } else if (strcmp(op, "check_all") == 0) {
         const cJSON *cs = cJSON_GetObjectItemCaseSensitive(s, "checks");
@@ -284,10 +350,10 @@ static tupl_code call(tupl_client *z, const tupl_call *k, const cJSON *s, cJSON 
     } else if (strcmp(op, "read") == 0) {
         c = drain(tupl_read(z, k, filter(cJSON_GetObjectItemCaseSensitive(s, "filter"))), got, err);
     } else if (strcmp(op, "lookup") == 0) {
-        tupl_lookup_request r = {str(s, "resource_type"), str(s, "permission"), subject(str(s, "subject"))};
+        tupl_lookup_request r = {str(s, "resource_type"), str(s, "permission"), subject(str(s, "subject")), context_of(s)};
         c = drain(tupl_lookup(z, k, &r), got, err);
     } else if (strcmp(op, "lookup_subjects") == 0) {
-        tupl_subjects_request r = {object(str(s, "resource")), str(s, "permission"), str(s, "subject_type")};
+        tupl_subjects_request r = {object(str(s, "resource")), str(s, "permission"), str(s, "subject_type"), context_of(s)};
         c = drain(tupl_lookup_subjects(z, k, &r), got, err);
     } else if (strcmp(op, "expand") == 0) {
         tupl_object r = object(str(s, "resource"));

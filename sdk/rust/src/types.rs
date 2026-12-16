@@ -3,8 +3,15 @@
 use std::fmt;
 use std::time::SystemTime;
 
+use serde_json::{Map, Value};
+
 /// An opaque revision token: what a write returns.
 pub type Token = String;
+
+/// Caveats' parameters, a JSON object: given with a check or a lookup, or
+/// stored with a relationship's caveat. Where both set a parameter, the
+/// stored one wins.
+pub type Context = Map<String, Value>;
 
 /// An object: `document:readme`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -80,13 +87,73 @@ pub fn everyone(typ: &str) -> Subject {
     obj(typ, "*")
 }
 
-/// The subject has the relation on the resource, until `expires_at` when it
-/// is set.
+/// A relationship's caveat: a caveat of the schema, and the context stored
+/// with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caveat {
+    pub name: String,
+    /// The parameters stored with the relationship; empty for none.
+    pub context: Context,
+}
+
+/// `[name]`, or `[name:{"cidr":"10.0.0.0/8"}]` with the stored context as
+/// compact JSON, its keys sorted at every level, as Go's json.Marshal writes
+/// a map.
+impl fmt::Display for Caveat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.context.is_empty() {
+            return write!(f, "[{}]", self.name);
+        }
+        let mut s = String::new();
+        sorted_json(&Value::Object(self.context.clone()), &mut s);
+        write!(f, "[{}:{s}]", self.name)
+    }
+}
+
+/// Writes `v` as compact JSON with every object's keys sorted, whatever
+/// order the map keeps (serde_json's preserve_order feature keeps insertion
+/// order).
+fn sorted_json(v: &Value, out: &mut String) {
+    match v {
+        Value::Object(m) => {
+            let mut pairs: Vec<(&String, &Value)> = m.iter().collect();
+            pairs.sort_by(|a, b| a.0.cmp(b.0));
+            out.push('{');
+            for (i, (k, v)) in pairs.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::from(k.as_str()).to_string());
+                out.push(':');
+                sorted_json(v, out);
+            }
+            out.push('}');
+        }
+        Value::Array(a) => {
+            out.push('[');
+            for (i, v) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                sorted_json(v, out);
+            }
+            out.push(']');
+        }
+        _ => out.push_str(&v.to_string()),
+    }
+}
+
+/// The subject has the relation on the resource, under `caveat` and until
+/// `expires_at` when they are set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Relationship {
     pub resource: ObjectRef,
     pub relation: String,
     pub subject: Subject,
+    /// The condition the relationship holds under; None for none. A
+    /// relation accepts it only where its schema lists the subject type
+    /// `with` that caveat.
+    pub caveat: Option<Caveat>,
     /// When the relationship stops counting, kept to the microsecond; None
     /// for never. A write refuses a time with nanoseconds, one at or before
     /// 1970, and one past the year 9999, rather than round it.
@@ -100,9 +167,21 @@ impl Relationship {
         self.expires_at = Some(t);
         self
     }
+
+    /// The relationship, under the schema's caveat `name` with `context`
+    /// stored with it (empty for none):
+    /// `user("alice").as_("viewer").on("document", "readme").caveated("on_net", ctx)`.
+    pub fn caveated(mut self, name: &str, context: Context) -> Relationship {
+        self.caveat = Some(Caveat {
+            name: name.into(),
+            context,
+        });
+        self
+    }
 }
 
-/// The canonical form, `document:readme#viewer@user:alice`, ending in
+/// The canonical form, `document:readme#viewer@user:alice`, ending in its
+/// caveat, `[on_net]` or `[on_net:{"cidr":"10.0.0.0/8"}]`, and then
 /// `[expiration:2026-12-31T00:00:00Z]` when it expires.
 impl fmt::Display for Relationship {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -111,6 +190,9 @@ impl fmt::Display for Relationship {
             "{}:{}#{}@{}",
             self.resource.typ, self.resource.id, self.relation, self.subject
         )?;
+        if let Some(c) = &self.caveat {
+            write!(f, "{c}")?;
+        }
         if let Some(t) = self.expires_at {
             let s = crate::rfc3339::format(t);
             write!(f, "[expiration:{}]", s.as_deref().unwrap_or("out of range"))?;
@@ -126,9 +208,21 @@ pub struct CheckRequest {
     pub subject: Subject,
     /// Another system's decision for the same question; None sends none.
     pub legacy_allowed: Option<bool>,
+    /// Caveats' parameters; empty sends none.
+    pub context: Context,
 }
 
 impl CheckRequest {
+    /// The check, with caveats' parameters:
+    /// `user("alice").can("view").on("document", "readme").with(ctx)`. A
+    /// caveat they don't decide makes the answer conditional, which
+    /// [`crate::Client::check`] reads as a denial and
+    /// [`crate::Client::decide`] tells apart.
+    pub fn with(mut self, context: Context) -> CheckRequest {
+        self.context = context;
+        self
+    }
+
     /// The check, carrying another system's decision for the same
     /// question, such as the system tupl replaces. The answer doesn't
     /// change: the server compares the two, counts the outcome and logs a
@@ -144,6 +238,17 @@ pub struct LookupRequest {
     pub resource_type: String,
     pub permission: String,
     pub subject: Subject,
+    /// Caveats' parameters; empty sends none.
+    pub context: Context,
+}
+
+impl LookupRequest {
+    /// The lookup, with caveats' parameters. It returns only what they
+    /// allow, never what is conditional.
+    pub fn with(mut self, context: Context) -> LookupRequest {
+        self.context = context;
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +256,32 @@ pub struct SubjectsRequest {
     pub resource: ObjectRef,
     pub permission: String,
     pub subject_type: String,
+    /// Caveats' parameters; empty sends none.
+    pub context: Context,
+}
+
+impl SubjectsRequest {
+    /// The lookup, with caveats' parameters. It returns only what they
+    /// allow, never what is conditional.
+    pub fn with(mut self, context: Context) -> SubjectsRequest {
+        self.context = context;
+        self
+    }
+}
+
+/// A check's answer, from [`crate::Client::decide`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Decision {
+    /// The server answered RESULT_HAS_PERMISSION.
+    Allowed,
+    /// Any other answer but a conditional one, an unknown one included.
+    Denied,
+    /// A caveat the request's context doesn't decide stands in the way: not
+    /// an allow.
+    Conditional {
+        /// The parameters the context lacks, sorted.
+        missing: Vec<String>,
+    },
 }
 
 /// A check or a lookup without its resource.
@@ -170,6 +301,7 @@ impl Asking {
             permission: self.permission,
             subject: self.subject,
             legacy_allowed: None,
+            context: Context::new(),
         }
     }
 
@@ -179,6 +311,7 @@ impl Asking {
             resource_type: resource_type.into(),
             permission: self.permission,
             subject: self.subject,
+            context: Context::new(),
         }
     }
 }
@@ -199,6 +332,7 @@ impl Granting {
             },
             relation: self.relation,
             subject: self.subject,
+            caveat: None,
             expires_at: None,
         }
     }
@@ -238,6 +372,7 @@ impl SubjectsAsking {
             },
             permission: self.permission,
             subject_type: self.typ,
+            context: Context::new(),
         }
     }
 }
@@ -355,6 +490,10 @@ pub struct Explanation {
     pub note: String,
     pub children: Vec<Explanation>,
     pub more: i64,
+    /// When not allowed: neither allowed nor denied, as the node rests on a
+    /// caveat the context leaves undecided, or one that failed. The note
+    /// says which.
+    pub conditional: bool,
 }
 
 /// The expansion of a relation or permission.

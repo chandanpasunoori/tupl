@@ -241,7 +241,9 @@ impl Client {
         })
     }
 
-    /// Whether the request is allowed.
+    /// Whether the request is allowed. A conditional answer, one that rests
+    /// on caveat context the request doesn't give, is false: [`Client::decide`]
+    /// tells it from a denial.
     pub async fn check(&self, req: &CheckRequest) -> Result<bool> {
         let m = self
             .call(
@@ -251,6 +253,19 @@ impl Client {
             )
             .await?;
         Ok(wire::allowed(&m))
+    }
+
+    /// The request's answer: allowed, denied, or conditional with the caveat
+    /// parameters its context lacks.
+    pub async fn decide(&self, req: &CheckRequest) -> Result<Decision> {
+        let m = self
+            .call(
+                Kind::Read,
+                "PermissionsService/Check",
+                &wire::check(&self.s.consistency, req, false),
+            )
+            .await?;
+        Ok(wire::decision(&m))
     }
 
     /// Whether the request is allowed, and why.

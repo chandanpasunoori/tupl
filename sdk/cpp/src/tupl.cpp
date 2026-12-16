@@ -51,6 +51,11 @@ tupl_subject c_subject(const Subject& s) {
     return {cs(s.type), cs(s.id), cs(s.relation)};
 }
 
+// A context for C: NULL, none, for an empty one. C checks it's a JSON object.
+const char* c_context(const std::string& context) {
+    return context.empty() ? TUPL_NO_CONTEXT : cs(context);
+}
+
 tupl_relationship c_relationship(const Relationship& r) {
     int64_t expires_us = TUPL_NO_EXPIRATION;
     if (r.expires_at) {
@@ -61,12 +66,21 @@ tupl_relationship c_relationship(const Relationship& r) {
             throw Error(Code::invalid_argument, "an expiration must be after 1970 and before the year 10000", "invalid");
         }
     }
-    return {c_object(r.resource), cs(r.relation), c_subject(r.subject), expires_us};
+    tupl_caveat caveat = TUPL_NO_CAVEAT;
+    if (r.caveat) {
+        // C reads an empty name as no caveat: a caveat set without one is
+        // refused here, never sent as a relationship without its condition.
+        if (r.caveat->name.empty()) {
+            throw Error(Code::invalid_argument, "a caveat needs its name", "invalid");
+        }
+        caveat = {cs(r.caveat->name), c_context(r.caveat->context)};
+    }
+    return {c_object(r.resource), cs(r.relation), c_subject(r.subject), expires_us, caveat};
 }
 
 tupl_check_request c_check(const CheckRequest& r) {
     tupl_legacy legacy = !r.legacy_allowed ? TUPL_LEGACY_NONE : *r.legacy_allowed ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED;
-    return {c_object(r.resource), cs(r.permission), c_subject(r.subject), legacy};
+    return {c_object(r.resource), cs(r.permission), c_subject(r.subject), legacy, c_context(r.context)};
 }
 
 // A filter and its subject, which the filter points at: filled in place,
@@ -97,6 +111,9 @@ Relationship relationship_of(const tupl_relationship& r) {
     Relationship out{object_of(r.resource), r.relation, subject_of(r.subject)};
     if (r.expires_us != TUPL_NO_EXPIRATION) {
         out.expires_at = Expiration(std::chrono::microseconds(r.expires_us));
+    }
+    if (r.caveat.name && *r.caveat.name) {
+        out.caveat = Caveat{r.caveat.name, r.caveat.context ? r.caveat.context : ""};
     }
     return out;
 }
@@ -135,7 +152,7 @@ Filter filter_of(const tupl_filter& f) {
 }
 
 Explanation explanation_of(const tupl_explanation& e) {
-    Explanation out{e.kind, e.allowed, object_of(e.object), e.relation, e.expr, e.relationship, e.note, {}, e.more};
+    Explanation out{e.kind, e.allowed, object_of(e.object), e.relation, e.expr, e.relationship, e.note, {}, e.more, e.conditional};
     out.children.reserve(e.n_children);
     for (size_t i = 0; i < e.n_children; i++) {
         out.children.push_back(explanation_of(e.children[i]));
@@ -190,6 +207,9 @@ std::string Subject::to_string() const {
 
 std::string Relationship::to_string() const {
     std::string out = resource.type + ":" + resource.id + "#" + relation + "@" + subject.to_string();
+    if (caveat) {
+        out += "[" + caveat->name + (caveat->context.empty() ? "" : ":" + caveat->context) + "]";
+    }
     if (expires_at) {
         out += "[expiration:" + time_text(*expires_at) + "]";
     }
@@ -202,6 +222,12 @@ Relationship Relationship::until(Expiration t) const {
     return r;
 }
 
+Relationship Relationship::caveated(std::string_view name, std::string_view context) const {
+    Relationship r = *this;
+    r.caveat = Caveat{std::string(name), std::string(context)};
+    return r;
+}
+
 CheckRequest Asking::on(std::string_view type, std::string_view id) const {
     return {{std::string(type), std::string(id)}, permission_, subject_};
 }
@@ -210,6 +236,24 @@ CheckRequest CheckRequest::compared_with(bool allowed) const {
     CheckRequest c = *this;
     c.legacy_allowed = allowed;
     return c;
+}
+
+CheckRequest CheckRequest::with(std::string_view context) const {
+    CheckRequest c = *this;
+    c.context = context;
+    return c;
+}
+
+LookupRequest LookupRequest::with(std::string_view context) const {
+    LookupRequest l = *this;
+    l.context = context;
+    return l;
+}
+
+SubjectsRequest SubjectsRequest::with(std::string_view context) const {
+    SubjectsRequest l = *this;
+    l.context = context;
+    return l;
 }
 
 LookupRequest Asking::all(std::string_view resource_type) const {
@@ -412,6 +456,30 @@ bool Client::check(const CheckRequest& r) const {
     return allowed;
 }
 
+Decision Client::decide(const CheckRequest& r) const {
+    tupl_client* z = get();
+    tupl_check_request req = c_check(r);
+    tupl_call k = c_call(consistency_, deadline_);
+    tupl_decision* d = nullptr;
+    tupl_error err;
+    must(tupl_decide(z, &k, &req, &d, &err), err);
+    std::unique_ptr<tupl_decision, void (*)(tupl_decision*)> owned(d, tupl_decision_free);
+    Decision out;
+    switch (d->result) {
+    case TUPL_ALLOWED:
+        out.result = Decision::Result::allowed;
+        break;
+    case TUPL_CONDITIONAL:
+        out.result = Decision::Result::conditional;
+        out.missing.assign(d->missing, d->missing + d->n_missing);
+        break;
+    default:
+        out.result = Decision::Result::denied;
+        break;
+    }
+    return out;
+}
+
 std::vector<bool> Client::check_all(const std::vector<CheckRequest>& rs) const {
     tupl_client* z = get();
     std::vector<tupl_check_request> reqs;
@@ -498,7 +566,7 @@ Range<Relationship> Client::read(const Filter& f) const {
 
 Range<std::string> Client::lookup(const LookupRequest& r) const {
     tupl_client* z = get();
-    tupl_lookup_request req{cs(r.resource_type), cs(r.permission), c_subject(r.subject)};
+    tupl_lookup_request req{cs(r.resource_type), cs(r.permission), c_subject(r.subject), c_context(r.context)};
     tupl_call k = c_call(consistency_, deadline_);
     tupl_iter* it = tupl_lookup(z, &k, &req);
     if (!it) {
@@ -509,7 +577,7 @@ Range<std::string> Client::lookup(const LookupRequest& r) const {
 
 Range<Subject> Client::lookup_subjects(const SubjectsRequest& r) const {
     tupl_client* z = get();
-    tupl_subjects_request req{c_object(r.resource), cs(r.permission), cs(r.subject_type)};
+    tupl_subjects_request req{c_object(r.resource), cs(r.permission), cs(r.subject_type), c_context(r.context)};
     tupl_call k = c_call(consistency_, deadline_);
     tupl_iter* it = tupl_lookup_subjects(z, &k, &req);
     if (!it) {

@@ -42,6 +42,8 @@ struct Step {
     save: String,
     want: Option<Value>,
     legacy_allowed: Option<bool>,
+    context: Context,
+    missing: Option<Vec<String>>,
     resource: String,
     permission: String,
     subject: String,
@@ -71,6 +73,8 @@ struct CheckJson {
     subject: String,
     #[serde(default)]
     legacy_allowed: Option<bool>,
+    #[serde(default)]
+    context: Context,
 }
 
 #[derive(Deserialize, Default)]
@@ -135,23 +139,60 @@ fn time(s: &str) -> SystemTime {
         + Duration::from_micros(num(&format!("{frac:0<6}")))
 }
 
+/// A case's relationship: `type:id#relation@subject`, then a caveat,
+/// `[name]` or `[name:{...}]`, and an expiration, `[expiration:...]`, each at
+/// most once and in either order. A context is a JSON object, which may hold
+/// brackets of its own.
 fn relationship(s: &str) -> Relationship {
-    let (s, expires_at) = match s
-        .strip_suffix(']')
-        .and_then(|x| x.split_once("[expiration:"))
-    {
-        Some((base, t)) => (base, Some(time(t))),
-        None => (s, None),
-    };
-    // '@' may appear in a subject id, but not before the relation ends.
+    // '@' may appear in a subject id, but not before the relation ends; '['
+    // never appears in one, so the suffixes start at the first after it.
     let h = s.find('#').expect("a relationship has a '#'");
     let at = h + s[h..].find('@').expect("a relationship has an '@'");
-    Relationship {
+    let end = s[at..].find('[').map_or(s.len(), |i| at + i);
+    let mut r = Relationship {
         resource: object(&s[..h]),
         relation: s[h + 1..at].into(),
-        subject: subject(&s[at + 1..]),
-        expires_at,
+        subject: subject(&s[at + 1..end]),
+        caveat: None,
+        expires_at: None,
+    };
+    let mut rest = &s[end..];
+    while !rest.is_empty() {
+        let body = rest
+            .strip_prefix('[')
+            .unwrap_or_else(|| panic!("{s}: a suffix starts with '['"));
+        let (name, after) = body.split_at(
+            body.find([':', ']'])
+                .unwrap_or_else(|| panic!("{s}: a suffix has no ']'")),
+        );
+        let (context, after) = match after.strip_prefix(':') {
+            None => (Context::new(), after),
+            Some(t) if name == "expiration" => {
+                let close = t.find(']').unwrap_or_else(|| panic!("{s}: no ']'"));
+                assert!(r.expires_at.is_none(), "{s}: two expirations");
+                r.expires_at = Some(time(&t[..close]));
+                rest = &t[close + 1..];
+                continue;
+            }
+            Some(json) => {
+                let mut objects = serde_json::Deserializer::from_str(json).into_iter::<Context>();
+                let context = objects
+                    .next()
+                    .unwrap_or_else(|| panic!("{s}: no context"))
+                    .unwrap_or_else(|e| panic!("{s}: the context: {e}"));
+                (context, &json[objects.byte_offset()..])
+            }
+        };
+        assert!(r.caveat.is_none(), "{s}: two caveats");
+        r.caveat = Some(Caveat {
+            name: name.into(),
+            context,
+        });
+        rest = after
+            .strip_prefix(']')
+            .unwrap_or_else(|| panic!("{s}: the caveat {name} has no ']'"));
     }
+    r
 }
 
 fn rels(ss: &[String]) -> Vec<Relationship> {
@@ -172,9 +213,18 @@ fn filter(f: &FilterJson) -> Filter {
     }
 }
 
-fn check_of(resource: &str, permission: &str, sub: &str, legacy: Option<bool>) -> CheckRequest {
+fn check_of(
+    resource: &str,
+    permission: &str,
+    sub: &str,
+    legacy: Option<bool>,
+    context: &Context,
+) -> CheckRequest {
     let r = object(resource);
-    let c = subject(sub).can(permission).on(&r.typ, &r.id);
+    let c = subject(sub)
+        .can(permission)
+        .on(&r.typ, &r.id)
+        .with(context.clone());
     match legacy {
         Some(allowed) => c.compared_with(allowed),
         None => c,
@@ -211,25 +261,53 @@ fn compared(admin: &str) -> Value {
 
 fn call(z: &dyn Api, s: &Step) -> Result<(Value, Token)> {
     Ok(match s.op.as_str() {
-        "check" => (
-            json!(z.check(&check_of(
+        // decide, so that false is a denial and a conditional answer is
+        // "conditional", with what it lacks. Lacking anything else, it reads
+        // as what no want can be.
+        "check" => {
+            let d = z.decide(&check_of(
                 &s.resource,
                 &s.permission,
                 &s.subject,
-                s.legacy_allowed
-            ))?),
-            String::new(),
-        ),
+                s.legacy_allowed,
+                &s.context,
+            ))?;
+            let got = match d {
+                Decision::Allowed => json!(true),
+                Decision::Denied => json!(false),
+                Decision::Conditional { missing } => match &s.missing {
+                    Some(want) if *want != missing => {
+                        json!({"conditional, lacking": missing, "want it to lack": want})
+                    }
+                    _ => json!("conditional"),
+                },
+            };
+            (got, String::new())
+        }
         "check_all" => {
             let cs: Vec<CheckRequest> = s
                 .checks
                 .iter()
-                .map(|c| check_of(&c.resource, &c.permission, &c.subject, c.legacy_allowed))
+                .map(|c| {
+                    check_of(
+                        &c.resource,
+                        &c.permission,
+                        &c.subject,
+                        c.legacy_allowed,
+                        &c.context,
+                    )
+                })
                 .collect();
             (json!(z.check_all(&cs)?), String::new())
         }
         "explain" => {
-            let (ok, exp) = z.explain(&check_of(&s.resource, &s.permission, &s.subject, None))?;
+            let (ok, exp) = z.explain(&check_of(
+                &s.resource,
+                &s.permission,
+                &s.subject,
+                None,
+                &Context::new(),
+            ))?;
             let mut found = BTreeSet::new();
             fn walk(e: &Explanation, found: &mut BTreeSet<String>) {
                 if !e.relationship.is_empty() {
@@ -282,17 +360,20 @@ fn call(z: &dyn Api, s: &Step) -> Result<(Value, Token)> {
             ),
             String::new(),
         ),
-        "lookup" => (
-            json!(z.lookup(&subject(&s.subject).can(&s.permission).all(&s.resource_type))?),
-            String::new(),
-        ),
+        "lookup" => {
+            let l = subject(&s.subject)
+                .can(&s.permission)
+                .all(&s.resource_type)
+                .with(s.context.clone());
+            (json!(z.lookup(&l)?), String::new())
+        }
         "lookup_subjects" => {
             let r = object(&s.resource);
-            let got = z.lookup_subjects(
-                &subjects(&s.subject_type)
-                    .can(&s.permission)
-                    .on(&r.typ, &r.id),
-            )?;
+            let l = subjects(&s.subject_type)
+                .can(&s.permission)
+                .on(&r.typ, &r.id)
+                .with(s.context.clone());
+            let got = z.lookup_subjects(&l)?;
             (
                 json!(got.iter().map(|x| x.to_string()).collect::<Vec<_>>()),
                 String::new(),
@@ -451,8 +532,9 @@ fn conformance() {
             });
             server.stop();
             ran += 1;
+            // Seen with --show-output: which cases ran.
+            println!("ran {file} on the {kind} client: {}", c.name);
         }
-        let _ = &c.name;
     }
     assert_eq!(ran, files.len() * 2, "every case ran on both clients");
 }

@@ -52,19 +52,48 @@ static tupl::Subject subject(const std::string& s) {
 }
 
 // "document:readme#owner@user:alice": '@' may be in a subject id, but not
-// before the relation ends. It may end in [expiration:<RFC 3339 time>].
+// before the relation ends. Then, in either order, it may have a caveat,
+// [name] or [name:<JSON object>], and [expiration:<RFC 3339 time>]; '['
+// ends the subject, as ids never hold one.
 static tupl::Relationship relationship(const std::string& s) {
     size_t h = s.find('#');
     size_t at = s.find('@', h);
-    size_t exp = s.find("[expiration:", at);
-    tupl::Relationship out{object(s.substr(0, h)), s.substr(h + 1, at - h - 1), subject(s.substr(at + 1, exp - at - 1))};
-    if (exp != std::string::npos) {
-        std::string text = s.substr(exp + std::strlen("[expiration:"));
-        int64_t us = 0;
-        if (text.empty() || text.back() != ']' || !tupl__parse_time(text.substr(0, text.size() - 1).c_str(), &us)) {
-            fail(s + ": the expiration isn't an RFC 3339 time in brackets");
+    size_t end = s.find('[', at);
+    tupl::Relationship out{object(s.substr(0, h)), s.substr(h + 1, at - h - 1), subject(s.substr(at + 1, end - at - 1))};
+    for (size_t p = end; p != std::string::npos && p < s.size();) {
+        size_t n = s.find_first_of(":]", p + 1);
+        if (s[p] != '[' || n == std::string::npos) {
+            fail(s + ": a suffix isn't [name] or [name:value]");
+            break;
         }
-        out.expires_at = tupl::Expiration(std::chrono::microseconds(us));
+        std::string name = s.substr(p + 1, n - p - 1), value;
+        p = n + 1;
+        if (s[n] == ':') {
+            size_t close = s.find(']', p);
+            if (name != "expiration" && p < s.size() && s[p] == '{') {
+                // A JSON object, which may hold brackets: cJSON finds its end.
+                const char* start = s.c_str() + p;
+                const char* stop = start;
+                cJSON* o = cJSON_ParseWithOpts(start, &stop, false);
+                cJSON_Delete(o);
+                close = o && *stop == ']' ? p + static_cast<size_t>(stop - start) : std::string::npos;
+            }
+            if (close == std::string::npos) {
+                fail(s + ": [" + name + ": has no ], or its context isn't a JSON object");
+                break;
+            }
+            value = s.substr(p, close - p);
+            p = close + 1;
+        }
+        if (name == "expiration") {
+            int64_t us = 0;
+            if (!tupl__parse_time(value.c_str(), &us)) {
+                fail(s + ": " + value + " isn't an RFC 3339 time");
+            }
+            out.expires_at = tupl::Expiration(std::chrono::microseconds(us));
+        } else {
+            out = out.caveated(name, value);
+        }
     }
     return out;
 }
@@ -89,8 +118,23 @@ static tupl::Filter filter(const cJSON* f) {
     return out;
 }
 
+// A step's context, as the text the SDK takes; empty when it has none.
+static std::string context_of(const cJSON* o) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, "context");
+    if (!v) {
+        return "";
+    }
+    if (!cJSON_IsObject(v)) {
+        fail("context isn't an object");
+    }
+    char* text = cJSON_PrintUnformatted(v);
+    std::string out = text ? text : "";
+    cJSON_free(text);
+    return out;
+}
+
 static tupl::CheckRequest check_of(const cJSON* o) {
-    tupl::CheckRequest r{object(str(o, "resource")), str(o, "permission"), subject(str(o, "subject"))};
+    tupl::CheckRequest r = tupl::CheckRequest{object(str(o, "resource")), str(o, "permission"), subject(str(o, "subject"))}.with(context_of(o));
     const cJSON* legacy = cJSON_GetObjectItemCaseSensitive(o, "legacy_allowed");
     if (legacy && !cJSON_IsBool(legacy)) {
         fail("legacy_allowed isn't a bool");
@@ -143,7 +187,30 @@ static cJSON* strings(const std::vector<std::string>& v) {
 static cJSON* call(const tupl::Client& z, const cJSON* s, tupl::Token& tok) {
     std::string op = str(s, "op");
     if (op == "check") {
-        return cJSON_CreateBool(z.check(check_of(s)));
+        // decide, so that false is a denial and a conditional answer is
+        // "conditional", with what it lacks.
+        tupl::Decision d = z.decide(check_of(s));
+        if (d.result != tupl::Decision::Result::conditional) {
+            return cJSON_CreateBool(d.result == tupl::Decision::Result::allowed);
+        }
+        if (const cJSON* want = cJSON_GetObjectItemCaseSensitive(s, "missing")) {
+            std::vector<std::string> w;
+            const cJSON* v;
+            cJSON_ArrayForEach(v, want) {
+                w.push_back(cJSON_IsString(v) ? v->valuestring : "");
+            }
+            if (d.missing != w) {
+                std::string got, wanted;
+                for (const auto& m : d.missing) {
+                    got += " " + m;
+                }
+                for (const auto& m : w) {
+                    wanted += " " + m;
+                }
+                fail("conditional, lacking" + got + "; want it to lack" + wanted);
+            }
+        }
+        return cJSON_CreateString("conditional");
     }
     if (op == "check_all") {
         std::vector<tupl::CheckRequest> rs;
@@ -212,14 +279,15 @@ static cJSON* call(const tupl::Client& z, const cJSON* s, tupl::Token& tok) {
     }
     if (op == "lookup") {
         std::vector<std::string> got;
-        for (const std::string& id : z.lookup({str(s, "resource_type"), str(s, "permission"), subject(str(s, "subject"))})) {
+        for (const std::string& id : z.lookup({str(s, "resource_type"), str(s, "permission"), subject(str(s, "subject")), context_of(s)})) {
             got.push_back(id);
         }
         return strings(got);
     }
     if (op == "lookup_subjects") {
         std::vector<std::string> got;
-        for (const tupl::Subject& sub : z.lookup_subjects({object(str(s, "resource")), str(s, "permission"), str(s, "subject_type")})) {
+        for (const tupl::Subject& sub :
+             z.lookup_subjects({object(str(s, "resource")), str(s, "permission"), str(s, "subject_type"), context_of(s)})) {
             got.push_back(sub.to_string());
         }
         return strings(got);

@@ -262,6 +262,25 @@ pub(crate) fn allowed(m: &Map<String, Value>) -> bool {
     m.get("result").and_then(Value::as_str) == Some("RESULT_HAS_PERMISSION")
 }
 
+/// A check's answer: allowed only as allowed() says, conditional only for
+/// RESULT_CONDITIONAL, with the parameters missingContext names (none when
+/// it is absent), and denied for anything else.
+pub(crate) fn decision(m: &Map<String, Value>) -> Decision {
+    if allowed(m) {
+        Decision::Allowed
+    } else if m.get("result").and_then(Value::as_str) == Some("RESULT_CONDITIONAL") {
+        Decision::Conditional {
+            missing: list(m, "missingContext")
+                .iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect(),
+        }
+    } else {
+        Decision::Denied
+    }
+}
+
 pub(crate) fn consistency(c: &Consistency) -> Value {
     match c {
         Consistency::AtLeast(t) => json!({"atLeastAsFresh": t}),
@@ -283,10 +302,18 @@ fn subject_out(s: &Subject) -> Value {
     }
 }
 
-/// A relationship on the wire, with expiresAt only when it expires. An
+/// A relationship on the wire, with a caveat only when it has one, its
+/// context only when one is stored, and expiresAt only when it expires. An
 /// expiration the server can't keep exactly is refused here.
 fn relationship_out(r: &Relationship) -> Result<Value> {
     let mut v = json!({"resource": object_out(&r.resource), "relation": r.relation, "subject": subject_out(&r.subject)});
+    if let Some(c) = &r.caveat {
+        let mut caveat = json!({"name": c.name});
+        if !c.context.is_empty() {
+            caveat["context"] = Value::Object(c.context.clone());
+        }
+        v["caveat"] = caveat;
+    }
     if let Some(t) = r.expires_at {
         rfc3339::micros(t)
             .map_err(|why| Error::full("invalid_argument", format!("{r}: {why}"), "invalid", ""))?;
@@ -343,10 +370,42 @@ fn subject_in(v: &Value) -> Subject {
     }
 }
 
-/// A relationship from a reply. A missing or null expiresAt is none; one
-/// that isn't an RFC 3339 time the server could have kept is an error, never
-/// a relationship that silently doesn't expire.
+/// A relationship's caveat from a reply: a name, and a context that is an
+/// object, or missing or null for none. Anything else is an error, never a
+/// relationship that silently holds without its condition.
+fn caveat_in(c: &Value) -> Result<Caveat> {
+    let bad = || {
+        Error::new(
+            "internal",
+            format!("the server sent caveat {c}, not a name with an optional object context"),
+        )
+    };
+    let name = c
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+        .ok_or_else(bad)?;
+    let context = match c.get("context") {
+        Some(Value::Object(m)) => m.clone(),
+        Some(Value::Null) | None => Context::new(),
+        Some(_) => return Err(bad()),
+    };
+    Ok(Caveat {
+        name: name.into(),
+        context,
+    })
+}
+
+/// A relationship from a reply. A missing or null caveat or expiresAt is
+/// none. A caveat that doesn't read, or an expiresAt that isn't an RFC 3339
+/// time the server could have kept, is an error, never a relationship that
+/// silently holds without its condition or doesn't expire.
 fn relationship_in(v: &Value) -> Result<Relationship> {
+    let caveat = v
+        .get("caveat")
+        .filter(|c| !c.is_null())
+        .map(caveat_in)
+        .transpose()?;
     let expires_at = match v.get("expiresAt") {
         None | Some(Value::Null) => None,
         Some(x) => Some(x.as_str().and_then(rfc3339::parse).ok_or_else(|| {
@@ -359,6 +418,7 @@ fn relationship_in(v: &Value) -> Result<Relationship> {
         })?),
     };
     Ok(Relationship {
+        caveat,
         resource: object_in(&v["resource"]),
         relation: str_of(v, "relation"),
         subject: subject_in(&v["subject"]),
@@ -409,6 +469,10 @@ fn explanation_in(v: &Value) -> Explanation {
             .map(|c| c.iter().map(explanation_in).collect())
             .unwrap_or_default(),
         more: v.get("more").and_then(Value::as_i64).unwrap_or(0),
+        conditional: v
+            .get("conditional")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }
 }
 
@@ -434,7 +498,7 @@ fn tree_in(v: &Value) -> Tree {
 // The requests, and how their replies read.
 
 pub(crate) fn check(c: &Consistency, r: &CheckRequest, explain: bool) -> Value {
-    with_legacy(
+    with_optional(
         json!({
             "consistency": consistency(c), "resource": object_out(&r.resource), "permission": r.permission,
             "subject": subject_out(&r.subject), "explain": explain,
@@ -443,11 +507,15 @@ pub(crate) fn check(c: &Consistency, r: &CheckRequest, explain: bool) -> Value {
     )
 }
 
-// with_legacy adds a check's other decision: true and false are both
-// decisions, so the field is there only when it was set.
-fn with_legacy(mut v: Value, r: &CheckRequest) -> Value {
+// with_optional adds what a check may carry. Its other decision: true and
+// false are both decisions, so the field is there only when it was set. Its
+// caveat context, only when it has a parameter.
+fn with_optional(mut v: Value, r: &CheckRequest) -> Value {
     if let Some(allowed) = r.legacy_allowed {
         v["legacyAllowed"] = json!(allowed);
+    }
+    if !r.context.is_empty() {
+        v["context"] = Value::Object(r.context.clone());
     }
     v
 }
@@ -460,7 +528,7 @@ pub(crate) fn explanation(m: &Map<String, Value>) -> Option<Explanation> {
 
 pub(crate) fn check_all(c: &Consistency, rs: &[CheckRequest]) -> Value {
     let items: Vec<Value> =
-        rs.iter().map(|r| with_legacy(json!({"resource": object_out(&r.resource), "permission": r.permission, "subject": subject_out(&r.subject)}), r)).collect();
+        rs.iter().map(|r| with_optional(json!({"resource": object_out(&r.resource), "permission": r.permission, "subject": subject_out(&r.subject)}), r)).collect();
     json!({"consistency": consistency(c), "items": items})
 }
 
@@ -590,6 +658,9 @@ pub(crate) fn lookup(r: &LookupRequest) -> Paged<String> {
     body.insert("resourceType".into(), json!(r.resource_type));
     body.insert("permission".into(), json!(r.permission));
     body.insert("subject".into(), subject_out(&r.subject));
+    if !r.context.is_empty() {
+        body.insert("context".into(), Value::Object(r.context.clone()));
+    }
     Paged {
         path: "PermissionsService/LookupResources",
         body,
@@ -609,6 +680,9 @@ pub(crate) fn lookup_subjects(r: &SubjectsRequest) -> Paged<Subject> {
     body.insert("resource".into(), object_out(&r.resource));
     body.insert("permission".into(), json!(r.permission));
     body.insert("subjectType".into(), json!(r.subject_type));
+    if !r.context.is_empty() {
+        body.insert("context".into(), Value::Object(r.context.clone()));
+    }
     Paged {
         path: "PermissionsService/LookupSubjects",
         body,

@@ -180,6 +180,15 @@ impl Client {
         Ok(wire::allowed(&m))
     }
 
+    pub fn decide(&self, req: &CheckRequest) -> Result<Decision> {
+        let m = self.call(
+            Kind::Read,
+            "PermissionsService/Check",
+            &wire::check(&self.s.consistency, req, false),
+        )?;
+        Ok(wire::decision(&m))
+    }
+
     pub fn explain(&self, req: &CheckRequest) -> Result<(bool, Option<Explanation>)> {
         let m = self.call(
             Kind::Read,

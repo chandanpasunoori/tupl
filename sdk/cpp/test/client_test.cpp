@@ -457,6 +457,13 @@ static void test_shared_denials(void) {
             allowed = false;
         }
         CHECK(!allowed, "%s: allowed", cJSON_GetObjectItem(w, "name")->valuestring);
+        bool decided = true;
+        try {
+            decided = z.decide(alice_edits).result == tupl::Decision::Result::allowed;
+        } catch (const tupl::Error&) {
+            decided = false;
+        }
+        CHECK(!decided, "%s: decided allowed", cJSON_GetObjectItem(w, "name")->valuestring);
         fs_stop(s);
         rows++;
     }
@@ -593,6 +600,234 @@ static void test_expirations_are_read(void) {
     fs_stop(s);
 }
 
+// The JSON at path ("updates.0.relationship.caveat") in request i's body,
+// compact, or "(none)".
+static std::string sent_at(fakeserver* s, int i, const char* path) {
+    cJSON* b = cJSON_Parse(body(s, i).c_str());
+    const cJSON* v = b;
+    for (std::string p = path; v && !p.empty();) {
+        size_t n = p.find('.');
+        std::string key = p.substr(0, n);
+        v = cJSON_IsArray(v) ? cJSON_GetArrayItem(v, std::atoi(key.c_str())) : cJSON_GetObjectItemCaseSensitive(v, key.c_str());
+        p = n == std::string::npos ? "" : p.substr(n + 1);
+    }
+    char* text = v ? cJSON_PrintUnformatted(v) : nullptr;
+    std::string out = text ? text : "(none)";
+    cJSON_free(text);
+    cJSON_Delete(b);
+    return out;
+}
+
+// A caveat goes out with its name and its context as a JSON object, and
+// to_string writes it before the expiration; one without a name, or a
+// context that isn't an object, is refused before anything is sent.
+static void test_caveats_are_sent(void) {
+    using namespace std::chrono;
+    fakeserver* s = fs_start(reply_json, (void*)"{\"writtenAt\":\"t1\"}");
+    tupl::Client z(fs_url(s), nullptr, fast);
+    tupl::Relationship named = bob_edits.caveated("on_net");
+    tupl::Relationship held = bob_edits.caveated("on_net", R"({"cidr": "10.0.0.0/8"})");
+    tupl::Expiration at = sys_days{2100y / January / 1};
+    z.write({tupl::touch({bob_edits, named, held}), tupl::delete_({held.until(at)})});
+    const char* want[] = {"(none)", "{\"name\":\"on_net\"}", "{\"name\":\"on_net\",\"context\":{\"cidr\":\"10.0.0.0/8\"}}",
+                          "{\"name\":\"on_net\",\"context\":{\"cidr\":\"10.0.0.0/8\"}}"};
+    for (int i = 0; i < 4; i++) {
+        std::string got = sent_at(s, 0, ("updates." + std::to_string(i) + ".relationship.caveat").c_str());
+        CHECK(got == want[i], "update %d sent %s, want %s", i, got.c_str(), want[i]);
+    }
+    CHECK(sent_at(s, 0, "updates.3.relationship.expiresAt") == "\"2100-01-01T00:00:00Z\"", "%s", body(s, 0).c_str());
+    CHECK(named.to_string() == "document:readme#editor@user:bob[on_net]", "%s", named.to_string().c_str());
+    CHECK(held.until(at).to_string() == "document:readme#editor@user:bob[on_net:{\"cidr\": \"10.0.0.0/8\"}][expiration:2100-01-01T00:00:00Z]",
+          "%s", held.until(at).to_string().c_str());
+    CHECK(!bob_edits.caveat && named.caveat && named.caveat->name == "on_net" && named.caveat->context.empty(),
+          "caveated changed the relationship it was called on, or set the wrong caveat");
+    int sent = fs_count(s);
+    tupl::Error es[] = {
+        fails([&] { z.grant(bob_edits.caveated("", R"({"cidr":"10.0.0.0/8"})")); }),
+        fails([&] { z.grant(bob_edits.caveated("")); }),
+        fails([&] { z.grant(bob_edits.caveated("on_net", "[1]")); }),
+        fails([&] { z.grant(bob_edits.caveated("on_net", "{} {}")); }),
+        fails([&] { z.grant(bob_edits.caveated("on_net", std::string("{\"a\":\"b\"}\0x", 11))); }),
+    };
+    for (const auto& e : es) {
+        CHECK(e.code() == tupl::Code::invalid_argument && e.reason() == "invalid", "%s %s", std::string(tupl::name(e.code())).c_str(),
+              e.what());
+    }
+    CHECK(fs_count(s) == sent, "%d sent", fs_count(s) - sent);
+    fs_stop(s);
+}
+
+static void reply_by_path(const fs_request* req, fs_reply* r, void*) {
+    if (std::strstr(req->path, "BulkCheck")) {
+        r->body = "{\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"},{\"result\":\"RESULT_HAS_PERMISSION\"}]}";
+    } else if (std::strstr(req->path, "LookupSubjects")) {
+        r->body = std::strstr(req->body, "\"cursor\":\"\"") ? "{\"subjectIds\":[\"alice\"],\"nextCursor\":\"n\"}" : "{\"subjectIds\":[\"bob\"]}";
+    } else if (std::strstr(req->path, "Lookup")) {
+        r->body = std::strstr(req->body, "\"cursor\":\"\"") ? "{\"resourceIds\":[\"a\"],\"nextCursor\":\"n\"}" : "{\"resourceIds\":[\"b\"]}";
+    } else {
+        r->body = "{\"result\":\"RESULT_HAS_PERMISSION\"}";
+    }
+}
+
+// A request's context goes out as a JSON object: on a check, a decide, each
+// check of a check_all, and every page of both lookups; empty sends none.
+static void test_contexts_are_sent(void) {
+    fakeserver* s = fs_start(reply_by_path, nullptr);
+    tupl::Client z(fs_url(s), nullptr, fast);
+    const char* ip = R"({"user_ip": "10.1.2.3"})";
+    std::string want = R"({"user_ip":"10.1.2.3"})";
+    tupl::CheckRequest with = alice_edits.with(ip);
+    CHECK(z.check(with), "check");
+    CHECK(z.decide(with).result == tupl::Decision::Result::allowed, "decide");
+    CHECK(z.check(alice_edits), "check without");
+    CHECK(z.check_all({with, alice_edits}) == std::vector<bool>({true, true}), "check_all");
+    CHECK(sent_at(s, 0, "context") == want && sent_at(s, 1, "context") == want && sent_at(s, 2, "context") == "(none)",
+          "checks sent %s, %s, %s", sent_at(s, 0, "context").c_str(), sent_at(s, 1, "context").c_str(), sent_at(s, 2, "context").c_str());
+    CHECK(sent_at(s, 3, "items.0.context") == want && sent_at(s, 3, "items.1.context") == "(none)", "check_all sent %s",
+          body(s, 3).c_str());
+    std::string got;
+    for (const std::string& id : z.lookup(tupl::user("alice").can("view").all("document").with(ip))) {
+        got += id + " ";
+    }
+    for (const tupl::Subject& sub : z.lookup_subjects(tupl::subjects("user").can("view").on("document", "readme").with(ip))) {
+        got += sub.to_string() + " ";
+    }
+    for (const std::string& id : z.lookup(tupl::user("alice").can("view").all("document"))) {
+        got += id + " ";
+    }
+    CHECK(got == "a b user:alice user:bob a b ", "%s", got.c_str());
+    for (int i = 4; i < 10; i++) {
+        std::string w = i < 8 ? want : "(none)";
+        CHECK(sent_at(s, i, "context") == w, "lookup page %d sent %s, want %s", i, sent_at(s, i, "context").c_str(), w.c_str());
+    }
+    CHECK(alice_edits.context.empty(), "with changed the check it was called on");
+    int sent = fs_count(s);
+    tupl::Error es[] = {
+        fails([&] { z.check(alice_edits.with("[]")); }),
+        fails([&] { z.decide(alice_edits.with("null")); }),
+        fails([&] { z.check_all({alice_edits, alice_edits.with("{")}); }),
+        fails([&] {
+            for (const std::string& id : z.lookup(tupl::user("alice").can("view").all("document").with("\"x\""))) {
+                got += id;
+            }
+        }),
+        fails([&] {
+            for (const tupl::Subject& sub : z.lookup_subjects(tupl::subjects("user").can("view").on("document", "readme").with("7"))) {
+                got += sub.to_string();
+            }
+        }),
+        fails([&] { z.check(alice_edits.with(std::string("{}\0x", 4))); }),
+    };
+    for (const auto& e : es) {
+        CHECK(e.code() == tupl::Code::invalid_argument && e.reason() == "invalid", "%s %s", std::string(tupl::name(e.code())).c_str(),
+              e.what());
+    }
+    CHECK(fs_count(s) == sent, "%d sent", fs_count(s) - sent);
+    fs_stop(s);
+}
+
+// A read's caveats, and a sample's, come back with their names and their
+// contexts, compact with the keys sorted, as C reads them.
+static void test_caveats_are_read(void) {
+    fakeserver* s = fs_start(
+        reply_json,
+        (void*)"{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":"
+               "{\"type\":\"user\",\"id\":\"alice\"},\"caveat\":{\"name\":\"on_net\",\"context\":{\"z\":\"1\",\"cidr\":\"10.0.0.0/8\"}}},"
+               "{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},"
+               "\"expiresAt\":\"2100-01-01T00:00:00Z\",\"caveat\":{\"name\":\"on_net\"}},"
+               "{\"resource\":{\"type\":\"document\",\"id\":\"c\"},\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"carol\"}}],"
+               "\"writtenAt\":\"w1\",\"orphans\":[{\"count\":1,\"sample\":[{\"resource\":{\"type\":\"document\",\"id\":\"x\"},"
+               "\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"caveat\":{\"name\":\"on_net\",\"context\":"
+               "{\"b\":true,\"a\":[\"x\"]}}}]}]}");
+    tupl::Client z(fs_url(s), nullptr, fast);
+    std::vector<tupl::Relationship> got;
+    for (const tupl::Relationship& r : z.read(tupl::match("document"))) {
+        got.push_back(r);
+    }
+    CHECK(got.size() == 3, "%zu items", got.size());
+    if (got.size() == 3) {
+        CHECK(got[0].caveat && got[0].caveat->name == "on_net" && got[0].caveat->context == R"({"cidr":"10.0.0.0/8","z":"1"})",
+              "%s", got[0].to_string().c_str());
+        CHECK(got[1].to_string() == "document:b#viewer@user:bob[on_net][expiration:2100-01-01T00:00:00Z]", "%s",
+              got[1].to_string().c_str());
+        CHECK(got[1].caveat && got[1].caveat->context.empty(), "%s", got[1].to_string().c_str());
+        CHECK(!got[2].caveat, "%s", got[2].to_string().c_str());
+    }
+    tupl::SchemaResult w = z.write_schema("definition user {}", {.force = true});
+    CHECK(w.orphans.size() == 1 && w.orphans[0].sample.size() == 1 &&
+              w.orphans[0].sample[0].to_string() == R"(document:x#viewer@user:bob[on_net:{"a":["x"],"b":true}])",
+          "the sample's caveat");
+    fs_stop(s);
+
+    s = fs_start(reply_json, (void*)"{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\","
+                                    "\"subject\":{\"type\":\"user\",\"id\":\"alice\"}},{\"resource\":{\"type\":\"document\",\"id\":\"b\"},"
+                                    "\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"caveat\":{\"context\":{}}}]}");
+    z = tupl::Client(fs_url(s), nullptr, fast);
+    std::string items;
+    tupl::Error e = fails([&] {
+        for (const tupl::Relationship& r : z.read(tupl::match("document"))) {
+            items += r.to_string() + " ";
+        }
+    });
+    CHECK(items == "document:a#viewer@user:alice ", "%s", items.c_str());
+    CHECK(e.code() == tupl::Code::internal, "%s", e.what());
+    fs_stop(s);
+}
+
+// decide tells allowed, denied and conditional apart, with what a
+// conditional answer lacks; check and check_all read a conditional answer
+// as false.
+static void test_decisions(void) {
+    struct {
+        const char* reply;
+        tupl::Decision::Result want;
+        std::vector<std::string> missing;
+    } rs[] = {
+        {"{\"result\":\"RESULT_HAS_PERMISSION\"}", tupl::Decision::Result::allowed, {}},
+        {"{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[\"cidr\",\"user_ip\"],\"allowed\":true}",
+         tupl::Decision::Result::conditional,
+         {"cidr", "user_ip"}},
+        {"{\"result\":\"RESULT_CONDITIONAL\"}", tupl::Decision::Result::conditional, {}},
+        {"{\"result\":\"RESULT_NO_PERMISSION\",\"missingContext\":[\"user_ip\"]}", tupl::Decision::Result::denied, {}},
+        {"{\"result\":\"RESULT_SOMETHING_NEW\"}", tupl::Decision::Result::denied, {}},
+    };
+    for (const auto& r : rs) {
+        std::string bulk = std::string("{\"results\":[") + r.reply + "]}";
+        std::string both = std::string(r.reply).substr(0, std::strlen(r.reply) - 1) + ",\"results\":[" + r.reply + "]}";
+        fakeserver* s = fs_start(reply_json, (void*)both.c_str());
+        tupl::Client z(fs_url(s), nullptr, fast);
+        tupl::Decision d = z.decide(alice_edits);
+        CHECK(d.result == r.want && d.missing == r.missing, "%s: result %d, %zu missing", r.reply, static_cast<int>(d.result),
+              d.missing.size());
+        bool allowed = r.want == tupl::Decision::Result::allowed;
+        CHECK(z.check(alice_edits) == allowed, "check %s", r.reply);
+        CHECK(z.check_all({alice_edits}) == std::vector<bool>({allowed}), "check_all %s", r.reply);
+        fs_stop(s);
+    }
+    fakeserver* s = fs_start(reply_json, (void*)"{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[1]}");
+    tupl::Client z(fs_url(s), nullptr, fast);
+    tupl::Error e = fails([&] { z.decide(alice_edits); });
+    CHECK(e.code() == tupl::Code::internal, "%s", e.what());
+    fs_stop(s);
+}
+
+// conditional is mapped on every node, nested ones too.
+static void test_conditional_explanations(void) {
+    fakeserver* s = fs_start(reply_json, (void*)"{\"result\":\"RESULT_CONDITIONAL\",\"explanation\":{\"kind\":\"permission\",\"conditional\":true,\"children\":[{\"kind\":\"union\",\"conditional\":true,\"children\":[{\"kind\":\"relationship\",\"conditional\":true,\"relationship\":\"document:readme#viewer@user:alice[on_net]\"},{\"kind\":\"relationship\",\"conditional\":false},{\"kind\":\"nil\"}]}]}}");
+    tupl::Client z(fs_url(s), nullptr, fast);
+    tupl::Explained x = z.explain(alice_edits);
+    CHECK(!x.allowed && x.explanation && x.explanation->children.size() == 1 && x.explanation->children[0].children.size() == 3,
+          "the tree's shape");
+    if (x.explanation && x.explanation->children.size() == 1 && x.explanation->children[0].children.size() == 3) {
+        const tupl::Explanation& u = x.explanation->children[0];
+        CHECK(x.explanation->conditional && u.conditional && u.children[0].conditional && !u.children[1].conditional &&
+                  !u.children[2].conditional,
+              "conditional: root %d, union %d, its children %d %d %d", x.explanation->conditional, u.conditional,
+              u.children[0].conditional, u.children[1].conditional, u.children[2].conditional);
+    }
+    fs_stop(s);
+}
+
 static void test_subjects(void) {
     fakeserver* s = fs_start(reply_json, (void*)"{\"subjectIds\":[\"alice\"],\"everyoneElse\":true}");
     tupl::Client z(fs_url(s), nullptr, fast);
@@ -628,6 +863,11 @@ int main() {
         T(test_typed_results),
         T(test_expirations_are_sent),
         T(test_expirations_are_read),
+        T(test_caveats_are_sent),
+        T(test_contexts_are_sent),
+        T(test_caveats_are_read),
+        T(test_decisions),
+        T(test_conditional_explanations),
         T(test_subjects),
 #undef T
     };

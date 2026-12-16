@@ -37,6 +37,7 @@ tupl doesn't answer CORS, so a page can call it only on the page's own origin. R
 | Concept | TypeScript |
 |---|---|
 | check | `check(user("alice").can("edit").on("document", "readme"))`, a `Promise<boolean>` |
+| decide | `decide(req)`, a `Promise<Decision>`: allowed, denied or conditional ([Caveats](#caveats)) |
 | check many | `checkAll([...])`, a `Promise<boolean[]>` |
 | explain | `explain(req)`, a `Promise<{ allowed, explanation }>` |
 | grant, revoke | `grant(...rels)`, `revoke(...rels)`, each a `Promise<Token>` |
@@ -71,6 +72,21 @@ await z.grant(user("alice").as("viewer").on("document", "readme").until(new Date
 ```
 
 `expiresAt` is a string, an RFC 3339 time with a zone, because a `Date` holds only milliseconds and the server keeps microseconds. A plain relationship object takes it as `expiresAt: "2026-12-31T00:00:00Z"`. Reads leave out relationships that have expired, and give the rest their `expiresAt` in UTC with no trailing zeros: `2026-12-31T00:00:00.5Z`. `relationshipString` ends in `[expiration:...]` for one that expires. A time finer than a microsecond, at or before 1970, or past the year 9999 is refused before anything is sent.
+
+## Caveats
+
+A relationship can hold only under a condition: a caveat the schema declares in CEL and allows on the subject type `with` its name ([schema docs](../../docs/schema.md#caveats)). `caveated` takes the caveat's name and, optionally, a context stored with it, an object of some of its parameters. A check gives the rest with `with`:
+
+```ts
+await z.grant(user("alice").as("viewer").on("document", "readme").caveated("on_net", { cidr: "10.0.0.0/8" }));
+
+const ask = user("alice").can("view").on("document", "readme");
+const ok = await z.check(ask.with({ user_ip: "10.1.2.3" }));
+const d = await z.decide(ask);
+if (d.result === "conditional") console.log("needs", d.missing); // ["user_ip"]
+```
+
+Where a relationship stores a parameter the request's context also gives, the stored one wins. `check` and `checkAll` allow only what is allowed: a conditional answer, one that rests on a parameter the context doesn't give, is `false`. `decide` tells it apart: a `Decision` whose `result` is `"allowed"`, `"denied"` or `"conditional"`, with `missing`, the parameters a conditional answer lacks, sorted. `lookup` and `lookupSubjects` take a context the same way (`all(...).with(...)`, `on(...).with(...)`), and return only what is allowed. `explain` marks each node of its explanation `conditional` that rests on a caveat the context leaves undecided, or one that failed. Plain objects take it as `context`, and a relationship its caveat as `caveat: { name, context }`. A context is a plain object JSON can encode, without `NaN` or `Infinity`; an empty one is none. Reads give a relationship's caveat back, and `relationshipString` writes it before any expiration, its context as compact JSON with the keys sorted: `[on_net:{"cidr":"10.0.0.0/8"}]`.
 
 ## Behaviour
 

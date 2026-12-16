@@ -5,7 +5,7 @@ import { inspect, format } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Client, TuplError, full, match, op, relationshipString, user } from "../dist/esm/index.js";
+import { Client, TuplError, full, match, op, relationshipString, subjects, user, type Decision, type Explanation, type Relationship } from "../dist/esm/index.js";
 
 interface Reply {
   status?: number;
@@ -419,6 +419,245 @@ test("a malformed expiration in a reply is an error", async (t) => {
       },
       (e: TuplError) => e instanceof TuplError && e.code === "internal",
       JSON.stringify(expiresAt),
+    );
+  }
+});
+
+// A caveat goes out only when it is set, its context only when it has a
+// parameter: a caveat dropped on the way would grant without its condition.
+test("a write sends a caveat only when it is set", async (t) => {
+  const f = await fake(t, () => ({ body: { writtenAt: "tok" } }));
+  const c = client(f.url);
+  const rel = user("alice").as("viewer").on("document", "readme");
+  const plain = { resource: { type: "document", id: "readme" }, relation: "viewer", subject: { type: "user", id: "bob" } };
+  const onNet = rel.caveated("on_net", { cidr: "10.0.0.0/8" });
+  const inAny = { name: "in_any", context: { cidrs: ["10.0.0.0/8"], when: { b: true, a: "x" } } };
+  await c.grant(rel);
+  await c.write([
+    op.touch(onNet, rel.caveated("on_net"), rel.caveated("on_net", {})),
+    op.create({ ...plain, caveat: inAny }, plain),
+    op.delete({ ...plain, caveat: { name: "on_net" } }),
+  ]);
+  // With an expiration, set before or after it.
+  await c.grant(onNet.until("2100-01-01T00:00:00Z"), rel.until("2100-01-01T00:00:00Z").caveated("on_net"));
+  assert.deepEqual(f.requests[1]?.body.updates[0], {
+    op: "OP_TOUCH",
+    relationship: { resource: { type: "document", id: "readme" }, relation: "viewer", subject: { type: "user", id: "alice" }, caveat: { name: "on_net", context: { cidr: "10.0.0.0/8" } } },
+  });
+  const sent = f.requests.map((r) => r.body.updates.map((u: any) => [u.op, "caveat" in u.relationship ? u.relationship.caveat : "unset", u.relationship.expiresAt ?? "never"]));
+  assert.deepEqual(sent, [
+    [["OP_TOUCH", "unset", "never"]],
+    [
+      ["OP_TOUCH", { name: "on_net", context: { cidr: "10.0.0.0/8" } }, "never"],
+      ["OP_TOUCH", { name: "on_net" }, "never"],
+      ["OP_TOUCH", { name: "on_net" }, "never"],
+      ["OP_CREATE", inAny, "never"],
+      ["OP_CREATE", "unset", "never"],
+      ["OP_DELETE", { name: "on_net" }, "never"],
+    ],
+    [
+      ["OP_TOUCH", { name: "on_net", context: { cidr: "10.0.0.0/8" } }, "2100-01-01T00:00:00Z"],
+      ["OP_TOUCH", { name: "on_net" }, "2100-01-01T00:00:00Z"],
+    ],
+  ]);
+  assert.equal("caveat" in rel, false, "caveated changed the relationship it was called on, or one without a caveat has a caveat field");
+  assert.equal("expiresAt" in onNet, false, "caveated gave the relationship an expiration");
+});
+
+// A context goes out with a check, each check of a bulk check and both
+// lookups, and only when it has a parameter.
+test("checks and lookups send a context only when given one", async (t) => {
+  const yes = { result: "RESULT_HAS_PERMISSION" };
+  const f = await fake(t, (_n, path, body) => ({ body: path.endsWith("/BulkCheck") ? { results: body.items.map(() => yes) } : yes }));
+  const c = client(f.url);
+  const ip = { user_ip: "10.1.2.3" };
+  const cidrs = { cidrs: ["10.0.0.0/8"], user_ip: "10.1.2.3" };
+  const plain = { resource: { type: "document", id: "readme" }, permission: "edit", subject: { type: "user", id: "alice" } };
+  const readme = { type: "document", id: "readme" };
+  const drain = async (it: AsyncIterable<unknown>) => {
+    for await (const _ of it);
+  };
+  await c.check(aliceEdits.with(ip));
+  await c.check(aliceEdits);
+  await c.check({ ...plain, context: cidrs });
+  await c.check(aliceEdits.with({}));
+  await c.decide(aliceEdits.with(ip));
+  await c.decide(aliceEdits);
+  await c.explain(aliceEdits.with(ip));
+  await c.checkAll([aliceEdits.with(ip), aliceEdits, { ...plain, context: cidrs }, aliceEdits.with({})]);
+  await drain(c.lookup(user("alice").can("view").all("document").with(ip)));
+  await drain(c.lookup({ resourceType: "document", permission: "view", subject: { type: "user", id: "alice" }, context: cidrs }));
+  await drain(c.lookup(user("alice").can("view").all("document")));
+  await drain(c.lookupSubjects(subjects("user").can("view").on("document", "readme").with(ip)));
+  await drain(c.lookupSubjects({ resource: readme, permission: "view", subjectType: "user", context: cidrs }));
+  await drain(c.lookupSubjects(subjects("user").can("view").on("document", "readme")));
+  assert.deepEqual(f.requests[0]?.body, {
+    consistency: { minimizeLatency: true },
+    resource: readme,
+    permission: "edit",
+    subject: { type: "user", id: "alice" },
+    explain: false,
+    context: { user_ip: "10.1.2.3" },
+  });
+  const context = (b: Record<string, unknown>) => ("context" in b ? b.context : "unset");
+  const sent = f.requests.map((r) => [r.path.split("/").pop(), r.path.endsWith("/BulkCheck") ? r.body.items.map(context) : context(r.body)]);
+  assert.deepEqual(sent, [
+    ["Check", ip],
+    ["Check", "unset"],
+    ["Check", cidrs],
+    ["Check", "unset"],
+    ["Check", ip],
+    ["Check", "unset"],
+    ["Check", ip],
+    ["BulkCheck", [ip, "unset", cidrs, "unset"]],
+    ["LookupResources", ip],
+    ["LookupResources", cidrs],
+    ["LookupResources", "unset"],
+    ["LookupSubjects", ip],
+    ["LookupSubjects", cidrs],
+    ["LookupSubjects", "unset"],
+  ]);
+  // with and comparedWith keep what the other set, and change nothing they
+  // are called on.
+  const a = aliceEdits.with(ip).comparedWith(false);
+  const b = aliceEdits.comparedWith(true).with(ip);
+  assert.deepEqual([a.context, a.legacyAllowed, b.context, b.legacyAllowed], [ip, false, ip, true]);
+  assert.equal("context" in aliceEdits, false, "with changed the check it was called on");
+});
+
+// A conditional answer is neither allowed nor denied: decide says so, with
+// what it lacks, and check and checkAll don't allow it.
+test("decide tells allowed, denied and conditional apart", async (t) => {
+  const answers: [Record<string, unknown>, Decision][] = [
+    [{ result: "RESULT_HAS_PERMISSION" }, { result: "allowed", missing: [] }],
+    [{ result: "RESULT_NO_PERMISSION" }, { result: "denied", missing: [] }],
+    [{ result: "RESULT_CONDITIONAL", missingContext: ["cidr", "user_ip"] }, { result: "conditional", missing: ["cidr", "user_ip"] }],
+    [{ result: "RESULT_CONDITIONAL", allowed: true }, { result: "conditional", missing: [] }],
+    [{ result: "RESULT_CONDITIONAL", missingContext: null }, { result: "conditional", missing: [] }],
+    [{ result: "RESULT_SURPRISE", missingContext: ["user_ip"] }, { result: "denied", missing: [] }],
+    [{ allowed: true }, { result: "denied", missing: [] }],
+  ];
+  for (const [answer, want] of answers) {
+    const f = await fake(t, (_n, path) => ({ body: path.endsWith("/BulkCheck") ? { results: [answer] } : answer }));
+    const c = client(f.url);
+    const what = JSON.stringify(answer);
+    assert.deepEqual(await c.decide(aliceEdits), want, what);
+    assert.equal(await c.check(aliceEdits), want.result === "allowed", `check: ${what}`);
+    assert.deepEqual(await c.checkAll([aliceEdits]), [want.result === "allowed"], `checkAll: ${what}`);
+  }
+  // What a conditional answer lacks is a list of names, or the answer fails.
+  for (const missingContext of ["user_ip", [1], [null], {}, true]) {
+    const f = await fake(t, () => ({ body: { result: "RESULT_CONDITIONAL", missingContext } }));
+    await assert.rejects(client(f.url).decide(aliceEdits), (e: TuplError) => e instanceof TuplError && e.code === "internal", JSON.stringify(missingContext));
+  }
+});
+
+// A caveat is read back with its context, which relationshipString writes
+// as compact JSON with its keys sorted, before any expiration.
+test("a reply's caveat is read with its context", async (t) => {
+  const rel = (id: string, extra: object = {}) => ({ resource: { type: "document", id: "readme" }, relation: "viewer", subject: { type: "user", id }, ...extra });
+  const onNet = { name: "on_net", context: { cidr: "10.0.0.0/8" } };
+  const inAny = { name: "in_any", context: { z: [{ y: 1, x: "]" }], b: true, "10": "ten", "9": null, a: "x" } };
+  const rels = [
+    rel("a", { caveat: onNet }),
+    rel("b", { caveat: { name: "on_net" } }),
+    rel("c", { caveat: { name: "on_net", context: {} } }),
+    rel("d", { caveat: { name: "on_net", context: null } }),
+    rel("e", { caveat: inAny }),
+    rel("f", { caveat: onNet, expiresAt: "2100-01-01T00:00:00Z" }),
+    rel("g", { caveat: null }),
+    rel("h"),
+  ];
+  const f = await fake(t, (_n, path) =>
+    path.endsWith("/ReadRelationships")
+      ? { body: { relationships: rels } }
+      : { body: { writtenAt: "tok", orphans: [{ reason: "r", filter: {}, count: 1, sample: [rel("i", { caveat: onNet })] }] } },
+  );
+  const c = client(f.url);
+  const got: Relationship[] = [];
+  for await (const r of c.read(match("document"))) got.push(r);
+  assert.deepEqual(got.map(relationshipString), [
+    'document:readme#viewer@user:a[on_net:{"cidr":"10.0.0.0/8"}]',
+    "document:readme#viewer@user:b[on_net]",
+    "document:readme#viewer@user:c[on_net]",
+    "document:readme#viewer@user:d[on_net]",
+    'document:readme#viewer@user:e[in_any:{"10":"ten","9":null,"a":"x","b":true,"z":[{"x":"]","y":1}]}]',
+    'document:readme#viewer@user:f[on_net:{"cidr":"10.0.0.0/8"}][expiration:2100-01-01T00:00:00Z]',
+    "document:readme#viewer@user:g",
+    "document:readme#viewer@user:h",
+  ]);
+  assert.deepEqual(got.map((r) => ("caveat" in r ? r.caveat : "unset")), [
+    onNet,
+    { name: "on_net" },
+    { name: "on_net" },
+    { name: "on_net" },
+    inAny,
+    onNet,
+    "unset",
+    "unset",
+  ]);
+  const sample = (await c.writeSchema("definition user {}")).orphans[0]?.sample[0];
+  assert.deepEqual(sample?.caveat, onNet);
+  // One built here is written the same way.
+  assert.equal(
+    relationshipString(user("a").as("viewer").on("document", "x").until("2100-01-01T00:00:00Z").caveated("c", { b: [{ d: 1, c: 2 }], a: "x" })),
+    'document:x#viewer@user:a[c:{"a":"x","b":[{"c":2,"d":1}]}][expiration:2100-01-01T00:00:00Z]',
+  );
+});
+
+// An explanation marks each node that rests on a caveat the context leaves
+// undecided, or one that failed, at every depth. Absent or null is false; a
+// value that isn't a boolean fails the call.
+test("an explanation marks what is conditional, at every depth", async (t) => {
+  const tree = {
+    kind: "union",
+    allowed: false,
+    conditional: true,
+    children: [
+      { kind: "relation", relation: "owner", allowed: false },
+      {
+        kind: "relation",
+        relation: "viewer",
+        allowed: false,
+        conditional: true,
+        children: [
+          { kind: "tuple", relationship: 'document:readme#viewer@user:alice[on_net:{"cidr":"10.0.0.0/8"}]', allowed: false, conditional: true },
+          { kind: "tuple", relationship: "document:readme#viewer@user:alice[expiration:2000-01-01T00:00:00Z]", allowed: false, conditional: false },
+          { kind: "tuple", relationship: "document:readme#viewer@user:alice[other]", allowed: false, conditional: null },
+        ],
+      },
+    ],
+  };
+  const f = await fake(t, () => ({ body: { result: "RESULT_CONDITIONAL", missingContext: ["user_ip"], explanation: tree } }));
+  const r = await client(f.url).explain(aliceEdits);
+  const marks = (e: Explanation): unknown[] => [e.conditional, e.children.map(marks)];
+  assert.ok(r.explanation);
+  assert.deepEqual(marks(r.explanation), [true, [[false, []], [true, [[true, []], [false, []], [false, []]]]]]);
+  assert.equal(r.allowed, false);
+  for (const conditional of ["true", 1, 0, {}, []]) {
+    for (const explanation of [
+      { kind: "union", conditional },
+      { kind: "union", children: [{ kind: "relation", children: [{ kind: "tuple", conditional }] }] },
+    ]) {
+      const g = await fake(t, () => ({ body: { result: "RESULT_NO_PERMISSION", explanation } }));
+      await assert.rejects(client(g.url).explain(aliceEdits), (e: TuplError) => e instanceof TuplError && e.code === "internal", JSON.stringify(explanation));
+    }
+  }
+});
+
+// A malformed caveat fails the read: read as none, it would show access under
+// a condition as access without one.
+test("a malformed caveat in a reply is an error", async (t) => {
+  for (const caveat of ["on_net", 5, true, [], {}, { name: "" }, { name: 5 }, { context: { cidr: "10.0.0.0/8" } }, { name: "on_net", context: "x" }, { name: "on_net", context: [] }, { name: "on_net", context: 5 }]) {
+    const f = await fake(t, () => ({
+      body: { relationships: [{ resource: { type: "document", id: "readme" }, relation: "viewer", subject: { type: "user", id: "a" }, caveat }] },
+    }));
+    await assert.rejects(
+      async () => {
+        for await (const _ of client(f.url).read(match("document")));
+      },
+      (e: TuplError) => e instanceof TuplError && e.code === "internal",
+      JSON.stringify(caveat),
     );
   }
 });

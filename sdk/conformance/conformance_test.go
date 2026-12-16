@@ -27,6 +27,9 @@ func TestValidateRefusesStepsThatCheckNothing(t *testing.T) {
 		`{"op":"compared"}`:                                              "give want",
 		`{"op":"compared","error":"internal"}`:                           "give want",
 		`{"op":"check_all","checks":[],"want":[],"legacy_allowed":true}`: "legacy_allowed goes on a check",
+		`{"op":"read","filter":{},"want":[],"context":{"a":"b"}}`:        "context goes on a check",
+		`{"op":"check","resource":"d:1","permission":"p","subject":"u:a","want":false,"missing":["a"]}`: "missing goes on a check whose want is",
+		`{"op":"check","resource":"d:1","permission":"p","subject":"u:a","want":"maybe"}`:               "want is true, false or",
 	}
 	for step, want := range bad {
 		var s Step

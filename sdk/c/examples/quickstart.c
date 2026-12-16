@@ -34,8 +34,8 @@ int main(void) {
     }
     tupl_schema_result_free(res);
     tupl_relationship rels[] = {
-        {{"document", "readme"}, "editor", {"user", "alice", NULL}, TUPL_NO_EXPIRATION},
-        {{"document", "readme"}, "viewer", {"user", "bob", NULL}, TUPL_NO_EXPIRATION},
+        {{"document", "readme"}, "editor", {"user", "alice", NULL}, TUPL_NO_EXPIRATION, TUPL_NO_CAVEAT},
+        {{"document", "readme"}, "viewer", {"user", "bob", NULL}, TUPL_NO_EXPIRATION, TUPL_NO_CAVEAT},
     };
     tupl_token tok;
     if (tupl_grant(z, NULL, rels, 2, &tok, &err) != TUPL_OK) {
@@ -46,7 +46,7 @@ int main(void) {
     tupl_call fresh = {TUPL_AT_LEAST, tok.s, 0};
     const char *who[] = {"alice", "bob", "carol"};
     for (int i = 0; i < 3; i++) {
-        tupl_check_request req = {{"document", "readme"}, "edit", {"user", who[i], NULL}, TUPL_LEGACY_NONE};
+        tupl_check_request req = {{"document", "readme"}, "edit", {"user", who[i], NULL}, TUPL_LEGACY_NONE, TUPL_NO_CONTEXT};
         bool allowed;
         if (tupl_check(z, &fresh, &req, &allowed, &err) != TUPL_OK) {
             tupl_client_free(z);
@@ -54,7 +54,7 @@ int main(void) {
         }
         printf("%s can edit readme: %s\n", who[i], allowed ? "true" : "false");
     }
-    tupl_lookup_request lr = {"document", "view", {"user", "bob", NULL}};
+    tupl_lookup_request lr = {"document", "view", {"user", "bob", NULL}, TUPL_NO_CONTEXT};
     tupl_iter *it = tupl_lookup(z, &fresh, &lr);
     const char *id;
     tupl_code c;

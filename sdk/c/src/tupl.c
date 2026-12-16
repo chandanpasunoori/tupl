@@ -735,6 +735,85 @@ static bool expires_of(const cJSON *rel, int64_t *us) {
     return !v || (cJSON_IsString(v) && v->valuestring && tupl__parse_time(v->valuestring, us));
 }
 
+/* Caveats. A context is a JSON object: sent as one, and read back as its
+ * text in the form Go's json.Marshal writes a map: compact, its keys sorted
+ * at every level. */
+
+typedef struct member {
+    cJSON *item;
+    size_t at; /* its place before the sort, so equal keys keep their order */
+} member;
+
+static int by_key(const void *a, const void *b) {
+    const member *x = a, *y = b;
+    int c = strcmp(x->item->string, y->item->string);
+    return c ? c : (x->at > y->at) - (x->at < y->at);
+}
+
+/* Sorts the members of every object in v by key, bytewise. Recursion is
+ * bounded by cJSON's nesting limit. False when out of memory. */
+static bool sort_keys(cJSON *v) {
+    size_t n = 0;
+    for (cJSON *c = v->child; c; c = c->next, n++) {
+        if (!sort_keys(c)) {
+            return false;
+        }
+    }
+    if (!cJSON_IsObject(v) || n < 2) {
+        return true;
+    }
+    member *ms = malloc(n * sizeof *ms);
+    if (!ms) {
+        return false;
+    }
+    size_t i = 0;
+    for (cJSON *c = v->child; c; c = c->next, i++) {
+        ms[i] = (member){c, i};
+    }
+    qsort(ms, n, sizeof *ms, by_key);
+    /* cJSON's list: the first's prev is the last, and the last's next NULL. */
+    for (i = 0; i < n; i++) {
+        ms[i].item->prev = ms[i ? i - 1 : n - 1].item;
+        ms[i].item->next = i + 1 < n ? ms[i + 1].item : NULL;
+    }
+    v->child = ms[0].item;
+    free(ms);
+    return true;
+}
+
+/* A context's canonical text, the caller's to cJSON_free; NULL when out of
+ * memory. */
+static char *context_text(const cJSON *context) {
+    cJSON *d = cJSON_Duplicate(context, true);
+    char *out = d && sort_keys(d) ? cJSON_PrintUnformatted(d) : NULL;
+    cJSON_Delete(d);
+    return out;
+}
+
+/* A relationship's caveat in a reply: name "" and context NULL when it has
+ * none, and context NULL for an empty one. False when it isn't an object
+ * with a name that is a string and not empty, and a context, if any, that
+ * is an object. */
+static bool caveat_of(const cJSON *rel, const char **name, const cJSON **context) {
+    *name = "";
+    *context = NULL;
+    const cJSON *c = cJSON_GetObjectItemCaseSensitive(rel, "caveat");
+    if (!c) {
+        return true;
+    }
+    if (!cJSON_IsObject(c)) {
+        return false;
+    }
+    const cJSON *n = cJSON_GetObjectItemCaseSensitive(c, "name");
+    const cJSON *x = cJSON_GetObjectItemCaseSensitive(c, "context");
+    if (!cJSON_IsString(n) || !n->valuestring || !*n->valuestring || (x && !cJSON_IsObject(x))) {
+        return false;
+    }
+    *name = n->valuestring;
+    *context = x && x->child ? x : NULL;
+    return true;
+}
+
 /* Building requests. A NULL a required string gets is invalid_argument. */
 
 static bool add_str(cJSON *o, const char *k, const char *v) {
@@ -765,6 +844,40 @@ static bool add_expiration(cJSON *rel, int64_t us, tupl_error *err) {
     return cJSON_AddStringToObject(rel, "expiresAt", at) != NULL;
 }
 
+/* A context, the text of a JSON object, as o's "context": nothing for NULL
+ * or "". Anything but one object, whitespace aside, is invalid_argument. */
+static bool add_context(cJSON *o, const char *json, tupl_error *err) {
+    if (!json || !*json) {
+        return true;
+    }
+    pthread_mutex_lock(&parse_mu);
+    cJSON *v = cJSON_ParseWithOpts(json, NULL, true);
+    pthread_mutex_unlock(&parse_mu);
+    if (!cJSON_IsObject(v)) {
+        cJSON_Delete(v);
+        invalid(err, "a context must be the text of a JSON object");
+        return false;
+    }
+    if (!cJSON_AddItemToObject(o, "context", v)) {
+        cJSON_Delete(v);
+        return false;
+    }
+    return true;
+}
+
+/* caveat, when the relationship has one. */
+static bool add_caveat(cJSON *rel, tupl_caveat c, tupl_error *err) {
+    if (!c.name || !*c.name) {
+        if (c.context && *c.context) {
+            invalid(err, "a caveat's context needs the caveat's name");
+            return false;
+        }
+        return true;
+    }
+    cJSON *v = cJSON_AddObjectToObject(rel, "caveat");
+    return v && add_str(v, "name", c.name) && add_context(v, c.context, err);
+}
+
 static bool add_relationship(cJSON *arr, const tupl_relationship *r, const char *op, tupl_error *err) {
     cJSON *u = cJSON_CreateObject();
     if (!u || !cJSON_AddItemToArray(arr, u)) {
@@ -773,7 +886,7 @@ static bool add_relationship(cJSON *arr, const tupl_relationship *r, const char 
     }
     cJSON *rel = op ? cJSON_AddObjectToObject(u, "relationship") : u;
     return (!op || add_str(u, "op", op)) && rel && add_object(rel, "resource", r->resource) && add_str(rel, "relation", r->relation) &&
-           add_subject(rel, "subject", r->subject) && add_expiration(rel, r->expires_us, err);
+           add_subject(rel, "subject", r->subject) && add_expiration(rel, r->expires_us, err) && add_caveat(rel, r->caveat, err);
 }
 
 static bool add_filter(cJSON *parent, const char *k, const tupl_filter *f) {
@@ -848,7 +961,7 @@ static bool add_legacy(cJSON *o, tupl_legacy legacy, tupl_error *err) {
 
 static bool add_check(cJSON *o, const tupl_check_request *r, tupl_error *err) {
     return r && add_object(o, "resource", r->resource) && add_str(o, "permission", r->permission) &&
-           add_subject(o, "subject", r->subject) && add_legacy(o, r->legacy, err);
+           add_subject(o, "subject", r->subject) && add_legacy(o, r->legacy, err) && add_context(o, r->context, err);
 }
 
 /* A request that couldn't be built: a NULL where a value belongs, unless
@@ -1016,6 +1129,7 @@ static void rd_explanation(reader *r, const cJSON *o, tupl_explanation *e) {
     e->relationship = rd_str(r, o, "relationship");
     e->note = rd_str(r, o, "note");
     e->more = rd_count(r, o, "more");
+    e->conditional = rd_bool(r, o, "conditional");
     size_t n;
     const cJSON *cs = rd_array(r, o, "children", &n);
     tupl_explanation *kids = n ? arena_alloc(r->a, n * sizeof *kids) : NULL;
@@ -1081,6 +1195,23 @@ static void rd_relationship(reader *r, const cJSON *o, tupl_relationship *rel) {
     rel->subject = rd_subject(r, rd_message(r, o, "subject"));
     if (!expires_of(o, &rel->expires_us)) {
         r->bad = true;
+    }
+    const char *name;
+    const cJSON *context;
+    if (!caveat_of(o, &name, &context)) {
+        r->bad = true;
+        return;
+    }
+    rel->caveat.name = rd_copy(r, name);
+    rel->caveat.context = "";
+    if (context) {
+        char *text = context_text(context);
+        if (!text) {
+            r->a->no_memory = true;
+            return;
+        }
+        rel->caveat.context = rd_copy(r, text);
+        cJSON_free(text);
     }
 }
 
@@ -1173,6 +1304,19 @@ typedef struct owned_schema_result {
     tupl_schema_result root;
 } owned_schema_result;
 
+typedef struct owned_decision {
+    arena a;
+    tupl_decision root;
+} owned_decision;
+
+void tupl_decision_free(tupl_decision *d) {
+    if (d) {
+        owned_decision *o = (owned_decision *)(void *)((char *)d - offsetof(owned_decision, root));
+        arena_free(&o->a);
+        free(o);
+    }
+}
+
 void tupl_explanation_free(tupl_explanation *e) {
     if (e) {
         owned_explanation *o = (owned_explanation *)(void *)((char *)e - offsetof(owned_explanation, root));
@@ -1259,6 +1403,68 @@ tupl_code tupl_explain(tupl_client *z, const tupl_call *call, const tupl_check_r
         *explanation = NULL;
     }
     return check_call(z, call, req, true, allowed, explanation, err);
+}
+
+/* A check's answer: allowed as tupl_check reads it, conditional with the
+ * parameters the server names, and anything else denied. missingContext is
+ * read strictly whatever the answer, and kept only for a conditional one. */
+static void rd_decision(reader *r, const cJSON *m, tupl_decision *d) {
+    size_t n;
+    const cJSON *ms = rd_array(r, m, "missingContext", &n);
+    const char **missing = n ? arena_alloc(r->a, n * sizeof *missing) : NULL;
+    size_t i = 0;
+    const cJSON *v;
+    cJSON_ArrayForEach(v, ms) {
+        if (failed(r)) {
+            return;
+        }
+        if (!cJSON_IsString(v) || !v->valuestring) {
+            r->bad = true;
+            return;
+        }
+        missing[i++] = rd_copy(r, v->valuestring);
+    }
+    d->result = allowed_of(m) ? TUPL_ALLOWED : strcmp(text(m, "result"), "RESULT_CONDITIONAL") == 0 ? TUPL_CONDITIONAL : TUPL_DENIED;
+    if (d->result == TUPL_CONDITIONAL) {
+        d->missing = missing;
+        d->n_missing = i;
+    }
+}
+
+tupl_code tupl_decide(tupl_client *z, const tupl_call *call, const tupl_check_request *req, tupl_decision **decision,
+                      tupl_error *err) {
+    if (decision) {
+        *decision = NULL;
+    }
+    if (!z || !decision) {
+        return invalid(err, "NULL client or result");
+    }
+    ok(err);
+    cJSON *b = cJSON_CreateObject();
+    if (!b || !add_consistency(b, call, err) || !add_check(b, req, err) || !cJSON_AddBoolToObject(b, "explain", false)) {
+        cJSON_Delete(b);
+        return bad_request(err);
+    }
+    cJSON *m;
+    tupl_code code = call_json(z, call, READ, "PermissionsService/Check", b, &m, err);
+    cJSON_Delete(b);
+    if (code == TUPL_OK) {
+        owned_decision *o = calloc(1, sizeof *o);
+        if (!o) {
+            code = fail(err, TUPL_INTERNAL, NULL, NULL, "out of memory");
+        } else {
+            reader r = {&o->a, false};
+            rd_decision(&r, m, &o->root);
+            code = finish(&r, "decision", err);
+            if (code == TUPL_OK) {
+                *decision = &o->root;
+            } else {
+                tupl_decision_free(&o->root);
+            }
+        }
+        cJSON_Delete(m);
+    }
+    return code;
 }
 
 tupl_code tupl_check_all(tupl_client *z, const tupl_call *call, const tupl_check_request *reqs, size_t n, bool *allowed,
@@ -1507,8 +1713,10 @@ struct tupl_iter {
     bool repeated; /* the server sent back its cursor: an error to give after the page's items */
     bool done;
     tupl_code broken; /* set when the request couldn't be built */
+    tupl_error why;   /* and why, when it was invalid_argument with a reason of its own */
     char *item;
-    tupl_relationship rel; /* the current item of a read, pointing into page */
+    char *context;         /* the current read item's caveat context, from cJSON's allocator */
+    tupl_relationship rel; /* the current item of a read, pointing into page and context */
     tupl_subject sub;      /* the current item of a subject lookup */
 };
 
@@ -1550,7 +1758,7 @@ tupl_iter *tupl_lookup(tupl_client *z, const tupl_call *call, const tupl_lookup_
     tupl_iter *it = iter_new(z, call, "PermissionsService/LookupResources", IDS);
     if (it && !it->broken &&
         !(r && add_str(it->body, "resourceType", r->resource_type) && add_str(it->body, "permission", r->permission) &&
-          add_subject(it->body, "subject", r->subject))) {
+          add_subject(it->body, "subject", r->subject) && add_context(it->body, r->context, &it->why))) {
         it->broken = TUPL_INVALID_ARGUMENT;
     }
     return it;
@@ -1560,7 +1768,8 @@ tupl_iter *tupl_lookup_subjects(tupl_client *z, const tupl_call *call, const tup
     tupl_iter *it = iter_new(z, call, "PermissionsService/LookupSubjects", SUBJECTS);
     if (it && !it->broken &&
         !(r && add_object(it->body, "resource", r->resource) && add_str(it->body, "permission", r->permission) &&
-          add_str(it->body, "subjectType", r->subject_type) && (it->subject_type = strdup(r->subject_type)))) {
+          add_str(it->body, "subjectType", r->subject_type) && add_context(it->body, r->context, &it->why) &&
+          (it->subject_type = strdup(r->subject_type)))) {
         it->broken = TUPL_INVALID_ARGUMENT;
     }
     return it;
@@ -1576,15 +1785,22 @@ static char *subject_text(const cJSON *s) {
     return out;
 }
 
-/* An item's text, and for a read its struct. A read's expiration is read
- * before, since a bad one ends the read. */
-static char *item_text(tupl_iter *it, const cJSON *v, int64_t expires_us) {
+/* An item's text, and for a read its struct. A read's expiration and
+ * caveat are read before, since a bad one ends the read. */
+static char *item_text(tupl_iter *it, const cJSON *v, int64_t expires_us, const char *caveat, const cJSON *context) {
     switch (it->kind) {
     case RELATIONSHIPS: {
         const cJSON *res = cJSON_GetObjectItemCaseSensitive(v, "resource");
         const cJSON *s = cJSON_GetObjectItemCaseSensitive(v, "subject");
-        it->rel = (tupl_relationship){
-            {text(res, "type"), text(res, "id")}, text(v, "relation"), {text(s, "type"), text(s, "id"), text(s, "relation")}, expires_us};
+        if (context && !(it->context = context_text(context))) {
+            return NULL;
+        }
+        const char *ctx = it->context ? it->context : "";
+        it->rel = (tupl_relationship){{text(res, "type"), text(res, "id")},
+                                      text(v, "relation"),
+                                      {text(s, "type"), text(s, "id"), text(s, "relation")},
+                                      expires_us,
+                                      {caveat, ctx}};
         char *sub = subject_text(s);
         if (!sub) {
             return NULL;
@@ -1593,11 +1809,13 @@ static char *item_text(tupl_iter *it, const cJSON *v, int64_t expires_us) {
         if (expires_us) {
             tupl__format_time(expires_us, at);
         }
-        size_t n = strlen(text(res, "type")) + strlen(text(res, "id")) + strlen(text(v, "relation")) + strlen(sub) + strlen(at) + 18;
+        size_t n = strlen(text(res, "type")) + strlen(text(res, "id")) + strlen(text(v, "relation")) + strlen(sub) + strlen(caveat) +
+                   strlen(ctx) + strlen(at) + 21;
         char *out = malloc(n);
         if (out) {
-            snprintf(out, n, "%s:%s#%s@%s%s%s%s", text(res, "type"), text(res, "id"), text(v, "relation"), sub,
-                     expires_us ? "[expiration:" : "", at, expires_us ? "]" : "");
+            snprintf(out, n, "%s:%s#%s@%s%s%s%s%s%s%s%s%s", text(res, "type"), text(res, "id"), text(v, "relation"), sub,
+                     *caveat ? "[" : "", caveat, *ctx ? ":" : "", ctx, *caveat ? "]" : "", expires_us ? "[expiration:" : "", at,
+                     expires_us ? "]" : "");
         }
         free(sub);
         return out;
@@ -1632,10 +1850,18 @@ tupl_code tupl_next(tupl_iter *it, const char **item, tupl_error *err) {
     }
     free(it->item);
     it->item = NULL;
+    cJSON_free(it->context);
+    it->context = NULL;
     if (it->broken) {
         tupl_code c = it->broken;
         it->broken = TUPL_OK;
         it->done = true;
+        if (c == TUPL_INVALID_ARGUMENT && it->why.code == TUPL_INVALID_ARGUMENT) {
+            if (err) {
+                *err = it->why;
+            }
+            return c;
+        }
         return c == TUPL_INVALID_ARGUMENT ? bad_request(err) : fail(err, c, NULL, NULL, "out of memory");
     }
     ok(err);
@@ -1644,15 +1870,22 @@ tupl_code tupl_next(tupl_iter *it, const char **item, tupl_error *err) {
             const cJSON *v = it->at;
             it->at = v->next;
             int64_t expires_us = 0;
+            const char *caveat = "";
+            const cJSON *context = NULL;
+            const char *bad = NULL;
             if (it->kind == RELATIONSHIPS && !expires_of(v, &expires_us)) {
+                bad = "the server sent an expiresAt that isn't an RFC 3339 time after 1970, exact to the microsecond";
+            } else if (it->kind == RELATIONSHIPS && !caveat_of(v, &caveat, &context)) {
+                bad = "the server sent a caveat that isn't an object with a name, and a context that is an object";
+            }
+            if (bad) {
                 /* The items before it were good; the read ends here. */
                 it->at = NULL;
                 it->done = true;
                 it->repeated = false;
-                return fail(err, TUPL_INTERNAL, NULL, NULL,
-                            "the server sent an expiresAt that isn't an RFC 3339 time after 1970, exact to the microsecond");
+                return fail(err, TUPL_INTERNAL, NULL, NULL, "%s", bad);
             }
-            it->item = item_text(it, v, expires_us);
+            it->item = item_text(it, v, expires_us, caveat, context);
             if (!it->item) {
                 it->done = true;
                 return fail(err, TUPL_INTERNAL, NULL, NULL, "out of memory");
@@ -1734,5 +1967,6 @@ void tupl_iter_free(tupl_iter *it) {
     free(it->token);
     free(it->subject_type);
     free(it->item);
+    cJSON_free(it->context);
     free(it);
 }

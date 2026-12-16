@@ -8,9 +8,13 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -77,6 +81,22 @@ final class Wire {
         return "RESULT_HAS_PERMISSION".equals(text(m, "result"));
     }
 
+    /**
+     * A check's answer: allowed only as {@link #allowed} says, conditional only for RESULT_CONDITIONAL, with the
+     * parameters it names as missing, and anything else denied.
+     */
+    static Decision decision(JsonNode m) {
+        if (allowed(m)) {
+            return new Decision(Result.ALLOWED, List.of());
+        }
+        if ("RESULT_CONDITIONAL".equals(text(m, "result"))) {
+            List<String> missing = new ArrayList<>();
+            list(m, "missingContext").forEach(v -> missing.add(v.isString() ? v.stringValue() : ""));
+            return new Decision(Result.CONDITIONAL, missing);
+        }
+        return new Decision(Result.DENIED, List.of());
+    }
+
     static String text(JsonNode m, String k) {
         JsonNode v = m == null ? null : m.get(k);
         return v != null && v.isString() ? v.stringValue() : "";
@@ -119,7 +139,7 @@ final class Wire {
         return o;
     }
 
-    /** A relationship on the wire, with expiresAt only when it expires. */
+    /** A relationship on the wire, with expiresAt only when it expires, and caveat only when it has one. */
     static ObjectNode relationship(Relationship r) {
         ObjectNode o = obj();
         o.set("resource", object(r.resource()));
@@ -128,7 +148,70 @@ final class Wire {
         if (r.expiresAt() != null) {
             o.put("expiresAt", expiration(r));
         }
+        if (r.caveat() != null) {
+            ObjectNode c = obj().put("name", r.caveat().name());
+            context(c, r.caveat().context());
+            o.set("caveat", c);
+        }
         return o;
+    }
+
+    /** Sets {@code context} on {@code o}, as a JSON object, only when it sets something. */
+    static void context(ObjectNode o, Map<String, Object> context) {
+        if (!context.isEmpty()) {
+            o.set("context", JSON.valueToTree(context));
+        }
+    }
+
+    /**
+     * {@code m} as a caveat context: what JSON makes of it, as plain values (String, Boolean, Number, null, List, Map),
+     * unmodifiable, with the keys of every object sorted. Null is empty. A value JSON can't hold is invalid_argument.
+     */
+    static Map<String, Object> context(Map<String, ?> m, String what) {
+        if (m == null) {
+            return Map.of();
+        }
+        JsonNode v;
+        try {
+            v = JSON.valueToTree(m);
+        } catch (JacksonException e) {
+            throw TuplException.invalid(what + " isn't JSON: " + e.getOriginalMessage());
+        }
+        return contextOf(v);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> contextOf(JsonNode v) {
+        return (Map<String, Object>) plain(v);
+    }
+
+    private static Object plain(JsonNode v) {
+        if (v.isObject()) {
+            Map<String, Object> m = new TreeMap<>();
+            v.properties().forEach(e -> m.put(e.getKey(), plain(e.getValue())));
+            return Collections.unmodifiableMap(m);
+        }
+        if (v.isArray()) {
+            List<Object> l = new ArrayList<>();
+            v.forEach(x -> l.add(plain(x)));
+            return Collections.unmodifiableList(l);
+        }
+        if (v.isNull()) {
+            return null;
+        }
+        if (v.isBoolean()) {
+            return v.booleanValue();
+        }
+        if (v.isNumber()) {
+            return v.numberValue();
+        }
+        // A string, or what JSON writes as one, such as bytes in base64.
+        return v.asString();
+    }
+
+    /** A context as compact JSON, keys in the order it keeps them: sorted. */
+    static String compact(Map<String, Object> context) {
+        return JSON.writeValueAsString(context);
     }
 
     /** 9999-12-31T23:59:59.999999Z, the last time RFC 3339 can write to the microsecond. */
@@ -248,6 +331,7 @@ final class Wire {
         o.set("subject", subject(r.subject()));
         o.put("explain", explain);
         legacy(o, r);
+        context(o, r.context());
         return o;
     }
 
@@ -268,6 +352,7 @@ final class Wire {
             it.put("permission", r.permission());
             it.set("subject", subject(r.subject()));
             legacy(it, r);
+            context(it, r.context());
             items.add(it);
         }
         return o;
@@ -331,11 +416,26 @@ final class Wire {
         return new Subject(text(v, "type"), text(v, "id"), text(v, "relation"));
     }
 
-    /** A relationship from a reply; a missing or null expiresAt is none. */
+    /** A relationship from a reply; a missing or null expiresAt or caveat is none. */
     static Relationship relationshipIn(JsonNode v) {
         JsonNode at = v.get("expiresAt");
         Instant expiresAt = at == null || at.isNull() ? null : expirationIn(at);
-        return new Relationship(objectIn(v.get("resource")), text(v, "relation"), subjectIn(v.get("subject")), expiresAt);
+        JsonNode c = v.get("caveat");
+        Caveat caveat = c == null || c.isNull() ? null : caveatIn(c);
+        return new Relationship(objectIn(v.get("resource")), text(v, "relation"), subjectIn(v.get("subject")), expiresAt, caveat);
+    }
+
+    /**
+     * A reply's caveat: an object with a name, and a context that is an object, or missing or null for none. Anything
+     * else is an error, never a relationship that silently has no condition.
+     */
+    static Caveat caveatIn(JsonNode c) {
+        JsonNode name = c.isObject() ? c.get("name") : null;
+        JsonNode context = c.isObject() ? c.get("context") : null;
+        if (name == null || !name.isString() || name.stringValue().isEmpty() || (context != null && !context.isNull() && !context.isObject())) {
+            throw new TuplException(Code.INTERNAL, "the server sent caveat " + c + ", not a caveat's name and a context that is an object");
+        }
+        return new Caveat(name.stringValue(), context == null || context.isNull() ? null : contextOf(context));
     }
 
     static Filter filterIn(JsonNode v) {
@@ -352,7 +452,13 @@ final class Wire {
         JsonNode o = v.get("object");
         return new Explanation(text(v, "kind"), v.has("allowed") && v.get("allowed").booleanValue(),
                 o != null && o.isObject() ? objectIn(o) : null, text(v, "relation"), text(v, "expr"), text(v, "relationship"),
-                text(v, "note"), children, integer(v, "more"));
+                text(v, "note"), children, integer(v, "more"), flag(v, "conditional"));
+    }
+
+    /** A boolean field; missing, or anything but a boolean, is false. */
+    static boolean flag(JsonNode m, String k) {
+        JsonNode v = m == null ? null : m.get(k);
+        return v != null && v.isBoolean() && v.booleanValue();
     }
 
     static Tree treeIn(JsonNode v) {

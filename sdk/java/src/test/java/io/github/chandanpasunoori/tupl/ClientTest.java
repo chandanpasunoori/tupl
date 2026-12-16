@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -56,12 +57,14 @@ class ClientTest {
             try (Fake f = new Fake((n, r) -> Reply.json(200, r.path().endsWith("/BulkCheck") ? "{\"results\":[" + item + "," + item + "]}" : item));
                     Client z = client(f.url)) {
                 assertFalse(z.check(ALICE_EDITS), "check with " + result);
+                assertNotEquals(Result.ALLOWED, z.decide(ALICE_EDITS).result(), "decide with " + result);
                 assertFalse(z.explain(ALICE_EDITS).allowed(), "explain with " + result);
                 assertEquals(List.of(false, false), z.checkAll(List.of(ALICE_EDITS, ALICE_EDITS)), "checkAll with " + result);
             }
         }
         try (Fake f = new Fake((n, r) -> Reply.json(200, "{\"result\":\"RESULT_HAS_PERMISSION\"}")); Client z = client(f.url)) {
             assertTrue(z.check(ALICE_EDITS));
+            assertEquals(Result.ALLOWED, z.decide(ALICE_EDITS).result());
         }
     }
 
@@ -412,6 +415,13 @@ class ClientTest {
                     allowed = false;
                 }
                 assertFalse(allowed, row.get("name").stringValue());
+                Result decided;
+                try {
+                    decided = z.decide(ALICE_EDITS).result();
+                } catch (TuplException e) {
+                    decided = Result.DENIED;
+                }
+                assertNotEquals(Result.ALLOWED, decided, "decide with " + row.get("name").stringValue());
             }
         }
     }
@@ -713,5 +723,243 @@ class ClientTest {
                 assertEquals(Code.INTERNAL, fails(() -> z.writeSchema("definition user {}", SchemaOptions.NONE)).code(), "schema " + bad);
             }
         }
+    }
+
+    /** A context with its keys out of order at two levels, and a null, a list and a boolean among its values. */
+    static Map<String, Object> unsorted() {
+        Map<String, Object> inner = new LinkedHashMap<>();
+        inner.put("z", true);
+        inner.put("b", null);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("user_ip", "10.1.2.3");
+        m.put("cidrs", List.of("10.0.0.0/8", "192.168.0.0/16"));
+        m.put("a", inner);
+        return m;
+    }
+
+    /** unsorted() as compact JSON, its keys sorted. */
+    static final String SORTED = "{\"a\":{\"b\":null,\"z\":true},\"cidrs\":[\"10.0.0.0/8\",\"192.168.0.0/16\"],\"user_ip\":\"10.1.2.3\"}";
+
+    /** REL as a reply carries it, with these fields after its subject. */
+    static String relWith(String fields) {
+        return "{\"resource\":{\"type\":\"document\",\"id\":\"x\"},\"relation\":\"owner\",\"subject\":{\"type\":\"user\",\"id\":\"a\"}" + fields + "}";
+    }
+
+    /**
+     * A caveat goes out as its name, with its context, keys sorted, only when the context sets something; a
+     * relationship without one sends no caveat. Dropped, a relation that lists both forms would grant without the
+     * condition.
+     */
+    @Test
+    void caveatsAreSentOnlyWhenSet() throws Exception {
+        try (Fake f = new Fake((n, r) -> ok()); Client z = client(f.url)) {
+            z.grant(REL, REL.caveated("on_net"), REL.caveated("on_net", unsorted()));
+            z.write(create(REL.caveated("on_net", Map.of()).until(micros(4_102_444_800_000_000L))),
+                    touch(REL.until(micros(4_102_444_800_000_000L)).caveated("on_net", Map.of("cidr", "10.0.0.0/8"))));
+            List<String> sent = new ArrayList<>();
+            for (Support.Got g : f.got) {
+                for (JsonNode u : Support.JSON.readTree(g.body()).get("updates")) {
+                    sent.add(u.get("op").stringValue() + " " + u.get("relationship"));
+                }
+            }
+            String rel = relWith("");
+            rel = rel.substring(0, rel.length() - 1);
+            assertEquals(List.of(
+                    "OP_TOUCH " + rel + "}",
+                    "OP_TOUCH " + rel + ",\"caveat\":{\"name\":\"on_net\"}}",
+                    "OP_TOUCH " + rel + ",\"caveat\":{\"name\":\"on_net\",\"context\":" + SORTED + "}}",
+                    "OP_CREATE " + rel + ",\"expiresAt\":\"2100-01-01T00:00:00Z\",\"caveat\":{\"name\":\"on_net\"}}",
+                    "OP_TOUCH " + rel + ",\"expiresAt\":\"2100-01-01T00:00:00Z\",\"caveat\":{\"name\":\"on_net\",\"context\":{\"cidr\":\"10.0.0.0/8\"}}}"), sent);
+        }
+    }
+
+    static String sentContext(JsonNode b) {
+        return b.has("context") ? b.get("context").toString() : "unset";
+    }
+
+    /**
+     * A context goes out on a check, a decide, an explain, each item of a bulk check and both lookups, keys sorted, only
+     * when it sets something. with and comparedWith keep each other's part, and change nothing they are called on.
+     */
+    @Test
+    void contextsAreSentOnlyWhenSet() throws Exception {
+        try (Fake f = new Fake((n, r) -> Reply.json(200, r.path().endsWith("/BulkCheck") ? "{\"results\":[{},{},{}]}" : "{}")); Client z = client(f.url)) {
+            Map<String, Object> ip = Map.of("user_ip", "10.1.2.3");
+            z.check(ALICE_EDITS.with(unsorted()));
+            z.decide(ALICE_EDITS.with(ip));
+            z.explain(ALICE_EDITS.with(unsorted()));
+            z.check(ALICE_EDITS.with(Map.of()));
+            z.decide(ALICE_EDITS);
+            z.checkAll(List.of(ALICE_EDITS.with(unsorted()), ALICE_EDITS, ALICE_EDITS.with(ip).comparedWith(true)));
+            LookupRequest l = user("alice").can("view").all("document");
+            z.lookup(l.with(unsorted())).toList();
+            z.lookup(l).toList();
+            SubjectsRequest s = subjects("user").can("view").on("document", "readme");
+            z.lookupSubjects(s.with(unsorted())).toList();
+            z.lookupSubjects(s.with(Map.of())).toList();
+            List<String> sent = new ArrayList<>();
+            for (Support.Got g : f.got) {
+                JsonNode b = Support.JSON.readTree(g.body());
+                String method = g.path().substring(g.path().lastIndexOf('/') + 1);
+                if (method.equals("BulkCheck")) {
+                    b.get("items").forEach(it -> sent.add(method + " " + sentContext(it) + " " + legacy(it)));
+                } else {
+                    sent.add(method + " " + sentContext(b));
+                }
+            }
+            assertEquals(List.of("Check " + SORTED, "Check {\"user_ip\":\"10.1.2.3\"}", "Check " + SORTED, "Check unset", "Check unset",
+                    "BulkCheck " + SORTED + " unset", "BulkCheck unset unset", "BulkCheck {\"user_ip\":\"10.1.2.3\"} true",
+                    "LookupResources " + SORTED, "LookupResources unset", "LookupSubjects " + SORTED, "LookupSubjects unset"), sent);
+            assertEquals(Boolean.FALSE, ALICE_EDITS.comparedWith(false).with(ip).legacyAllowed(), "with dropped the legacy decision");
+            assertEquals(Map.of(), ALICE_EDITS.context(), "with changed the check it was called on");
+            assertEquals(Map.of(), l.context(), "with changed the lookup it was called on");
+        }
+    }
+
+    /**
+     * A context is kept as JSON makes it, its keys sorted at every level, unmodifiable, and a copy: changing the map it
+     * was made from changes nothing.
+     */
+    @Test
+    void contextsAreKeptSortedAndUnmodifiable() {
+        Map<String, Object> m = unsorted();
+        m.put("ips", new String[] {"10.1.2.3", "10.1.2.4"});
+        CheckRequest c = ALICE_EDITS.with(m);
+        m.put("late", "x");
+        assertEquals(List.of("a", "cidrs", "ips", "user_ip"), List.copyOf(c.context().keySet()));
+        assertEquals(List.of("b", "z"), List.copyOf(((Map<?, ?>) c.context().get("a")).keySet()));
+        assertEquals(List.of("10.1.2.3", "10.1.2.4"), c.context().get("ips"));
+        assertThrows(UnsupportedOperationException.class, () -> c.context().put("x", "y"));
+        assertThrows(UnsupportedOperationException.class, () -> REL.caveated("on_net", unsorted()).caveat().context().clear());
+        assertEquals(new Caveat("on_net", unsorted()), REL.caveated("on_net", unsorted()).caveat());
+    }
+
+    /** A value Jackson can't write: its accessor throws. */
+    record Unwritable(String value) {
+        @Override
+        public String value() {
+            throw new IllegalStateException("unwritable");
+        }
+    }
+
+    /** A context JSON can't hold, a null one, and a caveat without a name are invalid_argument, before anything is sent. */
+    @Test
+    void badCaveatsAndContextsAreRefused() {
+        Map<String, Object> nullKey = new java.util.HashMap<>();
+        nullKey.put(null, "x");
+        LookupRequest l = user("alice").can("view").all("document");
+        SubjectsRequest s = subjects("user").can("view").on("document", "readme");
+        for (Map<String, Object> bad : List.of(nullKey, Map.<String, Object>of("user_ip", new Unwritable("10.1.2.3")))) {
+            for (Runnable call : List.<Runnable>of(() -> ALICE_EDITS.with(bad), () -> l.with(bad), () -> s.with(bad), () -> REL.caveated("on_net", bad),
+                    () -> new Caveat("on_net", bad))) {
+                assertEquals(List.of(Code.INVALID_ARGUMENT, "invalid"), List.of(fails(call).code(), fails(call).reason()), bad.toString());
+            }
+        }
+        for (Runnable call : List.<Runnable>of(() -> ALICE_EDITS.with(null), () -> l.with(null), () -> s.with(null), () -> REL.caveated(null),
+                () -> REL.caveated(null, Map.of()), () -> REL.caveated("on_net", null), () -> REL.caveated(""), () -> new Caveat("", Map.of("a", "b")))) {
+            assertEquals(Code.INVALID_ARGUMENT, fails(call).code());
+        }
+    }
+
+    /**
+     * A reply's caveat reads back with its context, keys sorted, in reads and orphan samples, and prints before the
+     * expiration. A missing or null caveat is none; a missing, null or empty context is none.
+     */
+    @Test
+    void caveatsAreReadBack() throws Exception {
+        String unsortedJson = "{\"user_ip\":\"10.1.2.3\",\"cidrs\":[\"10.0.0.0/8\",\"192.168.0.0/16\"],\"a\":{\"z\":true,\"b\":null}}";
+        List<String> rels = List.of(
+                relWith(",\"caveat\":{\"name\":\"on_net\",\"context\":" + unsortedJson + "}"),
+                relWith(",\"caveat\":{\"name\":\"on_net\"}"),
+                relWith(",\"caveat\":{\"name\":\"on_net\",\"context\":null}"),
+                relWith(",\"caveat\":{\"name\":\"on_net\",\"context\":{}}"),
+                relWith(",\"caveat\":{\"context\":{\"cidr\":\"10.0.0.0/8\"},\"name\":\"on_net\"},\"expiresAt\":\"2100-01-01T00:00:00Z\""),
+                relWith(",\"caveat\":null"),
+                relWith(""));
+        String base = "document:x#owner@user:a";
+        List<String> want = List.of(base + "[on_net:" + SORTED + "]", base + "[on_net]", base + "[on_net]", base + "[on_net]",
+                base + "[on_net:{\"cidr\":\"10.0.0.0/8\"}][expiration:2100-01-01T00:00:00Z]", base, base);
+        try (Fake f = serving(rels); Client z = client(f.url)) {
+            List<Relationship> read = z.read(match("document", "", "")).toList();
+            assertEquals(want, read.stream().map(Relationship::toString).toList(), "read");
+            assertEquals(REL.caveated("on_net", unsorted()), read.getFirst());
+            assertEquals(new Caveat("on_net", Map.of()), read.get(1).caveat());
+            assertEquals(REL.caveated("on_net", Map.of("cidr", "10.0.0.0/8")).until(micros(4_102_444_800_000_000L)), read.get(4));
+            assertNull(read.get(5).caveat());
+            assertNull(read.getLast().caveat());
+            List<Relationship> sample = z.writeSchema("definition user {}", SchemaOptions.NONE).orphans().getFirst().sample();
+            assertEquals(want, sample.stream().map(Relationship::toString).toList(), "orphan sample");
+        }
+    }
+
+    /** A caveat that isn't a name and an object for a context is an error, never a relationship that silently has no condition. */
+    @Test
+    void malformedCaveatsAreErrors() throws Exception {
+        for (String bad : List.of("\"on_net\"", "true", "[]", "{}", "{\"name\":\"\"}", "{\"name\":5}", "{\"name\":null}", "{\"context\":{\"a\":\"b\"}}",
+                "{\"name\":\"on_net\",\"context\":\"{}\"}", "{\"name\":\"on_net\",\"context\":[]}", "{\"name\":\"on_net\",\"context\":1}")) {
+            try (Fake f = serving(List.of(relWith(""), relWith(",\"caveat\":" + bad))); Client z = client(f.url)) {
+                assertEquals(Code.INTERNAL, fails(() -> z.read(match("document", "", "")).toList()).code(), "read " + bad);
+                assertEquals(Code.INTERNAL, fails(() -> z.writeSchema("definition user {}", SchemaOptions.NONE)).code(), "schema " + bad);
+            }
+        }
+    }
+
+    /** Each node of an explanation as "kind relation conditional", depth first. */
+    static void walk(Explanation e, List<String> out) {
+        out.add(e.kind() + " " + e.relation() + " " + e.conditional());
+        e.children().forEach(c -> walk(c, out));
+    }
+
+    /**
+     * An explanation's conditional reads on every node, nested ones included; missing is false. The constructor
+     * without it makes a node that isn't conditional.
+     */
+    @Test
+    void explanationsMarkWhatIsConditional() throws Exception {
+        String tree = "{\"kind\":\"permission\",\"relation\":\"view\",\"conditional\":true,\"children\":["
+                + "{\"kind\":\"relation\",\"relation\":\"owner\"},"
+                + "{\"kind\":\"relation\",\"relation\":\"viewer\",\"conditional\":true,\"children\":["
+                + "{\"kind\":\"relationship\",\"relation\":\"viewer\",\"conditional\":true,\"note\":\"missing user_ip\"},"
+                + "{\"kind\":\"relationship\",\"relation\":\"viewer\",\"conditional\":false}]}]}";
+        try (Fake f = new Fake((n, r) -> Reply.json(200, "{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[\"user_ip\"],\"explanation\":" + tree + "}"));
+                Client z = client(f.url)) {
+            Explained e = z.explain(ALICE_EDITS);
+            assertFalse(e.allowed());
+            List<String> nodes = new ArrayList<>();
+            walk(e.explanation(), nodes);
+            assertEquals(List.of("permission view true", "relation owner false", "relation viewer true", "relationship viewer true",
+                    "relationship viewer false"), nodes);
+        }
+        assertFalse(new Explanation("nil", false, null, "", "", "", "", List.of(), 0).conditional());
+    }
+
+    /**
+     * decide tells allowed, denied and conditional apart, with the parameters a conditional answer lacks, none when the
+     * reply names none. check, explain and checkAll count a conditional answer as not allowed. Only RESULT_CONDITIONAL
+     * by name is conditional, and missingContext counts only there.
+     */
+    @Test
+    void conditionalAnswers() throws Exception {
+        Map<String, Decision> replies = new LinkedHashMap<>();
+        replies.put("{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[\"cidr\",\"user_ip\"]}", new Decision(Result.CONDITIONAL, List.of("cidr", "user_ip")));
+        replies.put("{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[\"user_ip\"],\"allowed\":true}", new Decision(Result.CONDITIONAL, List.of("user_ip")));
+        replies.put("{\"result\":\"RESULT_CONDITIONAL\"}", new Decision(Result.CONDITIONAL, List.of()));
+        replies.put("{\"result\":\"RESULT_HAS_PERMISSION\",\"missingContext\":[\"user_ip\"]}", new Decision(Result.ALLOWED, List.of()));
+        replies.put("{\"result\":\"RESULT_NO_PERMISSION\",\"missingContext\":[\"user_ip\"]}", new Decision(Result.DENIED, List.of()));
+        replies.put("{\"result\":3,\"missingContext\":[\"user_ip\"]}", new Decision(Result.DENIED, List.of()));
+        replies.put("{\"result\":\"RESULT_UNSPECIFIED\"}", new Decision(Result.DENIED, List.of()));
+        replies.put("{\"missingContext\":[\"user_ip\"]}", new Decision(Result.DENIED, List.of()));
+        replies.forEach((body, want) -> {
+            boolean allowed = want.result() == Result.ALLOWED;
+            try (Fake f = new Fake((n, r) -> Reply.json(200, r.path().endsWith("/BulkCheck") ? "{\"results\":[" + body + "," + body + "]}" : body));
+                    Client z = client(f.url)) {
+                assertEquals(want, z.decide(ALICE_EDITS), "decide with " + body);
+                assertEquals(allowed, z.check(ALICE_EDITS), "check with " + body);
+                assertEquals(allowed, z.explain(ALICE_EDITS).allowed(), "explain with " + body);
+                assertEquals(List.of(allowed, allowed), z.checkAll(List.of(ALICE_EDITS, ALICE_EDITS)), "checkAll with " + body);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
     }
 }

@@ -68,6 +68,11 @@ type Step struct {
 	Want json.RawMessage `json:"want"`
 	// LegacyAllowed is another system's decision, sent with a check.
 	LegacyAllowed *bool `json:"legacy_allowed"`
+	// Context gives caveats' parameters to a check or a lookup.
+	Context map[string]any `json:"context"`
+	// Missing, on a check whose want is "conditional", is the caveat
+	// parameters the answer must name as lacking.
+	Missing []string `json:"missing"`
 
 	Resource      string   `json:"resource"`
 	Permission    string   `json:"permission"`
@@ -92,10 +97,11 @@ type Step struct {
 
 // Check is one item of a check_all step.
 type Check struct {
-	Resource      string `json:"resource"`
-	Permission    string `json:"permission"`
-	Subject       string `json:"subject"`
-	LegacyAllowed *bool  `json:"legacy_allowed"`
+	Resource      string         `json:"resource"`
+	Permission    string         `json:"permission"`
+	Subject       string         `json:"subject"`
+	LegacyAllowed *bool          `json:"legacy_allowed"`
+	Context       map[string]any `json:"context"`
 }
 
 // Filter is a relationship filter.
@@ -177,6 +183,12 @@ func validate(c Case) error {
 			return fmt.Errorf("step %d (compared): give want, the counts by outcome, and no error", i)
 		case s.LegacyAllowed != nil && s.Op != "check":
 			return fmt.Errorf("step %d (%s): legacy_allowed goes on a check, or on the checks of a check_all", i, s.Op)
+		case s.Context != nil && s.Op != "check" && s.Op != "lookup" && s.Op != "lookup_subjects":
+			return fmt.Errorf("step %d (%s): context goes on a check, a lookup or a lookup_subjects, or on the checks of a check_all", i, s.Op)
+		case s.Missing != nil && (s.Op != "check" || string(s.Want) != `"conditional"`):
+			return fmt.Errorf("step %d (%s): missing goes on a check whose want is \"conditional\"", i, s.Op)
+		case s.Op == "check" && s.Want != nil && string(s.Want) != "true" && string(s.Want) != "false" && string(s.Want) != `"conditional"`:
+			return fmt.Errorf("step %d (check): want is true, false or \"conditional\"", i)
 		case reads[s.Op] && s.Want == nil && s.Error == "":
 			return fmt.Errorf("step %d (%s): it checks nothing; give want or error", i, s.Op)
 		case s.Save != "" && !tokenOps[s.Op]:
@@ -372,12 +384,23 @@ func (r *run) consistency(s string) (tupl.Consistency, error) {
 func (r *run) call(ctx context.Context, api tupl.API, s Step) (any, tupl.Token, error) {
 	switch s.Op {
 	case "check":
-		c, err := checkOf(Check{s.Resource, s.Permission, s.Subject, s.LegacyAllowed})
+		c, err := checkOf(Check{s.Resource, s.Permission, s.Subject, s.LegacyAllowed, s.Context})
 		if err != nil {
 			return nil, "", err
 		}
-		ok, err := api.Check(ctx, c)
-		return ok, "", err
+		// Decide, so that false is a denial and a conditional answer is
+		// "conditional", with what it lacks.
+		d, err := api.Decide(ctx, c)
+		if err != nil {
+			return nil, "", err
+		}
+		if d.Result == tupl.Conditional {
+			if s.Missing != nil && !slices.Equal(d.Missing, s.Missing) {
+				return nil, "", fmt.Errorf("conditional, lacking %v; want it to lack %v", d.Missing, s.Missing)
+			}
+			return "conditional", "", nil
+		}
+		return d.Result == tupl.Allowed, "", nil
 	case "check_all":
 		var cs []tupl.CheckRequest
 		for _, x := range s.Checks {
@@ -464,14 +487,14 @@ func (r *run) call(ctx context.Context, api tupl.API, s Step) (any, tupl.Token, 
 		if err != nil {
 			return nil, "", err
 		}
-		l := tupl.Subject(sub).Can(s.Permission).All(s.ResourceType)
+		l := tupl.Subject(sub).Can(s.Permission).All(s.ResourceType).With(s.Context)
 		return collect(api.Lookup(ctx, l), func(id string) string { return id })
 	case "lookup_subjects":
 		res, err := tuple.ParseObject(s.Resource)
 		if err != nil {
 			return nil, "", err
 		}
-		l := tupl.Subjects(s.SubjectType).Can(s.Permission).On(res.Type, res.ID)
+		l := tupl.Subjects(s.SubjectType).Can(s.Permission).On(res.Type, res.ID).With(s.Context)
 		return collect(api.LookupSubjects(ctx, l), tupl.Subject.String)
 	case "expand":
 		res, err := tuple.ParseObject(s.Resource)
@@ -538,7 +561,7 @@ func checkOf(c Check) (tupl.CheckRequest, error) {
 	if err != nil {
 		return tupl.CheckRequest{}, err
 	}
-	req := tupl.Subject(sub).Can(c.Permission).On(res.Type, res.ID)
+	req := tupl.Subject(sub).Can(c.Permission).On(res.Type, res.ID).With(c.Context)
 	if c.LegacyAllowed != nil {
 		req = req.ComparedWith(*c.LegacyAllowed)
 	}

@@ -2,7 +2,7 @@
  * reads a message, through a transport that answers with the input.
  *
  * Input: a status byte, a Content-Type byte, an op byte, a flags byte, then
- * the body. */
+ * the body. The requests carry caveats' contexts, and the write a caveat. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,16 +69,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         abort();
     }
     tupl__set_transport(z, transport, &in);
-    tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE};
+    const char *context = "{\"user_ip\":\"10.1.2.3\"}";
+    tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE, context};
     tupl_check_request reqs[3] = {req, req, req};
-    tupl_relationship rel = {{"document", "readme"}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION};
+    tupl_relationship rel = {{"document", "readme"}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION, {"on_net", "{\"cidr\":\"10.0.0.0/8\"}"}};
     bool allowed[3];
     tupl_token tok;
     char *text = NULL;
     tupl_explanation *e = NULL;
     tupl_tree *tree = NULL;
     tupl_schema_result *res = NULL;
-    switch (data[2] % 10) {
+    tupl_decision *d = NULL;
+    switch (data[2] % 11) {
     case 0:
         tupl_check(z, NULL, &req, allowed, &err);
         break;
@@ -106,20 +108,24 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         break;
     }
     case 8: {
-        tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}};
+        tupl_lookup_request lr = {"document", "view", {"user", "alice", NULL}, context};
         drain(tupl_lookup(z, NULL, &lr));
         break;
     }
     case 9: {
-        tupl_subjects_request sr = {{"document", "readme"}, "view", "user"};
+        tupl_subjects_request sr = {{"document", "readme"}, "view", "user", context};
         drain(tupl_lookup_subjects(z, NULL, &sr));
         break;
     }
+    case 10:
+        tupl_decide(z, NULL, &req, &d, &err);
+        break;
     }
     tupl_free(text);
     tupl_explanation_free(e);
     tupl_tree_free(tree);
     tupl_schema_result_free(res);
+    tupl_decision_free(d);
     tupl_client_free(z);
     free(body);
     return 0;

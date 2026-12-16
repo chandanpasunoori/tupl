@@ -48,6 +48,26 @@ _ = try z.grant(&.{tupl.user("carol").as("viewer").on("document", "readme").unti
 
 It is the relationship's `expires_us`, a `?i64`; `null`, the default, is none. A write refuses one at or before 1970, or past the year 9999, with `error.InvalidArgument`; the server refuses one that has already passed. Reads and schema results' samples carry it, exact to the microsecond, and `{f}` ends in `[expiration:2026-12-31T00:00:00Z]`.
 
+## Caveats
+
+A relationship can hold under a caveat, a condition in the schema ([caveats](../../docs/schema.md#caveats)), with a context stored with it. Contexts are JSON objects, passed as their text, as C takes them: C checks the text is one JSON object and sends it as one. `caveated` sets a relationship's caveat, and `with` a request's context:
+
+```zig
+_ = try z.grant(&.{tupl.user("alice").as("viewer").on("document", "readme").caveated("on_net", "{\"cidr\":\"10.0.0.0/8\"}")}, .{});
+
+var d = try z.decide(tupl.user("alice").can("view").on("document", "readme").with("{\"user_ip\":\"10.1.2.3\"}"), .{});
+defer d.deinit();
+switch (d.result) {
+    .allowed => {},
+    .denied => {},
+    .conditional => for (0..d.missingCount()) |i| std.log.info("lacks {s}", .{d.missing(i)}),
+}
+```
+
+A check, each check of `checkAll`, and both lookups take a `context` of caveats' parameters; where a relationship stores the same parameter, the stored one wins. `""`, the default, sends none. A check answers allowed, denied, or conditional when a caveat the context doesn't decide stands in the way: `check` and `checkAll` give true only when allowed, so a conditional answer is false, and `decide` tells it apart, with the missing parameters, sorted. A `Decision` is a view into what C read, with a `deinit`. Lookups give only what is allowed, never what is conditional.
+
+It is the relationship's `caveat`, a `?tupl.Caveat` with a `name` and a `context` (`""` for none). A write refuses a caveat without a name, or a context that isn't the text of one JSON object, with `error.InvalidArgument`, and sends nothing; the server refuses a caveat the relation doesn't allow. Reads and schema results' samples carry it, the context compact with its keys sorted, and `{f}` has `[on_net]` or `[on_net:{"cidr":"10.0.0.0/8"}]` before any expiration, with the context as the caveat holds it.
+
 ## Build
 
 ```sh

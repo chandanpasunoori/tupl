@@ -195,6 +195,17 @@ pub const Subject = struct {
     }
 };
 
+/// A caveat a relationship holds under: the name of a caveat in the schema,
+/// and the context stored with it, the text of a JSON object such as
+/// {"cidr":"10.0.0.0/8"}, or "" for none. A write refuses a context that
+/// isn't one JSON object with error.InvalidArgument; the server refuses a
+/// caveat the relation doesn't allow. A read gives the context compact,
+/// with its keys sorted.
+pub const Caveat = struct {
+    name: []const u8,
+    context: []const u8 = "",
+};
+
 pub const Relationship = struct {
     resource: Object,
     relation: []const u8,
@@ -204,6 +215,9 @@ pub const Relationship = struct {
     /// refuses one at or before 1970, or past the year 9999, with
     /// error.InvalidArgument; the server refuses one that has already passed.
     expires_us: ?i64 = null,
+    /// The condition it holds under, where the schema allows that; null for
+    /// none. A write refuses one without a name with error.InvalidArgument.
+    caveat: ?Caveat = null,
 
     /// The relationship, stopping at us:
     /// user("carol").as("viewer").on("document", "readme").until(us).
@@ -213,10 +227,25 @@ pub const Relationship = struct {
         return out;
     }
 
-    /// document:readme#owner@user:alice, ending in
-    /// [expiration:2026-12-31T00:00:00Z] when it expires.
+    /// The relationship, under caveat name with context stored with it (the
+    /// text of a JSON object, or "" for none):
+    /// user("alice").as("viewer").on("document", "readme").caveated("on_net", "{\"cidr\":\"10.0.0.0/8\"}").
+    pub fn caveated(r: Relationship, name: []const u8, context: []const u8) Relationship {
+        var out = r;
+        out.caveat = .{ .name = name, .context = context };
+        return out;
+    }
+
+    /// document:readme#owner@user:alice, then [on_net] or
+    /// [on_net:{"cidr":"10.0.0.0/8"}] under a caveat (its context as it is
+    /// held), and [expiration:2026-12-31T00:00:00Z] when it expires.
     pub fn format(r: Relationship, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.print("{s}:{s}#{s}@{f}", .{ r.resource.typ, r.resource.id, r.relation, r.subject });
+        if (r.caveat) |cav| {
+            try w.print("[{s}", .{cav.name});
+            if (cav.context.len > 0) try w.print(":{s}", .{cav.context});
+            try w.writeAll("]");
+        }
         if (r.expires_us) |us| {
             try w.writeAll("[expiration:");
             try writeTime(w, us);
@@ -255,6 +284,11 @@ fn writeTime(w: *std.Io.Writer, us: i64) std.Io.Writer.Error!void {
     try w.writeAll("Z");
 }
 
+/// A request's context gives caveats' parameters: the text of a JSON object,
+/// such as {"user_ip":"10.1.2.3"}; "", the default, sends none. Where a
+/// relationship stores a value for the same parameter, the stored one wins.
+/// One that isn't a JSON object is error.InvalidArgument, and nothing is
+/// sent.
 pub const CheckRequest = struct {
     resource: Object,
     permission: []const u8,
@@ -263,18 +297,50 @@ pub const CheckRequest = struct {
     /// tupl replaces. The answer doesn't change: the server compares the
     /// two, counts the outcome and logs a disagreement. null sends none.
     legacy_allowed: ?bool = null,
+    /// Caveats' parameters; "" sends none.
+    context: []const u8 = "",
+
+    /// The check, with caveats' parameters:
+    /// user("alice").can("view").on("document", "readme").with("{\"user_ip\":\"10.1.2.3\"}").
+    /// A caveat they don't decide makes the answer conditional, which
+    /// decide tells apart from a denial.
+    pub fn with(r: CheckRequest, context: []const u8) CheckRequest {
+        var out = r;
+        out.context = context;
+        return out;
+    }
 };
 
+/// A lookup gives only what is allowed, never what a caveat leaves
+/// conditional.
 pub const LookupRequest = struct {
     resource_type: []const u8,
     permission: []const u8,
     subject: Subject,
+    /// Caveats' parameters; "" sends none.
+    context: []const u8 = "",
+
+    /// The lookup, with caveats' parameters.
+    pub fn with(r: LookupRequest, context: []const u8) LookupRequest {
+        var out = r;
+        out.context = context;
+        return out;
+    }
 };
 
 pub const SubjectsRequest = struct {
     resource: Object,
     permission: []const u8,
     subject_type: []const u8,
+    /// Caveats' parameters; "" sends none.
+    context: []const u8 = "",
+
+    /// The lookup, with caveats' parameters.
+    pub fn with(r: SubjectsRequest, context: []const u8) SubjectsRequest {
+        var out = r;
+        out.context = context;
+        return out;
+    }
 };
 
 /// The subject part of a filter. A null relation matches any; "" only
@@ -469,6 +535,11 @@ pub const Explanation = struct {
     pub fn more(e: Explanation) i32 {
         return e.raw.more;
     }
+    /// Neither allowed nor denied: the node rests on a caveat the context
+    /// leaves undecided, or one that failed.
+    pub fn conditional(e: Explanation) bool {
+        return e.raw.conditional;
+    }
     pub fn childCount(e: Explanation) usize {
         return e.raw.n_children;
     }
@@ -487,6 +558,29 @@ pub const Explained = struct {
     pub fn deinit(x: *Explained) void {
         c.tupl_explanation_free(x.raw);
         x.* = undefined;
+    }
+};
+
+/// What a check decides: allowed, denied, or conditional, when a caveat the
+/// request's context doesn't decide stands in the way. Its missing names
+/// live until its deinit.
+pub const Decision = struct {
+    result: Result,
+    raw: *c.tupl_decision,
+
+    pub const Result = enum { denied, allowed, conditional };
+
+    /// For a conditional one, how many parameters the context lacks.
+    pub fn missingCount(d: Decision) usize {
+        return d.raw.n_missing;
+    }
+    /// The i-th parameter the context lacks, in sorted order.
+    pub fn missing(d: Decision, i: usize) []const u8 {
+        return std.mem.span(d.raw.missing[i]);
+    }
+    pub fn deinit(d: *Decision) void {
+        c.tupl_decision_free(d.raw);
+        d.* = undefined;
     }
 };
 
@@ -622,6 +716,7 @@ fn relationshipOf(r: c.tupl_relationship) Relationship {
         .relation = span(r.relation),
         .subject = subjectOf(r.subject),
         .expires_us = if (r.expires_us != c.TUPL_NO_EXPIRATION) r.expires_us else null,
+        .caveat = if (span(r.caveat.name).len > 0) .{ .name = span(r.caveat.name), .context = span(r.caveat.context) } else null,
     };
 }
 
@@ -742,7 +837,19 @@ pub const Client = struct {
         return .{ .type = try cstr(a, s.typ, d), .id = try cstr(a, s.id, d), .relation = try cstr(a, s.relation, d) };
     }
 
+    /// A context for C: null, none, for "". C checks it's a JSON object.
+    fn cContext(a: std.mem.Allocator, context: []const u8, d: ?*Diagnostics) Error![*c]const u8 {
+        return if (context.len == 0) null else try cstr(a, context, d);
+    }
+
     fn cRelationship(a: std.mem.Allocator, r: Relationship, d: ?*Diagnostics) Error!c.tupl_relationship {
+        var caveat: c.tupl_caveat = .{ .name = null, .context = null };
+        if (r.caveat) |cav| {
+            // C reads an empty name as no caveat: a caveat set without one is
+            // refused here, never sent as a relationship without its condition.
+            if (cav.name.len == 0) return invalid(d, "a caveat needs its name");
+            caveat = .{ .name = try cstr(a, cav.name, d), .context = try cContext(a, cav.context, d) };
+        }
         var expires_us: i64 = c.TUPL_NO_EXPIRATION;
         if (r.expires_us) |us| {
             // C reads 0 as none, so the epoch itself is refused here, not
@@ -750,12 +857,12 @@ pub const Client = struct {
             if (us <= 0) return invalid(d, "an expiration must be after 1970 and before the year 10000");
             expires_us = us;
         }
-        return .{ .resource = try cObject(a, r.resource, d), .relation = try cstr(a, r.relation, d), .subject = try cSubject(a, r.subject, d), .expires_us = expires_us };
+        return .{ .resource = try cObject(a, r.resource, d), .relation = try cstr(a, r.relation, d), .subject = try cSubject(a, r.subject, d), .expires_us = expires_us, .caveat = caveat };
     }
 
     fn cCheck(a: std.mem.Allocator, r: CheckRequest, d: ?*Diagnostics) Error!c.tupl_check_request {
         const legacy: c.tupl_legacy = if (r.legacy_allowed) |allowed| (if (allowed) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED) else c.TUPL_LEGACY_NONE;
-        return .{ .resource = try cObject(a, r.resource, d), .permission = try cstr(a, r.permission, d), .subject = try cSubject(a, r.subject, d), .legacy = legacy };
+        return .{ .resource = try cObject(a, r.resource, d), .permission = try cstr(a, r.permission, d), .subject = try cSubject(a, r.subject, d), .legacy = legacy, .context = try cContext(a, r.context, d) };
     }
 
     /// A filter in the arena, so its subject's address stays put.
@@ -770,6 +877,7 @@ pub const Client = struct {
         return out;
     }
 
+    /// True only when allowed: a conditional answer is false, as a denial is.
     pub fn check(self: Client, req: CheckRequest, opts: CallOptions) Error!bool {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
@@ -781,8 +889,27 @@ pub const Client = struct {
         return allowed;
     }
 
+    /// A check that tells a denial from a conditional answer:
+    /// RESULT_HAS_PERMISSION is allowed, RESULT_CONDITIONAL conditional, with
+    /// the parameters the context lacks, and anything else denied.
+    pub fn decide(self: Client, req: CheckRequest, opts: CallOptions) Error!Decision {
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const r = try cCheck(arena.allocator(), req, opts.diag);
+        const k = self.call();
+        var d: ?*c.tupl_decision = null;
+        var err: c.tupl_error = undefined;
+        if (c.tupl_decide(self.raw, &k, &r, &d, &err) != c.TUPL_OK) return raise(&err, opts.diag);
+        const result: Decision.Result = switch (d.?.result) {
+            c.TUPL_ALLOWED => .allowed,
+            c.TUPL_CONDITIONAL => .conditional,
+            else => .denied,
+        };
+        return .{ .result = result, .raw = d.? };
+    }
+
     /// Answers several requests at one revision, into allowed (as long as
-    /// reqs); fails if any fails.
+    /// reqs), each true only when allowed; fails if any fails.
     pub fn checkAll(self: Client, reqs: []const CheckRequest, allowed: []bool, opts: CallOptions) Error!void {
         if (allowed.len != reqs.len) return invalid(opts.diag, "allowed must be as long as the checks");
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -869,7 +996,7 @@ pub const Client = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const r: c.tupl_lookup_request = .{ .resource_type = try cstr(a, req.resource_type, opts.diag), .permission = try cstr(a, req.permission, opts.diag), .subject = try cSubject(a, req.subject, opts.diag) };
+        const r: c.tupl_lookup_request = .{ .resource_type = try cstr(a, req.resource_type, opts.diag), .permission = try cstr(a, req.permission, opts.diag), .subject = try cSubject(a, req.subject, opts.diag), .context = try cContext(a, req.context, opts.diag) };
         const k = self.call();
         const it = c.tupl_lookup(self.raw, &k, &r) orelse return error.OutOfMemory;
         return .{ .raw = it, .diag = opts.diag };
@@ -882,7 +1009,7 @@ pub const Client = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const r: c.tupl_subjects_request = .{ .resource = try cObject(a, req.resource, opts.diag), .permission = try cstr(a, req.permission, opts.diag), .subject_type = try cstr(a, req.subject_type, opts.diag) };
+        const r: c.tupl_subjects_request = .{ .resource = try cObject(a, req.resource, opts.diag), .permission = try cstr(a, req.permission, opts.diag), .subject_type = try cstr(a, req.subject_type, opts.diag), .context = try cContext(a, req.context, opts.diag) };
         const k = self.call();
         const it = c.tupl_lookup_subjects(self.raw, &k, &r) orelse return error.OutOfMemory;
         return .{ .raw = it, .diag = opts.diag };

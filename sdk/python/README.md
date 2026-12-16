@@ -31,6 +31,7 @@ with Client("http://localhost:8080", key=os.environ["TUPL_KEY"]) as z:
 | Concept | Python |
 |---|---|
 | check | `check(user("alice").can("edit").on("document", "readme"))`, a `bool` |
+| decide | `decide(req)`, a `Decision`: allowed, denied, or conditional with what it lacks |
 | check many | `check_all([...])`, a `list[bool]` |
 | explain | `allowed, explanation = explain(req)` |
 | grant, revoke | `grant(*rels)`, `revoke(*rels)`, each returning a token |
@@ -68,11 +69,27 @@ z.grant(user("alice").as_("viewer").on("document", "readme").until(datetime.now(
 
 A `Relationship` holds it as `expires_at`, a dict as `"expires_at"`. A naive `datetime` is refused, since its zone would be a guess, and so is one at or before 1970. Reads leave out relationships that have expired, and give the rest their `expires_at` as a `datetime` in UTC, exact to the microsecond. `str(r)` ends in `[expiration:2026-12-31T00:00:00Z]` for one that expires.
 
+## Caveats
+
+A relationship can hold only under a condition: a caveat the schema declares in CEL and allows on the subject type `with` its name ([schema docs](../../docs/schema.md#caveats)). `caveated` takes the caveat's name and, optionally, a context stored with it, a dict of some of its parameters. A check gives the rest with `with_` (the underscore as in `as_`):
+
+```python
+z.grant(user("alice").as_("viewer").on("document", "readme").caveated("on_net", {"cidr": "10.0.0.0/8"}))
+
+ask = user("alice").can("view").on("document", "readme")
+ok = z.check(ask.with_({"user_ip": "10.1.2.3"}))
+d = z.decide(ask)
+if d.result == "conditional":
+    print("needs", d.missing)  # ('user_ip',)
+```
+
+Where a relationship stores a parameter the request's context also gives, the stored one wins. `check` and `check_all` allow only what is allowed: a conditional answer, one that rests on a parameter the context doesn't give, is `False`. `decide` tells it apart: a `Decision` whose `result` is `"allowed"`, `"denied"` or `"conditional"`, with `missing`, the parameters a conditional answer lacks, sorted. `explain` marks each node of its explanation that is neither allowed nor denied, because it rests on a caveat the context leaves undecided or one that failed, as `conditional`. `lookup` and `lookup_subjects` take a context the same way, and return only what is allowed. A `Relationship` holds its caveat as `caveat`, a `Caveat(name, context)`, and a dict as `"caveat": {"name": ..., "context": {...}}`. A context is a dict JSON can encode, without NaN; an empty one is none. `str(r)` writes the caveat before any expiration, its context as compact JSON with the keys sorted: `[on_net:{"cidr":"10.0.0.0/8"}]`.
+
 ## Behaviour
 
 These rules are the same in every tupl SDK.
 
-- **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a value the client doesn't know and a missing result.
+- **Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. Every other answer is a denial, including a conditional one, a value the client doesn't know and a missing result.
 - **Inputs are checked at run time:** an unknown write op, an unknown consistency mode, or an unknown field or a wrong type in a value or a dict is a `TuplError` (`invalid_argument`) before anything is sent.
 - **Timeouts.** Every request has a timeout, 10 seconds by default and applied to each page of an iterator. It bounds the whole exchange, however slowly the reply comes. httpx's timeouts bound each read, so the sync client runs each exchange on a worker thread that it waits for only until the deadline, and stops the worker through httpcore's trace hook, so nothing is sent after the deadline, even when the lookup was slow; the async client uses `asyncio.timeout`. The server is told the time left (`Connect-Timeout-Ms`), so it stops work when you give up. A passed deadline is `deadline_exceeded`, and isn't retried. `deadline=` is a `time.time()` value, kept on the monotonic clock once the call starts.
 - **Retries.** Reads are retried on `unavailable` and `aborted`. Writes are retried only when nothing was written: the server answered `aborted` because the schema changed, or no connection was made. An `unavailable` after a write was sent is raised to you, because a retry could undo a revoke someone made in between. At most 3 attempts, with jittered backoff (100ms doubling, up to 2s), never past the deadline.

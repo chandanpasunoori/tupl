@@ -4,7 +4,7 @@ Each operation is written once, as a generator that yields the requests it
 needs and gets their replies back; Client and AsyncClient only differ in how
 they send. A check is allowed only when the server answers
 RESULT_HAS_PERMISSION; any other answer, an unknown one included, is a
-denial.
+denial, and a conditional one is false: decide tells it apart.
 """
 
 from __future__ import annotations
@@ -22,8 +22,10 @@ from typing import Any, Self
 import httpx
 
 from ._types import (
+    Caveat,
     CheckRequest,
     Consistency,
+    Decision,
     Explanation,
     Filter,
     LookupRequest,
@@ -45,6 +47,7 @@ from ._types import (
     format_expiration,
     invalid,
     latest,
+    parse_caveat,
     parse_expiration,
     touch,
 )
@@ -90,6 +93,27 @@ Op = Generator[Any, Any, Any]
 def _allowed(result: Any) -> bool:
     """The deny-unless-explicit rule: only RESULT_HAS_PERMISSION allows."""
     return result == "RESULT_HAS_PERMISSION"
+
+
+def _decision_in(m: dict[str, Any]) -> Decision:
+    """A check's answer: only RESULT_HAS_PERMISSION allows, only
+    RESULT_CONDITIONAL is conditional, and anything else is a denial."""
+    result = m.get("result")
+    if _allowed(result):
+        return Decision("allowed")
+    if result == "RESULT_CONDITIONAL":
+        return Decision("conditional", _missing_in(m.get("missingContext")))
+    return Decision("denied")
+
+
+def _missing_in(v: Any) -> tuple[str, ...]:
+    # Absent is none; anything but a list of names is a reply the server
+    # couldn't have sent.
+    if v is None:
+        return ()
+    if isinstance(v, list) and all(isinstance(x, str) for x in v):
+        return tuple(v)
+    raise TuplError("internal", f"the server sent a missingContext that isn't a list of names: {v!r}")
 
 
 def _status_code(status: int) -> str:
@@ -171,6 +195,15 @@ def _legacy_out(r: CheckRequest) -> dict[str, bool]:
     return {} if r.legacy_allowed is None else {"legacyAllowed": r.legacy_allowed}
 
 
+def _context_out(context: dict[str, Any] | None) -> dict[str, Any]:
+    # A request's caveat context, there only when it has a parameter.
+    return {"context": context} if context else {}
+
+
+def _caveat_out(c: Caveat) -> dict[str, Any]:
+    return {"name": c.name, **_context_out(c.context)}
+
+
 def _object_out(o: ObjectRef) -> dict[str, str]:
     return {"type": o.type, "id": o.id}
 
@@ -184,6 +217,8 @@ def _relationship_out(r: Relationship) -> dict[str, Any]:
     # Only when it is set, in UTC, as the server keeps it.
     if r.expires_at is not None:
         out["expiresAt"] = format_expiration(check_expiration(r.expires_at, "a relationship"))
+    if r.caveat is not None:
+        out["caveat"] = _caveat_out(r.caveat)
     return out
 
 
@@ -224,6 +259,7 @@ def _relationship_in(r: dict[str, Any]) -> Relationship:
         r.get("relation", ""),
         _subject_in(r.get("subject")),
         parse_expiration(r.get("expiresAt")),
+        parse_caveat(r.get("caveat")),
     )
 
 
@@ -246,6 +282,7 @@ def _explanation_in(e: dict[str, Any]) -> Explanation:
         note=e.get("note", ""),
         children=tuple(_explanation_in(c) for c in e.get("children", [])),
         more=e.get("more", 0),
+        conditional=bool(e.get("conditional")),
     )
 
 
@@ -384,7 +421,7 @@ class _Base:
 
     # The operations.
 
-    def _check_op(self, req: Any, explain: bool) -> Op:
+    def _check_op(self, req: Any, explain: bool, decide: bool = False) -> Op:
         r = coerce(CheckRequest, req)
         body = {
             "consistency": _consistency_out(self._consistency),
@@ -393,10 +430,13 @@ class _Base:
             "subject": _subject_out(r.subject),
             "explain": explain,
             **_legacy_out(r),
+            **_context_out(r.context),
         }
         m = yield _Request("read", "PermissionsService/Check", body)
         if explain:
             return _allowed(m.get("result")), (_explanation_in(m["explanation"]) if m.get("explanation") else None)
+        if decide:
+            return _decision_in(m)
         return _allowed(m.get("result"))
 
     def _check_all_op(self, reqs: Any) -> Op:
@@ -409,6 +449,7 @@ class _Base:
                 "permission": r.permission,
                 "subject": _subject_out(r.subject),
                 **_legacy_out(r),
+                **_context_out(r.context),
             }
             for r in rs
         ]
@@ -475,12 +516,22 @@ class _Base:
 
     def _lookup_op(self, req: Any) -> Op:
         r = coerce(LookupRequest, req)
-        body = {"resourceType": r.resource_type, "permission": r.permission, "subject": _subject_out(r.subject)}
+        body = {
+            "resourceType": r.resource_type,
+            "permission": r.permission,
+            "subject": _subject_out(r.subject),
+            **_context_out(r.context),
+        }
         return self._pages_op("PermissionsService/LookupResources", body, lambda m: list(m.get("resourceIds", [])))
 
     def _lookup_subjects_op(self, req: Any) -> Op:
         r = coerce(SubjectsRequest, req)
-        body = {"resource": _object_out(r.resource), "permission": r.permission, "subjectType": r.subject_type}
+        body = {
+            "resource": _object_out(r.resource),
+            "permission": r.permission,
+            "subjectType": r.subject_type,
+            **_context_out(r.context),
+        }
 
         def items(m: dict[str, Any]) -> list[Subject]:
             out = [Subject(r.subject_type, i) for i in m.get("subjectIds", [])]
@@ -658,8 +709,14 @@ class Client(_Base):
                 reply = self._send(x, self._deadline(deadline))
 
     def check(self, req: CheckRequest, *, deadline: float | None = None) -> bool:
-        """Whether the request is allowed."""
+        """Whether the request is allowed. A conditional answer is False:
+        decide tells it from a denial."""
         return self._run(self._check_op(req, False), deadline)
+
+    def decide(self, req: CheckRequest, *, deadline: float | None = None) -> Decision:
+        """The request's answer: allowed, denied, or conditional with the
+        caveat parameters its context lacks."""
+        return self._run(self._check_op(req, False, decide=True), deadline)
 
     def explain(self, req: CheckRequest, *, deadline: float | None = None) -> tuple[bool, Explanation | None]:
         """Whether the request is allowed, and why."""
@@ -790,6 +847,9 @@ class AsyncClient(_Base):
 
     async def check(self, req: CheckRequest, *, deadline: float | None = None) -> bool:
         return await self._run(self._check_op(req, False), deadline)
+
+    async def decide(self, req: CheckRequest, *, deadline: float | None = None) -> Decision:
+        return await self._run(self._check_op(req, False, decide=True), deadline)
 
     async def explain(self, req: CheckRequest, *, deadline: float | None = None) -> tuple[bool, Explanation | None]:
         return await self._run(self._check_op(req, True), deadline)

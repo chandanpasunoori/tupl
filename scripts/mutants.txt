@@ -228,8 +228,8 @@ ts client accepts an unknown op kind @@ sdk/ts/src/index.ts @@ ts @@   } else {<
 ts client accepts an unknown consistency mode @@ sdk/ts/src/index.ts @@ ts @@   } else {<NL>    throw invalid(`unknown consistency mode @@   } else if (false) {<NL>    throw invalid(`unknown consistency mode
 ts client accepts unknown filter fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(f, "a filter", ["resourceType", "resourceId", "relation", "subject"]); @@ const v: Wire = f;
 ts client accepts unknown subject fields @@ sdk/ts/src/index.ts @@ ts @@ optionalString(fields(s, what, ["type", "id", "relation"], ["type", "id"]), "relation", what); @@ optionalString(s as Wire, "relation", what);
-ts client accepts unknown relationship fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a relationship", ["resource", "relation", "subject", "expiresAt"], ["relation"]); @@ const v: Wire = r;
-ts client accepts unknown check fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a check", ["resource", "permission", "subject", "legacyAllowed"], ["permission"]); @@ const v: Wire = r;
+ts client accepts unknown relationship fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a relationship", ["resource", "relation", "subject", "expiresAt", "caveat"], ["relation"]); @@ const v: Wire = r;
+ts client accepts unknown check fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a check", ["resource", "permission", "subject", "legacyAllowed", "context"], ["permission"]); @@ const v: Wire = r;
 ts client calls an aborted signal a deadline @@ sdk/ts/src/index.ts @@ ts @@ if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new TuplError("canceled", "the call was canceled"); @@ if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new TuplError("deadline_exceeded", "the call was canceled");
 ts client counts a cut-off reply as never sent @@ sdk/ts/src/index.ts @@ ts @@ throw new TuplError("unavailable", "the reply was cut off", "", requestId); @@ const cut = new TuplError("unavailable", "the reply was cut off", "", requestId);<NL>      unsent.add(cut);<NL>      throw cut;
 
@@ -727,14 +727,14 @@ rs client drops a read expiration @@ sdk/rust/src/wire.rs @@ rs @@ subject: subj
 rs client reads a malformed expiration as none @@ sdk/rust/src/wire.rs @@ rs @@ None | Some(Value::Null) => None, @@ Some(x) if x.as_str().and_then(rfc3339::parse).is_none() => None,<NL>        None | Some(Value::Null) => None,
 rs client sends an expiration with nanoseconds @@ sdk/rust/src/rfc3339.rs @@ rs @@ if d.subsec_nanos() % 1000 != 0 { @@ if false {
 java client drops a written expiration @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ o.put("expiresAt", expiration(r)); @@ expiration(r);
-java client drops a read expiration @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ subjectIn(v.get("subject")), expiresAt); @@ subjectIn(v.get("subject")));
+java client drops a read expiration @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ subjectIn(v.get("subject")), expiresAt, caveat); @@ subjectIn(v.get("subject")), null, caveat);
 java client reads a malformed expiration as none @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (t == null) {<NL>            throw new TuplException(Code.INTERNAL, "the server sent expiresAt " @@ if (t == null && false) {<NL>            throw new TuplException(Code.INTERNAL, "the server sent expiresAt "
 java client sends an expiration with nanoseconds @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (t.getNano() % 1000 != 0) { @@ if (false) {
 c client drops a written expiration @@ sdk/c/src/tupl.c @@ c @@ add_expiration(rel, r->expires_us, err) @@ add_expiration(rel, TUPL_NO_EXPIRATION, err)
 c client drops a read expiration @@ sdk/c/src/tupl.c @@ c @@ tupl__parse_time(v->valuestring, us) @@ tupl__parse_time(v->valuestring, &(int64_t){0})
 c client reads a bad expiration as none @@ sdk/c/src/tupl.c @@ c @@ return !v || (cJSON_IsString(v) && v->valuestring && tupl__parse_time(v->valuestring, us)); @@ return !v || !cJSON_IsString(v) || !v->valuestring || tupl__parse_time(v->valuestring, us) || true;
 c client cuts an expiration past the microsecond @@ sdk/c/src/tupl.c @@ c @@ if (n == 9 || (n >= 6 && *p != '0')) { @@ if (n == 9) {
-cpp client drops a written expiration @@ sdk/cpp/src/tupl.cpp @@ cpp @@ return {c_object(r.resource), cs(r.relation), c_subject(r.subject), expires_us}; @@ return {c_object(r.resource), cs(r.relation), c_subject(r.subject), TUPL_NO_EXPIRATION};
+cpp client drops a written expiration @@ sdk/cpp/src/tupl.cpp @@ cpp @@ c_subject(r.subject), expires_us, caveat}; @@ c_subject(r.subject), TUPL_NO_EXPIRATION, caveat};
 cpp client drops a read expiration @@ sdk/cpp/src/tupl.cpp @@ cpp @@ out.expires_at = Expiration(std::chrono::microseconds(r.expires_us)); @@ out.expires_at = std::nullopt;
 cpp client sends an expiration at the epoch as none @@ sdk/cpp/src/tupl.cpp @@ cpp @@ if (expires_us <= 0) { @@ if (expires_us < 0) {
 zig client drops a written expiration @@ sdk/zig/src/tupl.zig @@ zig @@ expires_us = us;<NL>        }<NL>        return .{ @@ expires_us = c.TUPL_NO_EXPIRATION;<NL>        }<NL>        return .{
@@ -848,3 +848,146 @@ site first engine has CEL @@ site/build/main.go @@ site @@ {{"tupl.wasm", "nocel
 site share link drops the context @@ site/src/ts/share.ts @@ site @@ context: field("context"), @@ context: "",
 site page never swaps engines @@ site/src/ts/playground.ts @@ site @@ if (this.cel === "none") this.withCEL(); @@ if (this.cel === "none" && this.question === "never") this.withCEL();
 site shows conditional as denied @@ site/src/ts/playground.ts @@ site @@ : c.result === "conditional"<NL> @@ : c.result === "conditional" && this.lastVerdict.startsWith("never|")<NL>
+
+# Caveats in each SDK: a caveat or a context dropped on the way out or back,
+# a conditional answer read as allowed, what it lacks misread, a context
+# formatted unsorted, and a caveat without a name taken (the server would
+# read it as none and grant without the condition).
+ts client drops a written caveat @@ sdk/ts/src/index.ts @@ ts @@ if (r.caveat !== undefined) out.caveat = { name: r.caveat.name, ...contextOut(r.caveat.context) }; @@ void r.caveat;
+ts client drops a written caveat's context @@ sdk/ts/src/index.ts @@ ts @@ out.caveat = { name: r.caveat.name, ...contextOut(r.caveat.context) }; @@ out.caveat = { name: r.caveat.name };
+ts client drops a read caveat @@ sdk/ts/src/index.ts @@ ts @@ if (r.caveat != null) out.caveat = caveatIn(r.caveat); @@ if (r.caveat != null) caveatIn(r.caveat);
+ts client drops a read caveat's context @@ sdk/ts/src/index.ts @@ ts @@ if (c.context != null && Object.keys(c.context).length > 0) out.context = c.context; @@ void c.context;
+ts client drops a check's context @@ sdk/ts/src/index.ts @@ ts @@ ...legacyOut(req), ...contextOut(req.context) }; @@ ...legacyOut(req) };
+ts checkAll drops a check's context @@ sdk/ts/src/index.ts @@ ts @@ ({ ...contextOut(r.context), resource: r.resource @@ ({ resource: r.resource
+ts client drops a lookup's context @@ sdk/ts/src/index.ts @@ ts @@ subject: subjectOut(req.subject), ...contextOut(req.context) }; @@ subject: subjectOut(req.subject) };
+ts client drops a subject lookup's context @@ sdk/ts/src/index.ts @@ ts @@ subjectType: req.subjectType, ...contextOut(req.context) }; @@ subjectType: req.subjectType };
+ts decide reads conditional as allowed @@ sdk/ts/src/index.ts @@ ts @@ if (allowed(m.result)) return { result: "allowed", missing: [] }; @@ if (allowed(m.result) || m.result === "RESULT_CONDITIONAL") return { result: "allowed", missing: [] };
+ts client allows a conditional answer @@ sdk/ts/src/index.ts @@ ts @@ return result === "RESULT_HAS_PERMISSION"; @@ return result === "RESULT_HAS_PERMISSION" || result === "RESULT_CONDITIONAL";
+ts decide drops what a conditional answer lacks @@ sdk/ts/src/index.ts @@ ts @@ return { result: "conditional", missing }; @@ return { result: "conditional", missing: [] };
+ts decide reads missing_context @@ sdk/ts/src/index.ts @@ ts @@ const missing: unknown = m.missingContext ?? []; @@ const missing: unknown = m.missing_context ?? [];
+ts decide takes a missingContext of anything but names @@ sdk/ts/src/index.ts @@ ts @@ if (!Array.isArray(missing) || !missing.every((p) => typeof p === "string")) { @@ if (!Array.isArray(missing)) {
+ts client writes a context with its keys unsorted @@ sdk/ts/src/index.ts @@ ts @@ const keys = Object.keys(o).sort(); @@ const keys = Object.keys(o);
+ts client accepts a caveat with an empty name @@ sdk/ts/src/index.ts @@ ts @@ if (v.name === "") throw invalid( @@ if (false) throw invalid(
+ts client reads a caveat with an empty name @@ sdk/ts/src/index.ts @@ ts @@ typeof c.name !== "string" || c.name === "" || @@ typeof c.name !== "string" ||
+ts client accepts a context that isn't a plain object @@ sdk/ts/src/index.ts @@ ts @@ if (c === null || Object.prototype.toString.call(c) !== "[object Object]") { @@ if (c === null || typeof c !== "object") {
+ts client sends NaN in a context as null @@ sdk/ts/src/index.ts @@ ts @@ if (typeof v === "number" && !Number.isFinite(v)) throw @@ if (false) throw
+ts client accepts unknown caveat fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(c, what, ["name", "context"], ["name"]); @@ const v: Wire = c;
+ts until drops the caveat @@ sdk/ts/src/index.ts @@ ts @@ return new Grant(this.resource, this.relation, this.subject, e, this.caveat); @@ return new Grant(this.resource, this.relation, this.subject, e);
+ts with drops the legacy decision @@ sdk/ts/src/index.ts @@ ts @@ return new Check(this.resource, this.permission, this.subject, this.legacyAllowed, context); @@ return new Check(this.resource, this.permission, this.subject, undefined, context);
+ts comparedWith drops the context @@ sdk/ts/src/index.ts @@ ts @@ return new Check(this.resource, this.permission, this.subject, allowed, this.context); @@ return new Check(this.resource, this.permission, this.subject, allowed);
+rs client drops a written caveat @@ sdk/rust/src/wire.rs @@ rs @@ v["caveat"] = caveat; @@ let _ = caveat;
+rs client drops a written caveat's context @@ sdk/rust/src/wire.rs @@ rs @@ if !c.context.is_empty() {<NL>            caveat["context"] @@ if false && !c.context.is_empty() {<NL>            caveat["context"]
+rs client drops a read caveat @@ sdk/rust/src/wire.rs @@ rs @@ Ok(Relationship {<NL>        caveat, @@ Ok(Relationship {<NL>        caveat: caveat.filter(|_| false),
+rs client drops a read caveat's context @@ sdk/rust/src/wire.rs @@ rs @@ Some(Value::Object(m)) => m.clone(), @@ Some(Value::Object(_)) => Context::new(),
+rs client reads a malformed caveat as none @@ sdk/rust/src/wire.rs @@ rs @@ .map(caveat_in)<NL>        .transpose()?; @@ .and_then(|c| caveat_in(c).ok());
+rs client drops a check's context @@ sdk/rust/src/wire.rs @@ rs @@ "explain": explain,<NL>        }),<NL>        r, @@ "explain": explain,<NL>        }),<NL>        &CheckRequest { context: Context::new(), ..r.clone() },
+rs check_all drops the context @@ sdk/rust/src/wire.rs @@ rs @@ "subject": subject_out(&r.subject)}), r)).collect(); @@ "subject": subject_out(&r.subject)}), &CheckRequest { context: Context::new(), ..r.clone() })).collect();
+rs client sends an empty check context @@ sdk/rust/src/wire.rs @@ rs @@ if !r.context.is_empty() {<NL>        v["context"] @@ if true {<NL>        v["context"]
+rs lookup drops the context @@ sdk/rust/src/wire.rs @@ rs @@ body.insert("subject".into(), subject_out(&r.subject));<NL>    if !r.context.is_empty() { @@ body.insert("subject".into(), subject_out(&r.subject));<NL>    if false && !r.context.is_empty() {
+rs lookup_subjects drops the context @@ sdk/rust/src/wire.rs @@ rs @@ body.insert("subjectType".into(), json!(r.subject_type));<NL>    if !r.context.is_empty() { @@ body.insert("subjectType".into(), json!(r.subject_type));<NL>    if false && !r.context.is_empty() {
+rs client allows a conditional answer @@ sdk/rust/src/wire.rs @@ rs @@ m.get("result").and_then(Value::as_str) == Some("RESULT_HAS_PERMISSION") @@ matches!(m.get("result").and_then(Value::as_str), Some("RESULT_HAS_PERMISSION" | "RESULT_CONDITIONAL"))
+rs decide reads a conditional answer as allowed @@ sdk/rust/src/wire.rs @@ rs @@ if allowed(m) { @@ if allowed(m) || m.get("result").and_then(Value::as_str) == Some("RESULT_CONDITIONAL") {
+rs decide reads missing_context, not missingContext @@ sdk/rust/src/wire.rs @@ rs @@ list(m, "missingContext") @@ list(m, "missing_context")
+rs client formats a context unsorted @@ sdk/rust/src/types.rs @@ rs @@ pairs.sort_by(|a, b| a.0.cmp(b.0)); @@ pairs.sort_by(|a, b| b.0.cmp(a.0));
+java client drops a written caveat @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ o.set("caveat", c); @@ c.size();
+java client drops a written caveat's context @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ context(c, r.caveat().context()); @@ r.caveat().context();
+java client drops a read caveat @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ Caveat caveat = c == null || c.isNull() ? null : caveatIn(c); @@ Caveat caveat = null;
+java client drops a read caveat's context @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ return new Caveat(name.stringValue(), context == null || context.isNull() ? null : contextOf(context)); @@ return new Caveat(name.stringValue(), null);
+java client drops a check's context @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ context(o, r.context()); @@ r.context();
+java checkAll drops an item's context @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ context(it, r.context()); @@ r.context();
+java lookup drops its context @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ body.set("subject", Wire.subject(r.subject()));<NL>        Wire.context(body, r.context()); @@ body.set("subject", Wire.subject(r.subject()));
+java lookupSubjects drops its context @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Client.java @@ java @@ body.set("resource", Wire.object(r.resource()));<NL>        Wire.context(body, r.context()); @@ body.set("resource", Wire.object(r.resource()));
+java decide reads conditional as allowed @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ return new Decision(Result.CONDITIONAL, missing); @@ return new Decision(Result.ALLOWED, List.of());
+java check allows a conditional answer @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ return "RESULT_HAS_PERMISSION".equals(text(m, "result")); @@ return "RESULT_HAS_PERMISSION".equals(text(m, "result")) || "RESULT_CONDITIONAL".equals(text(m, "result"));
+java decide reads missingContext wrong @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ list(m, "missingContext") @@ list(m, "missing_context")
+java client formats a context unsorted @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ Map<String, Object> m = new TreeMap<>(); @@ Map<String, Object> m = new java.util.LinkedHashMap<>();
+java client sends an empty context @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (!context.isEmpty()) { @@ if (context != null) {
+java client takes a caveat with an empty name @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Tupl.java @@ java @@ if (name.isEmpty()) { @@ if (false) {
+py client drops a written caveat @@ sdk/python/src/tupl/_client.py @@ py @@ out["caveat"] = _caveat_out(r.caveat) @@ pass
+py client drops a written caveat's context @@ sdk/python/src/tupl/_client.py @@ py @@ return {"name": c.name, **_context_out(c.context)} @@ return {"name": c.name}
+py client drops a read caveat @@ sdk/python/src/tupl/_client.py @@ py @@ parse_caveat(r.get("caveat")), @@ None,
+py client drops a read caveat's context @@ sdk/python/src/tupl/_types.py @@ py @@ return Caveat(v["name"], context or None) @@ return Caveat(v["name"])
+py client reads a malformed caveat as none @@ sdk/python/src/tupl/_types.py @@ py @@ raise TuplError("internal", f"the server sent a caveat that isn't a name and a JSON object: {v!r}") @@ return None
+py client sends a caveat without a name @@ sdk/python/src/tupl/_types.py @@ py @@ if cls is Caveat and not v.name: @@ if False:
+py check drops the context @@ sdk/python/src/tupl/_client.py @@ py @@ "explain": explain,<NL>            **_legacy_out(r),<NL>            **_context_out(r.context), @@ "explain": explain,<NL>            **_legacy_out(r),
+py check_all drops the context @@ sdk/python/src/tupl/_client.py @@ py @@ **_legacy_out(r),<NL>                **_context_out(r.context), @@ **_legacy_out(r),
+py lookup drops the context @@ sdk/python/src/tupl/_client.py @@ py @@ "subject": _subject_out(r.subject),<NL>            **_context_out(r.context),<NL>        } @@ "subject": _subject_out(r.subject),<NL>        }
+py subject lookup drops the context @@ sdk/python/src/tupl/_client.py @@ py @@ "subjectType": r.subject_type,<NL>            **_context_out(r.context), @@ "subjectType": r.subject_type,
+py client sends an empty context @@ sdk/python/src/tupl/_client.py @@ py @@ return {"context": context} if context else {} @@ return {"context": context or {}}
+py client takes a context that isn't a dict @@ sdk/python/src/tupl/_types.py @@ py @@ if not isinstance(x, dict) or not all(isinstance(k, str) for k in x): @@ if False:
+py client takes a context JSON can't encode @@ sdk/python/src/tupl/_types.py @@ py @@ format_context(x)<NL>    except (TypeError, ValueError) as e: @@ pass<NL>    except (TypeError, ValueError) as e:
+py decide reads conditional as allowed @@ sdk/python/src/tupl/_client.py @@ py @@ if _allowed(result):<NL>        return Decision("allowed") @@ if _allowed(result) or result == "RESULT_CONDITIONAL":<NL>        return Decision("allowed")
+py check allows a conditional answer @@ sdk/python/src/tupl/_client.py @@ py @@ return result == "RESULT_HAS_PERMISSION" @@ return result in ("RESULT_HAS_PERMISSION", "RESULT_CONDITIONAL")
+py decide reads conditional as denied @@ sdk/python/src/tupl/_client.py @@ py @@ if result == "RESULT_CONDITIONAL":<NL>        return Decision("conditional", @@ if result == "RESULT_CONDITIONAL" and False:<NL>        return Decision("conditional",
+py decide reads missingContext under the wrong name @@ sdk/python/src/tupl/_client.py @@ py @@ _missing_in(m.get("missingContext")) @@ _missing_in(m.get("missing_context"))
+py decide drops what a conditional answer lacks @@ sdk/python/src/tupl/_client.py @@ py @@ return tuple(v)<NL>    raise TuplError("internal", f"the server sent a missingContext @@ return ()<NL>    raise TuplError("internal", f"the server sent a missingContext
+py decide reverses what a conditional answer lacks @@ sdk/python/src/tupl/_client.py @@ py @@ return tuple(v)<NL>    raise TuplError("internal", f"the server sent a missingContext @@ return tuple(reversed(v))<NL>    raise TuplError("internal", f"the server sent a missingContext
+py client writes a caveat's context unsorted @@ sdk/python/src/tupl/_types.py @@ py @@ sort_keys=True @@ sort_keys=False
+ts client drops an explanation's conditional mark @@ sdk/ts/src/index.ts @@ ts @@ conditional: e.conditional === true, @@ conditional: false,
+ts client reads a malformed conditional mark as false @@ sdk/ts/src/index.ts @@ ts @@ if (e.conditional != null && typeof e.conditional !== "boolean") { @@ if (false) {
+rs client drops an explanation's conditional flag @@ sdk/rust/src/wire.rs @@ rs @@ conditional: v<NL>            .get("conditional") @@ conditional: false && v<NL>            .get("conditional")
+java client drops an explanation's conditional @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ children, integer(v, "more"), flag(v, "conditional")); @@ children, integer(v, "more"), false);
+java client reads an explanation's conditional false as true @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ return v != null && v.isBoolean() && v.booleanValue(); @@ return v != null && v.isBoolean();
+py client drops an explanation's conditional @@ sdk/python/src/tupl/_client.py @@ py @@ conditional=bool(e.get("conditional")), @@ conditional=False,
+c client drops a written caveat @@ sdk/c/src/tupl.c @@ c @@ add_expiration(rel, r->expires_us, err) && add_caveat(rel, r->caveat, err); @@ add_expiration(rel, r->expires_us, err) && add_caveat(rel, (tupl_caveat)TUPL_NO_CAVEAT, err);
+c client drops a written caveat's context @@ sdk/c/src/tupl.c @@ c @@ return v && add_str(v, "name", c.name) && add_context(v, c.context, err); @@ return v && add_str(v, "name", c.name) && add_context(v, NULL, err);
+c client sends a context without its caveat's name @@ sdk/c/src/tupl.c @@ c @@ if (c.context && *c.context) { @@ if (false) {
+c client sends a context that isn't an object @@ sdk/c/src/tupl.c @@ c @@ if (!cJSON_IsObject(v)) {<NL>        cJSON_Delete(v);<NL>        invalid(err, "a context must be @@ if (!v) {<NL>        cJSON_Delete(v);<NL>        invalid(err, "a context must be
+c client drops a read caveat @@ sdk/c/src/tupl.c @@ c @@ it->item = item_text(it, v, expires_us, caveat, context); @@ it->item = item_text(it, v, expires_us, "", NULL);
+c client drops a read caveat's context @@ sdk/c/src/tupl.c @@ c @@ it->item = item_text(it, v, expires_us, caveat, context); @@ it->item = item_text(it, v, expires_us, caveat, NULL);
+c client drops a sample's caveat @@ sdk/c/src/tupl.c @@ c @@ rel->caveat.name = rd_copy(r, name); @@ rel->caveat.name = rd_copy(r, "");
+c client drops a sample's caveat context @@ sdk/c/src/tupl.c @@ c @@ rel->caveat.context = rd_copy(r, text); @@ rel->caveat.context = rd_copy(r, "");
+c client reads a bad caveat context as none @@ sdk/c/src/tupl.c @@ c @@ !*n->valuestring || (x && !cJSON_IsObject(x))) { @@ !*n->valuestring) {
+c client reads a nameless caveat as none @@ sdk/c/src/tupl.c @@ c @@ if (!cJSON_IsString(n) || !n->valuestring || !*n->valuestring || @@ if (!cJSON_IsString(n) || !n->valuestring ||
+c client drops a check's context @@ sdk/c/src/tupl.c @@ c @@ !add_check(b, req, err) || !cJSON_AddBoolToObject(b, "explain", explain)) { @@ !add_check(b, req ? &(tupl_check_request){req->resource, req->permission, req->subject, req->legacy, NULL} : NULL, err) || !cJSON_AddBoolToObject(b, "explain", explain)) {
+c decide drops the check's context @@ sdk/c/src/tupl.c @@ c @@ !add_check(b, req, err) || !cJSON_AddBoolToObject(b, "explain", false)) { @@ !add_check(b, req ? &(tupl_check_request){req->resource, req->permission, req->subject, req->legacy, NULL} : NULL, err) || !cJSON_AddBoolToObject(b, "explain", false)) {
+c bulk check drops an item's context @@ sdk/c/src/tupl.c @@ c @@ add_check(it, &reqs[i], err); @@ add_check(it, &(tupl_check_request){reqs[i].resource, reqs[i].permission, reqs[i].subject, reqs[i].legacy, NULL}, err);
+c lookup drops its context @@ sdk/c/src/tupl.c @@ c @@ add_subject(it->body, "subject", r->subject) && add_context(it->body, r->context, &it->why))) { @@ add_subject(it->body, "subject", r->subject) && add_context(it->body, NULL, &it->why))) {
+c lookup_subjects drops its context @@ sdk/c/src/tupl.c @@ c @@ add_str(it->body, "subjectType", r->subject_type) && add_context(it->body, r->context, &it->why) && @@ add_str(it->body, "subjectType", r->subject_type) && add_context(it->body, NULL, &it->why) &&
+c lookup hides why its context was refused @@ sdk/c/src/tupl.c @@ c @@ if (c == TUPL_INVALID_ARGUMENT && it->why.code == TUPL_INVALID_ARGUMENT) { @@ if (false) {
+c decide reads conditional as allowed @@ sdk/c/src/tupl.c @@ c @@ "RESULT_CONDITIONAL") == 0 ? TUPL_CONDITIONAL : TUPL_DENIED; @@ "RESULT_CONDITIONAL") == 0 ? TUPL_ALLOWED : TUPL_DENIED;
+c decide reads conditional as denied @@ sdk/c/src/tupl.c @@ c @@ "RESULT_CONDITIONAL") == 0 ? TUPL_CONDITIONAL : TUPL_DENIED; @@ "RESULT_CONDITIONAL") == 0 ? TUPL_DENIED : TUPL_DENIED;
+c check allows a conditional answer @@ sdk/c/src/tupl.c @@ c @@ return strcmp(text(m, "result"), "RESULT_HAS_PERMISSION") == 0; @@ return strcmp(text(m, "result"), "RESULT_HAS_PERMISSION") == 0 || strcmp(text(m, "result"), "RESULT_CONDITIONAL") == 0;
+c decide keeps only the first missing parameter @@ sdk/c/src/tupl.c @@ c @@ d->n_missing = i; @@ d->n_missing = i ? 1 : 0;
+c decide keeps missing parameters on an answer that isn't conditional @@ sdk/c/src/tupl.c @@ c @@ if (d->result == TUPL_CONDITIONAL) { @@ if (true) {
+c decide takes missing parameters that aren't strings @@ sdk/c/src/tupl.c @@ c @@ r->bad = true;<NL>            return;<NL>        }<NL>        missing[i++] = rd_copy(r, v->valuestring); @@ return;<NL>        }<NL>        missing[i++] = rd_copy(r, v->valuestring);
+c client writes a context with its keys unsorted @@ sdk/c/src/tupl.c @@ c @@ qsort(ms, n, sizeof *ms, by_key); @@ (void)by_key;
+c client sorts only a context's top level @@ sdk/c/src/tupl.c @@ c @@ if (!sort_keys(c)) { @@ if (false && !sort_keys(c)) {
+c iterator leaks an item's context @@ sdk/c/src/tupl.c @@ c @@     cJSON_free(it->context);<NL>    it->context = NULL;<NL>    if (it->broken) { @@     it->context = NULL;<NL>    if (it->broken) {
+c iterator leaks its last context @@ sdk/c/src/tupl.c @@ c @@     cJSON_free(it->context);<NL>    free(it);<NL>} @@     free(it);<NL>}
+cpp client drops a written caveat @@ sdk/cpp/src/tupl.cpp @@ cpp @@     if (r.caveat) {<NL>        // C reads an empty name as no caveat @@     if (false && r.caveat) {<NL>        // C reads an empty name as no caveat
+cpp client drops a written caveat's context @@ sdk/cpp/src/tupl.cpp @@ cpp @@ caveat = {cs(r.caveat->name), c_context(r.caveat->context)}; @@ caveat = {cs(r.caveat->name), TUPL_NO_CONTEXT};
+cpp client sends a caveat without a name as none @@ sdk/cpp/src/tupl.cpp @@ cpp @@ if (r.caveat->name.empty()) { @@ if (false) {
+cpp client drops a read caveat @@ sdk/cpp/src/tupl.cpp @@ cpp @@ out.caveat = Caveat{r.caveat.name, r.caveat.context ? r.caveat.context : ""}; @@ out.caveat = std::nullopt;
+cpp client drops a read caveat's context @@ sdk/cpp/src/tupl.cpp @@ cpp @@ out.caveat = Caveat{r.caveat.name, r.caveat.context ? r.caveat.context : ""}; @@ out.caveat = Caveat{r.caveat.name, ""};
+cpp lookup drops its context @@ sdk/cpp/src/tupl.cpp @@ cpp @@ tupl_lookup_request req{cs(r.resource_type), cs(r.permission), c_subject(r.subject), c_context(r.context)}; @@ tupl_lookup_request req{cs(r.resource_type), cs(r.permission), c_subject(r.subject), TUPL_NO_CONTEXT};
+cpp lookup_subjects drops its context @@ sdk/cpp/src/tupl.cpp @@ cpp @@ tupl_subjects_request req{c_object(r.resource), cs(r.permission), cs(r.subject_type), c_context(r.context)}; @@ tupl_subjects_request req{c_object(r.resource), cs(r.permission), cs(r.subject_type), TUPL_NO_CONTEXT};
+cpp check's with sets nothing @@ sdk/cpp/src/tupl.cpp @@ cpp @@     CheckRequest c = *this;<NL>    c.context = context; @@     CheckRequest c = *this;<NL>    (void)context;
+cpp lookup's with sets nothing @@ sdk/cpp/src/tupl.cpp @@ cpp @@     LookupRequest l = *this;<NL>    l.context = context; @@     LookupRequest l = *this;<NL>    (void)context;
+cpp decide reads conditional as allowed @@ sdk/cpp/src/tupl.cpp @@ cpp @@     case TUPL_CONDITIONAL:<NL>        out.result = Decision::Result::conditional; @@     case TUPL_CONDITIONAL:<NL>        out.result = Decision::Result::allowed;
+cpp decide drops the missing parameters @@ sdk/cpp/src/tupl.cpp @@ cpp @@ out.missing.assign(d->missing, d->missing + d->n_missing); @@ out.missing.assign(d->missing, d->missing);
+cpp relationship prints no caveat @@ sdk/cpp/src/tupl.cpp @@ cpp @@     if (caveat) {<NL>        out += "[" + caveat->name @@     if (false) {<NL>        out += "[" + caveat->name
+cpp caveated sets nothing @@ sdk/cpp/src/tupl.cpp @@ cpp @@ r.caveat = Caveat{std::string(name), std::string(context)}; @@ (void)name;<NL>    (void)context;
+cpp check drops its context @@ sdk/cpp/src/tupl.cpp @@ cpp @@ bool Client::check(const CheckRequest& r) const {<NL>    tupl_client* z = get();<NL>    tupl_check_request req = c_check(r); @@ bool Client::check(const CheckRequest& r) const {<NL>    tupl_client* z = get();<NL>    tupl_check_request req = c_check(r);<NL>    req.context = TUPL_NO_CONTEXT;
+cpp decide drops the check's context @@ sdk/cpp/src/tupl.cpp @@ cpp @@ Decision Client::decide(const CheckRequest& r) const {<NL>    tupl_client* z = get();<NL>    tupl_check_request req = c_check(r); @@ Decision Client::decide(const CheckRequest& r) const {<NL>    tupl_client* z = get();<NL>    tupl_check_request req = c_check(r);<NL>    req.context = TUPL_NO_CONTEXT;
+cpp bulk check drops an item's context @@ sdk/cpp/src/tupl.cpp @@ cpp @@ reqs.push_back(c_check(r)); @@ reqs.push_back(c_check(r));<NL>        reqs.back().context = TUPL_NO_CONTEXT;
+zig client drops a written caveat @@ sdk/zig/src/tupl.zig @@ zig @@ .expires_us = expires_us, .caveat = caveat }; @@ .expires_us = expires_us, .caveat = .{ .name = null, .context = null } };
+zig client drops a written caveat's context @@ sdk/zig/src/tupl.zig @@ zig @@ caveat = .{ .name = try cstr(a, cav.name, d), .context = try cContext(a, cav.context, d) }; @@ caveat = .{ .name = try cstr(a, cav.name, d), .context = null };
+zig client sends a caveat without a name as none @@ sdk/zig/src/tupl.zig @@ zig @@ if (cav.name.len == 0) return invalid(d, "a caveat needs its name"); @@ if (false) return invalid(d, "a caveat needs its name");
+zig client drops a read caveat @@ sdk/zig/src/tupl.zig @@ zig @@ .caveat = if (span(r.caveat.name).len > 0) .{ .name = span(r.caveat.name), .context = span(r.caveat.context) } else null, @@ .caveat = null,
+zig client drops a read caveat's context @@ sdk/zig/src/tupl.zig @@ zig @@ .context = span(r.caveat.context) } else null, @@ .context = "" } else null,
+zig check drops its context @@ sdk/zig/src/tupl.zig @@ zig @@ const r = try cCheck(arena.allocator(), req, opts.diag);<NL>        const k = self.call();<NL>        var allowed = false;<NL>        var err: c.tupl_error = undefined; @@ const r = try cCheck(arena.allocator(), req.with(""), opts.diag);<NL>        const k = self.call();<NL>        var allowed = false;<NL>        var err: c.tupl_error = undefined;
+zig decide drops the check's context @@ sdk/zig/src/tupl.zig @@ zig @@ const r = try cCheck(arena.allocator(), req, opts.diag);<NL>        const k = self.call();<NL>        var d: ?*c.tupl_decision = null; @@ const r = try cCheck(arena.allocator(), req.with(""), opts.diag);<NL>        const k = self.call();<NL>        var d: ?*c.tupl_decision = null;
+zig bulk check drops an item's context @@ sdk/zig/src/tupl.zig @@ zig @@ for (reqs, rs) |r, *cr| cr.* = try cCheck(a, r, opts.diag); @@ for (reqs, rs) |r, *cr| cr.* = try cCheck(a, r.with(""), opts.diag);
+zig lookup drops its context @@ sdk/zig/src/tupl.zig @@ zig @@ .subject = try cSubject(a, req.subject, opts.diag), .context = try cContext(a, req.context, opts.diag) }; @@ .subject = try cSubject(a, req.subject, opts.diag), .context = null };
+zig lookupSubjects drops its context @@ sdk/zig/src/tupl.zig @@ zig @@ .subject_type = try cstr(a, req.subject_type, opts.diag), .context = try cContext(a, req.context, opts.diag) }; @@ .subject_type = try cstr(a, req.subject_type, opts.diag), .context = null };
+zig check's with sets nothing @@ sdk/zig/src/tupl.zig @@ zig @@ pub fn with(r: CheckRequest, context: []const u8) CheckRequest {<NL>        var out = r;<NL>        out.context = context; @@ pub fn with(r: CheckRequest, context: []const u8) CheckRequest {<NL>        const out = r;<NL>        _ = context;
+zig lookup's with sets nothing @@ sdk/zig/src/tupl.zig @@ zig @@ pub fn with(r: LookupRequest, context: []const u8) LookupRequest {<NL>        var out = r;<NL>        out.context = context; @@ pub fn with(r: LookupRequest, context: []const u8) LookupRequest {<NL>        const out = r;<NL>        _ = context;
+zig decide reads conditional as allowed @@ sdk/zig/src/tupl.zig @@ zig @@ c.TUPL_CONDITIONAL => .conditional, @@ c.TUPL_CONDITIONAL => .allowed,
+zig decide hides the missing parameters @@ sdk/zig/src/tupl.zig @@ zig @@ return d.raw.n_missing; @@ return d.raw.n_missing * 0;
+zig relationship prints no caveat @@ sdk/zig/src/tupl.zig @@ zig @@ try w.print("[{s}", .{cav.name});<NL>            if (cav.context.len > 0) try w.print(":{s}", .{cav.context});<NL>            try w.writeAll("]"); @@ _ = cav;
+zig caveated sets nothing @@ sdk/zig/src/tupl.zig @@ zig @@         var out = r;<NL>        out.caveat = .{ .name = name, .context = context }; @@         const out = r;<NL>        _ = name;<NL>        _ = context;
+c explanation drops conditional @@ sdk/c/src/tupl.c @@ c @@ e->conditional = rd_bool(r, o, "conditional"); @@ e->conditional = false;
+c explanation takes a conditional of the wrong type @@ sdk/c/src/tupl.c @@ c @@ e->conditional = rd_bool(r, o, "conditional"); @@ e->conditional = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "conditional"));
+cpp explanation drops conditional @@ sdk/cpp/src/tupl.cpp @@ cpp @@ e.note, {}, e.more, e.conditional}; @@ e.note, {}, e.more, false};
+zig explanation drops conditional @@ sdk/zig/src/tupl.zig @@ zig @@ return e.raw.conditional; @@ return e.raw.conditional and false;

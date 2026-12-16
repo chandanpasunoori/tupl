@@ -43,20 +43,70 @@ fn subject(s: []const u8) tupl.Subject {
     return .{ .typ = o.typ, .id = o.id[0..h], .relation = o.id[h + 1 ..] };
 }
 
+/// The length of the JSON object at the start of s, skipping braces inside
+/// strings; null if it doesn't close.
+fn jsonObjectLen(s: []const u8) ?usize {
+    var depth: usize = 0;
+    var in_string = false;
+    var escaped = false;
+    for (s, 0..) |ch, i| {
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        switch (ch) {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                if (depth == 0) return null;
+                depth -= 1;
+                if (depth == 0) return i + 1;
+            },
+            else => {},
+        }
+    }
+    return null;
+}
+
 /// "document:readme#owner@user:alice": '@' may be in a subject id, but not
-/// before the relation ends. It may end in [expiration:<RFC 3339 time>].
+/// before the relation ends. Then, in either order, it may have a caveat,
+/// [name] or [name:<JSON object>], and [expiration:<RFC 3339 time>]; '['
+/// ends the subject, as ids never hold one.
 fn relationship(a: Allocator, s: []const u8) !tupl.Relationship {
     const h = std.mem.indexOfScalar(u8, s, '#').?;
     const at = h + std.mem.indexOfScalar(u8, s[h..], '@').?;
-    const tag = "[expiration:";
-    const exp = std.mem.indexOfPos(u8, s, at, tag);
-    var r: tupl.Relationship = .{ .resource = object(s[0..h]), .relation = s[h + 1 .. at], .subject = subject(s[at + 1 .. exp orelse s.len]) };
-    if (exp) |e| {
-        const text = s[e + tag.len ..];
-        var us: i64 = 0;
-        if (text.len == 0 or text[text.len - 1] != ']' or !ct.tupl__parse_time(try a.dupeSentinel(u8, text[0 .. text.len - 1], 0), &us))
-            return error.BadExpiration;
-        r.expires_us = us;
+    const end = std.mem.indexOfScalarPos(u8, s, at, '[') orelse s.len;
+    var r: tupl.Relationship = .{ .resource = object(s[0..h]), .relation = s[h + 1 .. at], .subject = subject(s[at + 1 .. end]) };
+    var rest = s[end..];
+    while (rest.len > 0) {
+        if (rest[0] != '[') return error.BadSuffix;
+        const n = std.mem.indexOfAny(u8, rest[1..], ":]") orelse return error.BadSuffix;
+        const name = rest[1 .. 1 + n];
+        const has_value = rest[1 + n] == ':';
+        var value: []const u8 = "";
+        rest = rest[2 + n ..];
+        if (has_value) {
+            const len = if (!std.mem.eql(u8, name, "expiration") and rest.len > 0 and rest[0] == '{')
+                jsonObjectLen(rest) orelse return error.BadSuffix
+            else
+                std.mem.indexOfScalar(u8, rest, ']') orelse return error.BadSuffix;
+            if (len >= rest.len or rest[len] != ']') return error.BadSuffix;
+            value = rest[0..len];
+            rest = rest[len + 1 ..];
+        }
+        if (std.mem.eql(u8, name, "expiration")) {
+            var us: i64 = 0;
+            if (!ct.tupl__parse_time(try a.dupeSentinel(u8, value, 0), &us)) return error.BadExpiration;
+            r.expires_us = us;
+        } else {
+            r = r.caveated(name, value);
+        }
     }
     return r;
 }
@@ -80,10 +130,17 @@ fn filter(f: Value) tupl.Filter {
     return out;
 }
 
-fn checkOf(o: Value) tupl.CheckRequest {
+/// A step's context, as the text the SDK takes; "" when it has none.
+fn contextOf(a: Allocator, o: Value) ![]const u8 {
+    const v = o.object.get("context") orelse return "";
+    if (v != .object) return error.ContextNotAnObject;
+    return std.fmt.allocPrint(a, "{f}", .{std.json.fmt(v, .{})});
+}
+
+fn checkOf(a: Allocator, o: Value) !tupl.CheckRequest {
     var r: tupl.CheckRequest = .{ .resource = object(str(o, "resource")), .permission = str(o, "permission"), .subject = subject(str(o, "subject")) };
     if (o.object.get("legacy_allowed")) |l| r.legacy_allowed = l.bool;
-    return r;
+    return r.with(try contextOf(a, o));
 }
 
 /// The compared op, read by sdk/c's helper: the server's compared checks by
@@ -123,11 +180,29 @@ fn strings(a: Allocator, list: []const []const u8) !Value {
 fn call(a: Allocator, where: []const u8, z: tupl.Client, s: Value, tok: *tupl.Token, diag: *tupl.Diagnostics) !?Value {
     const op = str(s, "op");
     const o: tupl.CallOptions = .{ .diag = diag };
-    if (std.mem.eql(u8, op, "check")) return .{ .bool = try z.check(checkOf(s), o) };
+    if (std.mem.eql(u8, op, "check")) {
+        // decide, so that false is a denial and a conditional answer is
+        // "conditional", with what it lacks.
+        var d = try z.decide(try checkOf(a, s), o);
+        defer d.deinit();
+        if (d.result != .conditional) return .{ .bool = d.result == .allowed };
+        if (s.object.get("missing")) |want| {
+            var same = want.array.items.len == d.missingCount();
+            if (same) for (want.array.items, 0..) |w, i| {
+                if (!std.mem.eql(u8, w.string, d.missing(i))) same = false;
+            };
+            if (!same) {
+                var got: std.ArrayList(u8) = .empty;
+                for (0..d.missingCount()) |i| try got.print(a, " {s}", .{d.missing(i)});
+                fail(where, "conditional, lacking{s}; want it to lack {f}", .{ got.items, std.json.fmt(want, .{}) });
+            }
+        }
+        return .{ .string = "conditional" };
+    }
     if (std.mem.eql(u8, op, "check_all")) {
         const cs = items(s, "checks");
         const reqs = try a.alloc(tupl.CheckRequest, cs.len);
-        for (cs, reqs) |v, *r| r.* = checkOf(v);
+        for (cs, reqs) |v, *r| r.* = try checkOf(a, v);
         const allowed = try a.alloc(bool, cs.len);
         try z.checkAll(reqs, allowed, o);
         var arr = std.json.Array.init(a);
@@ -135,7 +210,7 @@ fn call(a: Allocator, where: []const u8, z: tupl.Client, s: Value, tok: *tupl.To
         return .{ .array = arr };
     }
     if (std.mem.eql(u8, op, "explain")) {
-        var x = try z.explain(checkOf(s), o);
+        var x = try z.explain(try checkOf(a, s), o);
         defer x.deinit();
         var found = std.StringHashMap(void).init(a);
         if (x.explanation) |e| try walkExplanation(e, &found);
@@ -175,14 +250,14 @@ fn call(a: Allocator, where: []const u8, z: tupl.Client, s: Value, tok: *tupl.To
         return try strings(a, got.items);
     }
     if (std.mem.eql(u8, op, "lookup")) {
-        var it = try z.lookup(.{ .resource_type = str(s, "resource_type"), .permission = str(s, "permission"), .subject = subject(str(s, "subject")) }, o);
+        var it = try z.lookup(.{ .resource_type = str(s, "resource_type"), .permission = str(s, "permission"), .subject = subject(str(s, "subject")), .context = try contextOf(a, s) }, o);
         defer it.deinit();
         var got: std.ArrayList([]const u8) = .empty;
         while (try it.next()) |id| try got.append(a, try a.dupe(u8, id));
         return try strings(a, got.items);
     }
     if (std.mem.eql(u8, op, "lookup_subjects")) {
-        var it = try z.lookupSubjects(.{ .resource = object(str(s, "resource")), .permission = str(s, "permission"), .subject_type = str(s, "subject_type") }, o);
+        var it = try z.lookupSubjects(.{ .resource = object(str(s, "resource")), .permission = str(s, "permission"), .subject_type = str(s, "subject_type"), .context = try contextOf(a, s) }, o);
         defer it.deinit();
         var got: std.ArrayList([]const u8) = .empty;
         while (try it.next()) |sub| try got.append(a, try std.fmt.allocPrint(a, "{f}", .{sub}));

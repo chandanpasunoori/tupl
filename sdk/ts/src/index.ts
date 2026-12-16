@@ -25,6 +25,16 @@ export interface SubjectRef {
   relation?: string;
 }
 
+/** Caveats' parameters: a JSON object, such as { user_ip: "10.1.2.3" }. */
+export type Context = Record<string, unknown>;
+
+/** A caveat of the schema, and the context stored with it. */
+export interface Caveat {
+  name: string;
+  /** Parameters stored with the relationship. Where a request's context sets the same one, this one wins. Unset, none. */
+  context?: Context;
+}
+
 export interface Relationship {
   resource: ObjectRef;
   relation: string;
@@ -36,6 +46,12 @@ export interface Relationship {
    * string, not a Date, because a Date holds only milliseconds.
    */
   expiresAt?: string;
+  /**
+   * The caveat the relationship counts under: only where it holds for the
+   * request's context and the context stored here. The schema must list the
+   * subject type "with" it. Unset, none.
+   */
+  caveat?: Caveat;
 }
 
 export interface CheckRequest {
@@ -44,6 +60,11 @@ export interface CheckRequest {
   subject: SubjectRef;
   /** Another system's decision for the same question; see Check.comparedWith. Unset sends none. */
   legacyAllowed?: boolean;
+  /**
+   * Caveats' parameters, at most 4 KiB as JSON. Where a relationship stores
+   * a value for the same parameter, the stored one wins. Unset sends none.
+   */
+  context?: Context;
 }
 
 /** A check, as can(...).on(...) builds it. */
@@ -51,14 +72,16 @@ export class Check implements CheckRequest {
   readonly resource: ObjectRef;
   readonly permission: string;
   readonly subject: SubjectRef;
-  // Declared only, so an unset decision isn't a field at all.
+  // Declared only, so an unset decision or context isn't a field at all.
   declare readonly legacyAllowed?: boolean;
+  declare readonly context?: Context;
 
-  constructor(resource: ObjectRef, permission: string, subject: SubjectRef, legacyAllowed?: boolean) {
+  constructor(resource: ObjectRef, permission: string, subject: SubjectRef, legacyAllowed?: boolean, context?: Context) {
     this.resource = resource;
     this.permission = permission;
     this.subject = subject;
     if (legacyAllowed !== undefined) this.legacyAllowed = legacyAllowed;
+    if (context !== undefined) this.context = context;
   }
 
   /**
@@ -67,7 +90,12 @@ export class Check implements CheckRequest {
    * compares the two, counts the outcome and logs a disagreement.
    */
   comparedWith(allowed: boolean): Check {
-    return new Check(this.resource, this.permission, this.subject, allowed);
+    return new Check(this.resource, this.permission, this.subject, allowed, this.context);
+  }
+
+  /** The check with caveats' parameters: user("alice").can("view").on("document", "readme").with({ user_ip: ip }). */
+  with(context: Context): Check {
+    return new Check(this.resource, this.permission, this.subject, this.legacyAllowed, context);
   }
 }
 
@@ -75,12 +103,63 @@ export interface LookupRequest {
   resourceType: string;
   permission: string;
   subject: SubjectRef;
+  /** Caveats' parameters, as in CheckRequest. A lookup returns only what is allowed, not what a caveat leaves conditional. */
+  context?: Context;
+}
+
+/** A resource lookup, as can(...).all(...) builds it. */
+export class Lookup implements LookupRequest {
+  readonly resourceType: string;
+  readonly permission: string;
+  readonly subject: SubjectRef;
+  declare readonly context?: Context;
+
+  constructor(resourceType: string, permission: string, subject: SubjectRef, context?: Context) {
+    this.resourceType = resourceType;
+    this.permission = permission;
+    this.subject = subject;
+    if (context !== undefined) this.context = context;
+  }
+
+  /** The lookup with caveats' parameters. */
+  with(context: Context): Lookup {
+    return new Lookup(this.resourceType, this.permission, this.subject, context);
+  }
 }
 
 export interface SubjectsRequest {
   resource: ObjectRef;
   permission: string;
   subjectType: string;
+  /** Caveats' parameters, as in LookupRequest. */
+  context?: Context;
+}
+
+/** A subject lookup, as subjects(...).can(...).on(...) builds it. */
+export class SubjectsLookup implements SubjectsRequest {
+  readonly resource: ObjectRef;
+  readonly permission: string;
+  readonly subjectType: string;
+  declare readonly context?: Context;
+
+  constructor(resource: ObjectRef, permission: string, subjectType: string, context?: Context) {
+    this.resource = resource;
+    this.permission = permission;
+    this.subjectType = subjectType;
+    if (context !== undefined) this.context = context;
+  }
+
+  /** The lookup with caveats' parameters. */
+  with(context: Context): SubjectsLookup {
+    return new SubjectsLookup(this.resource, this.permission, this.subjectType, context);
+  }
+}
+
+/** A check's answer: allowed, denied, or conditional on caveat parameters the request's context lacks. */
+export interface Decision {
+  result: "allowed" | "denied" | "conditional";
+  /** For a conditional answer, the caveat parameters the context lacks, sorted. Empty otherwise. */
+  missing: string[];
 }
 
 export interface SubjectFilter {
@@ -145,8 +224,8 @@ export class Asking {
   }
 
   /** Every resource of a type the subject has the permission on. */
-  all(resourceType: string): LookupRequest {
-    return { resourceType, permission: this.#permission, subject: plain(this.#subject) };
+  all(resourceType: string): Lookup {
+    return new Lookup(resourceType, this.#permission, plain(this.#subject));
   }
 }
 
@@ -169,14 +248,17 @@ export class Grant implements Relationship {
   readonly resource: ObjectRef;
   readonly relation: string;
   readonly subject: SubjectRef;
-  // Declared only, so a relationship that never expires has no such field.
+  // Declared only, so a relationship that never expires, or has no caveat,
+  // has no such field.
   declare readonly expiresAt?: string;
+  declare readonly caveat?: Caveat;
 
-  constructor(resource: ObjectRef, relation: string, subject: SubjectRef, expiresAt?: string) {
+  constructor(resource: ObjectRef, relation: string, subject: SubjectRef, expiresAt?: string, caveat?: Caveat) {
     this.resource = resource;
     this.relation = relation;
     this.subject = subject;
     if (expiresAt !== undefined) this.expiresAt = expiresAt;
+    if (caveat !== undefined) this.caveat = caveat;
   }
 
   /**
@@ -187,7 +269,18 @@ export class Grant implements Relationship {
     const s = t instanceof Date ? (Number.isNaN(t.getTime()) ? "" : t.toISOString()) : t;
     const e = typeof s === "string" ? expiration(s) : undefined;
     if (e === undefined) throw invalid(`until takes a Date or ${expirationRule}`);
-    return new Grant(this.resource, this.relation, this.subject, e);
+    return new Grant(this.resource, this.relation, this.subject, e, this.caveat);
+  }
+
+  /**
+   * The relationship under caveat name, with context stored with it if given:
+   * .caveated("on_net", { cidr: "10.0.0.0/8" }). The schema must list its
+   * subject type "with" the caveat.
+   */
+  caveated(name: string, context?: Context): Grant {
+    const c: Caveat = context === undefined ? { name } : { name, context };
+    checkCaveat(c, "caveated");
+    return new Grant(this.resource, this.relation, this.subject, this.expiresAt, c);
   }
 }
 
@@ -198,9 +291,9 @@ export class SubjectsOf {
     this.#type = type;
   }
 
-  can(permission: string): { on(type: string, id: string): SubjectsRequest } {
+  can(permission: string): { on(type: string, id: string): SubjectsLookup } {
     const subjectType = this.#type;
-    return { on: (type, id) => ({ resource: { type, id }, permission, subjectType }) };
+    return { on: (type, id) => new SubjectsLookup({ type, id }, permission, subjectType) };
   }
 }
 
@@ -282,6 +375,8 @@ export const full = (): Consistency => ({ mode: "full" });
 export interface Explanation {
   kind: string;
   allowed: boolean;
+  /** Neither allowed nor denied: the node rests on a caveat the context leaves undecided, or one that failed. */
+  conditional: boolean;
   object?: ObjectRef;
   relation?: string;
   expr?: string;
@@ -451,12 +546,29 @@ export class Client {
     return this.toString();
   }
 
-  /** Whether the request is allowed. */
+  /**
+   * Whether the request is allowed. A conditional answer, one that rests on
+   * caveat parameters the request's context doesn't give, is false: decide
+   * tells it from a denial.
+   */
   async check(req: CheckRequest, opts?: CallOptions): Promise<boolean> {
     checkCheck(req);
     checkCallOptions(opts);
     const m = await this.#call("read", "PermissionsService/Check", this.#check(req, false), opts);
     return allowed(m.result);
+  }
+
+  /**
+   * Answers the request: allowed, denied, or conditional when a caveat its
+   * context doesn't decide stands in the way, with the parameters it lacks.
+   * Only RESULT_HAS_PERMISSION is allowed; an answer the client doesn't know
+   * is denied.
+   */
+  async decide(req: CheckRequest, opts?: CallOptions): Promise<Decision> {
+    checkCheck(req);
+    checkCallOptions(opts);
+    const m = await this.#call("read", "PermissionsService/Check", this.#check(req, false), opts);
+    return decisionIn(m);
   }
 
   /** Answers a request and says why. */
@@ -467,12 +579,12 @@ export class Client {
     return { allowed: allowed(m.result), explanation: m.explanation ? explanationIn(m.explanation) : undefined };
   }
 
-  /** Answers several requests at one revision. Fails if any fails. */
+  /** Answers several requests at one revision, each true only when allowed. Fails if any fails. */
   async checkAll(reqs: CheckRequest[], opts?: CallOptions): Promise<boolean[]> {
     if (!Array.isArray(reqs)) throw invalid("checkAll takes an array of checks");
     reqs.forEach(checkCheck);
     checkCallOptions(opts);
-    const items = reqs.map((r) => ({ resource: r.resource, permission: r.permission, subject: subjectOut(r.subject), ...legacyOut(r) }));
+    const items = reqs.map((r) => ({ ...contextOut(r.context), resource: r.resource, permission: r.permission, subject: subjectOut(r.subject), ...legacyOut(r) }));
     const m = await this.#call("read", "PermissionsService/BulkCheck", { consistency: this.#consistency(), items }, opts);
     const results: Wire[] = m.results ?? [];
     if (results.length !== reqs.length) {
@@ -530,23 +642,31 @@ export class Client {
     );
   }
 
-  /** The ids of the resources the request's subject has the permission on, in id order. */
+  /**
+   * The ids of the resources the request's subject has the permission on, in
+   * id order: only those allowed, not those a caveat leaves conditional.
+   */
   lookup(req: LookupRequest, opts?: CallOptions): AsyncGenerator<string> {
-    checkSubject(fields(req, "a lookup", ["resourceType", "permission", "subject"], ["resourceType", "permission"]).subject, "a lookup's subject");
+    const v = fields(req, "a lookup", ["resourceType", "permission", "subject", "context"], ["resourceType", "permission"]);
+    checkSubject(v.subject, "a lookup's subject");
+    checkContext(v.context, "a lookup");
     checkCallOptions(opts);
-    const body = { resourceType: req.resourceType, permission: req.permission, subject: subjectOut(req.subject) };
+    const body = { resourceType: req.resourceType, permission: req.permission, subject: subjectOut(req.subject), ...contextOut(req.context) };
     return this.#pages("PermissionsService/LookupResources", body, opts, (m) => m.resourceIds ?? []);
   }
 
   /**
    * The subjects of the request's type that have the permission on its
-   * resource, in id order. A last subject with id "*" means every other
-   * subject of the type has it too.
+   * resource, in id order: only those allowed, not those a caveat leaves
+   * conditional. A last subject with id "*" means every other subject of the
+   * type has it too.
    */
   lookupSubjects(req: SubjectsRequest, opts?: CallOptions): AsyncGenerator<SubjectRef> {
-    checkObject(fields(req, "a subject lookup", ["resource", "permission", "subjectType"], ["permission", "subjectType"]).resource, "a subject lookup's resource");
+    const v = fields(req, "a subject lookup", ["resource", "permission", "subjectType", "context"], ["permission", "subjectType"]);
+    checkObject(v.resource, "a subject lookup's resource");
+    checkContext(v.context, "a subject lookup");
     checkCallOptions(opts);
-    const body = { resource: req.resource, permission: req.permission, subjectType: req.subjectType };
+    const body = { resource: req.resource, permission: req.permission, subjectType: req.subjectType, ...contextOut(req.context) };
     return this.#pages("PermissionsService/LookupSubjects", body, opts, (m) => {
       const out: SubjectRef[] = (m.subjectIds ?? []).map((id: string) => ({ type: req.subjectType, id }));
       if (!m.nextCursor && m.everyoneElse) out.push({ type: req.subjectType, id: "*" });
@@ -599,7 +719,7 @@ export class Client {
   }
 
   #check(req: CheckRequest, explain: boolean): Wire {
-    return { consistency: this.#consistency(), resource: req.resource, permission: req.permission, subject: subjectOut(req.subject), explain, ...legacyOut(req) };
+    return { consistency: this.#consistency(), resource: req.resource, permission: req.permission, subject: subjectOut(req.subject), explain, ...legacyOut(req), ...contextOut(req.context) };
   }
 
   async *#pages<T>(path: string, body: Wire, opts: CallOptions | undefined, items: (m: Wire) => T[]): AsyncGenerator<T> {
@@ -759,11 +879,38 @@ function checkSubject(s: unknown, what: string): void {
 }
 
 function checkRelationship(r: unknown): void {
-  const v = fields(r, "a relationship", ["resource", "relation", "subject", "expiresAt"], ["relation"]);
+  const v = fields(r, "a relationship", ["resource", "relation", "subject", "expiresAt", "caveat"], ["relation"]);
   checkObject(v.resource, "a relationship's resource");
   checkSubject(v.subject, "a relationship's subject");
   if (v.expiresAt !== undefined && (typeof v.expiresAt !== "string" || expiration(v.expiresAt) === undefined)) {
     throw invalid(`a relationship: expiresAt must be ${expirationRule}; for a Date, use date.toISOString() or .until(date)`);
+  }
+  if (v.caveat !== undefined) checkCaveat(v.caveat, "a relationship's caveat");
+}
+
+// checkCaveat refuses an empty name: the server reads a caveat without one
+// as none, which would grant without the condition.
+function checkCaveat(c: unknown, what: string): void {
+  const v = fields(c, what, ["name", "context"], ["name"]);
+  if (v.name === "") throw invalid(`${what}: name must not be empty`);
+  checkContext(v.context, what);
+}
+
+// checkContext takes an unset context, or a plain object JSON can encode: a
+// Map, a Date or an array would go out as something else, or as nothing,
+// and NaN or Infinity as null.
+function checkContext(c: unknown, what: string): void {
+  if (c === undefined) return;
+  if (c === null || Object.prototype.toString.call(c) !== "[object Object]") {
+    throw invalid(`${what}: context must be a plain object of caveat parameters`);
+  }
+  try {
+    JSON.stringify(c, (_k, v: unknown) => {
+      if (typeof v === "number" && !Number.isFinite(v)) throw new Error(`${v} isn't a JSON number`);
+      return v;
+    });
+  } catch (e) {
+    throw invalid(`${what}: context can't be written as JSON: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -811,10 +958,11 @@ function checkFilter(f: unknown): void {
 }
 
 function checkCheck(r: unknown): void {
-  const v = fields(r, "a check", ["resource", "permission", "subject", "legacyAllowed"], ["permission"]);
+  const v = fields(r, "a check", ["resource", "permission", "subject", "legacyAllowed", "context"], ["permission"]);
   if (v.legacyAllowed !== undefined && typeof v.legacyAllowed !== "boolean") throw invalid("a check: legacyAllowed must be a boolean");
   checkObject(v.resource, "a check's resource");
   checkSubject(v.subject, "a check's subject");
+  checkContext(v.context, "a check");
 }
 
 const updateKinds = ["touch", "create", "delete"];
@@ -855,6 +1003,19 @@ function checkCallOptions(o: unknown, extra: readonly string[] = []): void {
 /** The deny-unless-explicit rule: only RESULT_HAS_PERMISSION allows. */
 function allowed(result: unknown): boolean {
   return result === "RESULT_HAS_PERMISSION";
+}
+
+// decisionIn reads a check's answer by the same rule: allowed only for
+// RESULT_HAS_PERMISSION, conditional only for RESULT_CONDITIONAL, with the
+// parameters it lacks, and denied for anything else.
+function decisionIn(m: Wire): Decision {
+  if (allowed(m.result)) return { result: "allowed", missing: [] };
+  if (m.result !== "RESULT_CONDITIONAL") return { result: "denied", missing: [] };
+  const missing: unknown = m.missingContext ?? [];
+  if (!Array.isArray(missing) || !missing.every((p) => typeof p === "string")) {
+    throw new TuplError("internal", `the server sent a missingContext that isn't a list of names: ${JSON.stringify(m.missingContext)}`);
+  }
+  return { result: "conditional", missing };
 }
 
 const codes = new Set([
@@ -903,10 +1064,18 @@ function legacyOut(r: CheckRequest): Wire {
   return r.legacyAllowed === undefined ? {} : { legacyAllowed: r.legacyAllowed };
 }
 
-// relationshipOut sends expiresAt only when it is set, in the server's form.
+// contextOut is a request's or a caveat's context on the wire: there only
+// when it has a parameter, as the Go client sends it.
+function contextOut(c: Context | undefined): Wire {
+  return c === undefined || Object.keys(c).length === 0 ? {} : { context: c };
+}
+
+// relationshipOut sends expiresAt and the caveat only when they are set,
+// in the server's form.
 function relationshipOut(r: Relationship): Wire {
   const out: Wire = { resource: r.resource, relation: r.relation, subject: subjectOut(r.subject) };
   if (r.expiresAt !== undefined) out.expiresAt = expiration(r.expiresAt);
+  if (r.caveat !== undefined) out.caveat = { name: r.caveat.name, ...contextOut(r.caveat.context) };
   return out;
 }
 
@@ -922,6 +1091,19 @@ function relationshipIn(r: Wire): Relationship {
     if (e === undefined) throw new TuplError("internal", `the server sent an expiresAt that isn't ${expirationRule}: ${JSON.stringify(r.expiresAt)}`);
     out.expiresAt = e;
   }
+  // The same for a caveat: read as none, it would show access under a
+  // condition as access without one.
+  if (r.caveat != null) out.caveat = caveatIn(r.caveat);
+  return out;
+}
+
+function caveatIn(c: Wire): Caveat {
+  const isObject = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (!isObject(c) || typeof c.name !== "string" || c.name === "" || (c.context != null && !isObject(c.context))) {
+    throw new TuplError("internal", `the server sent a caveat that isn't a name and a context object: ${JSON.stringify(c)}`);
+  }
+  const out: Caveat = { name: c.name };
+  if (c.context != null && Object.keys(c.context).length > 0) out.context = c.context;
   return out;
 }
 
@@ -955,9 +1137,15 @@ function filterIn(f: Wire): Filter {
 }
 
 function explanationIn(e: Wire): Explanation {
+  // Absent or null is false, as in proto3 JSON. Anything but a boolean is an
+  // error, so a node that rests on a caveat is never shown as decided.
+  if (e.conditional != null && typeof e.conditional !== "boolean") {
+    throw new TuplError("internal", `the server sent an explanation whose conditional isn't a boolean: ${JSON.stringify(e.conditional)}`);
+  }
   return {
     kind: e.kind ?? "",
     allowed: !!e.allowed,
+    conditional: e.conditional === true,
     object: e.object,
     relation: e.relation,
     expr: e.expr,
@@ -985,11 +1173,34 @@ export function subjectString(s: SubjectRef): string {
 }
 
 /**
- * The string form of a relationship: document:readme#owner@user:alice, and
- * document:readme#viewer@user:alice[expiration:2026-12-31T00:00:00Z] for one
- * that expires.
+ * The string form of a relationship: document:readme#owner@user:alice, with
+ * its caveat, [on_net] or [on_net:{"cidr":"10.0.0.0/8"}] with the context
+ * as compact JSON with its keys sorted, then
+ * [expiration:2026-12-31T00:00:00Z] for one that expires.
  */
 export function relationshipString(r: Relationship): string {
   const key = `${r.resource.type}:${r.resource.id}#${r.relation}@${subjectString(r.subject)}`;
-  return r.expiresAt === undefined ? key : `${key}[expiration:${expiration(r.expiresAt) ?? r.expiresAt}]`;
+  const s = r.caveat === undefined ? key : key + caveatString(r.caveat);
+  return r.expiresAt === undefined ? s : `${s}[expiration:${expiration(r.expiresAt) ?? r.expiresAt}]`;
+}
+
+function caveatString(c: Caveat): string {
+  if (c.context === undefined || Object.keys(c.context).length === 0) return `[${c.name}]`;
+  // Through JSON first, so the text is what would be sent: a Date as its
+  // ISO string, an undefined parameter left out.
+  return `[${c.name}:${sortedJSON(JSON.parse(JSON.stringify(c.context)))}]`;
+}
+
+// sortedJSON writes JSON data compactly with every object's keys sorted, as
+// Go's json.Marshal writes a map: the form the server stores a context in.
+// It writes the text itself, because an object lists integer-like keys
+// first whatever order they were added in.
+function sortedJSON(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(sortedJSON).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    const keys = Object.keys(o).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${sortedJSON(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
 }

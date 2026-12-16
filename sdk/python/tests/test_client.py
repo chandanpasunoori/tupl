@@ -82,6 +82,7 @@ def test_deny_unless_explicit(make: Any, result: Any) -> None:
     assert c.check(ALICE_EDITS) is False
     assert c.explain(ALICE_EDITS)[0] is False
     assert c.check_all([ALICE_EDITS, ALICE_EDITS]) == [False, False]
+    assert c.decide(ALICE_EDITS).result == ("conditional" if result == "RESULT_CONDITIONAL" else "denied")
 
 
 def test_allowed(make: Any) -> None:
@@ -499,6 +500,275 @@ def test_malformed_expiration_is_an_error(make: Any, value: Any) -> None:
     assert info.value.code == "internal", str(info.value)
 
 
+ON_NET = {"cidr": "10.0.0.0/8"}
+
+
+def test_explanation_marks_what_is_conditional(make: Any) -> None:
+    """An explanation's nodes say which are conditional, at every depth;
+    absent is not."""
+    tree = {
+        "kind": "permission",
+        "conditional": True,
+        "note": "needs user_ip",
+        "children": [
+            {"kind": "relationship", "allowed": False},
+            {
+                "kind": "union",
+                "conditional": False,
+                "children": [{"kind": "relationship", "conditional": True, "relationship": "doc:d#viewer@user:ann[c]"}],
+            },
+        ],
+    }
+    fake = Fake(lambda *_: reply({"result": "RESULT_CONDITIONAL", "explanation": tree}))
+    allowed, exp = client(make, fake).explain(ALICE_EDITS.with_({"cidr": "10.0.0.0/8"}))
+    assert allowed is False and exp is not None
+
+    def walk(e: tupl.Explanation) -> list[Any]:
+        return [e.kind, e.conditional, [walk(c) for c in e.children]]
+
+    assert walk(exp) == [
+        "permission",
+        True,
+        [["relationship", False, []], ["union", False, [["relationship", True, []]]]],
+    ]
+    assert json.loads(fake.requests[0].content)["context"] == {"cidr": "10.0.0.0/8"}
+    # Built by hand, as before the field was added, it isn't conditional.
+    assert tupl.Explanation("nil", False).conditional is False
+
+
+def test_caveat_is_sent_only_when_set(make: Any) -> None:
+    """A caveat goes out with its name, and with its context only when that
+    has a parameter; a relationship without one sends none."""
+    fake = Fake(lambda *_: OK())
+    c = client(make, fake)
+    rel = tupl.user("alice").as_("viewer").on("document", "readme")
+    c.grant(rel)
+    c.write(
+        tupl.touch(
+            rel.caveated("on_net", ON_NET),
+            rel.caveated("on_net"),
+            rel.caveated("on_net", {}),
+            {**_rel("bob"), "caveat": {"name": "on_net", "context": {"cidr": "192.168.0.0/16"}}},
+        ),
+        tupl.create(rel.caveated("on_net", ON_NET).until(datetime(2100, 1, 1, tzinfo=UTC))),
+    )
+    sent = [[u["relationship"].get("caveat", "unset") for u in json.loads(r.content)["updates"]] for r in fake.requests]
+    assert sent == [
+        ["unset"],
+        [
+            {"name": "on_net", "context": {"cidr": "10.0.0.0/8"}},
+            {"name": "on_net"},
+            {"name": "on_net"},
+            {"name": "on_net", "context": {"cidr": "192.168.0.0/16"}},
+            {"name": "on_net", "context": {"cidr": "10.0.0.0/8"}},
+        ],
+    ]
+    assert json.loads(fake.requests[1].content)["updates"][4]["relationship"] == {
+        "resource": {"type": "document", "id": "readme"},
+        "relation": "viewer",
+        "subject": {"type": "user", "id": "alice"},
+        "expiresAt": "2100-01-01T00:00:00Z",
+        "caveat": {"name": "on_net", "context": {"cidr": "10.0.0.0/8"}},
+    }
+    assert rel.caveat is None, "caveated changed the relationship it was called on"
+
+
+def test_caveat_text_form() -> None:
+    """str(r) shows the caveat before the expiration, its context as compact
+    JSON with the keys sorted at every depth, as the conformance cases write
+    it."""
+    rel = tupl.user("alice").as_("viewer").on("document", "readme")
+    ctx = {"z": [3, "b", {"y": 1, "x": None}], "a": {"d": True, "c": "é"}, "m": 1.5}
+    assert str(rel.caveated("c", ctx).until(datetime(2100, 1, 1, tzinfo=UTC))) == (
+        'document:readme#viewer@user:alice[c:{"a":{"c":"é","d":true},"m":1.5,"z":[3,"b",{"x":null,"y":1}]}]'
+        "[expiration:2100-01-01T00:00:00Z]"
+    )
+    assert str(rel.caveated("c")) == str(rel.caveated("c", {})) == "document:readme#viewer@user:alice[c]"
+    # A context doesn't stop a relationship being hashed.
+    assert len({rel.caveated("c", {"a": "1"}), rel.caveated("c", {"a": "1"}), rel.caveated("c", {"a": "2"}), rel}) == 3
+
+
+def test_context_is_sent_only_when_set(make: Any) -> None:
+    """A check, a decide, an explain, each check of a check_all and both
+    lookups (on every page) send their context; none, or an empty one,
+    sends none."""
+
+    def answer(_n: int, path: str, body: dict[str, Any]) -> httpx.Response:
+        more = "" if body.get("cursor") else "c"
+        if path.endswith("/BulkCheck"):
+            return reply({"results": [{"result": "RESULT_HAS_PERMISSION"} for _ in body["items"]]})
+        if path.endswith("/LookupResources"):
+            return reply({"resourceIds": ["x"], "nextCursor": more})
+        if path.endswith("/LookupSubjects"):
+            return reply({"subjectIds": ["a"], "nextCursor": more})
+        return reply({"result": "RESULT_HAS_PERMISSION"})
+
+    fake = Fake(answer)
+    c = client(make, fake)
+    ip = {"user_ip": "10.1.2.3"}
+    both = {"user_ip": "10.1.2.3", "cidr": "10.0.0.0/8"}
+    plain = {
+        "resource": {"type": "document", "id": "readme"},
+        "permission": "edit",
+        "subject": {"type": "user", "id": "alice"},
+    }
+    assert c.check(ALICE_EDITS.with_(ip)) is True
+    c.check(ALICE_EDITS)
+    c.check(ALICE_EDITS.with_({}))
+    c.check({**plain, "context": both})
+    assert c.decide(ALICE_EDITS.with_(both)) == tupl.Decision("allowed")
+    c.explain(ALICE_EDITS.with_(ip))
+    c.check_all([ALICE_EDITS.with_(ip), ALICE_EDITS, ALICE_EDITS.with_({"n": ["a", True]}).compared_with(False)])
+    resources = tupl.user("alice").can("view").all("document")
+    assert list(c.lookup(resources.with_(ip))) == ["x", "x"]
+    list(c.lookup(resources))
+    holders = tupl.subjects("user").can("view").on("document", "readme")
+    list(c.lookup_subjects(holders.with_(ip)))
+    list(c.lookup_subjects(holders))
+
+    def context(b: dict[str, Any]) -> Any:
+        return b.get("context", "unset")
+
+    sent = []
+    for r in fake.requests:
+        body = json.loads(r.content)
+        sent.append([context(x) for x in body["items"]] if r.url.path.endswith("/BulkCheck") else context(body))
+    assert sent == [
+        ip,
+        "unset",
+        "unset",
+        both,
+        both,
+        ip,
+        [ip, "unset", {"n": ["a", True]}],
+        ip,
+        ip,
+        "unset",
+        "unset",
+        ip,
+        ip,
+        "unset",
+        "unset",
+    ]
+    assert ALICE_EDITS.context is None, "with_ changed the check it was called on"
+
+
+def test_reply_caveat_is_read(make: Any) -> None:
+    """A caveat comes back with its name and its context; no caveat, null,
+    and no context or an empty one are none."""
+    rels = [
+        _rel("a", caveat={"name": "on_net", "context": {"cidr": "10.0.0.0/8"}}),
+        _rel("b", caveat={"name": "on_net"}),
+        _rel("c", caveat={"name": "on_net", "context": {}}),
+        _rel("d", caveat={"name": "on_net", "context": None}),
+        _rel("e", caveat=None),
+        _rel("f"),
+        _rel("g", caveat={"name": "on_net", "context": {"cidr": "10.0.0.0/8"}}, expiresAt="2100-01-01T00:00:00Z"),
+        _rel("h", caveat={"name": "c", "context": {"z": ["b", {"y": True, "x": "1"}], "a": "é"}}),
+    ]
+
+    def answer(_n: int, path: str, _b: dict[str, Any]) -> httpx.Response:
+        if path.endswith("/ReadRelationships"):
+            return reply({"relationships": rels})
+        sample = [_rel("i", caveat={"name": "on_net", "context": {"cidr": "10.0.0.0/8"}})]
+        return reply({"writtenAt": "tok", "orphans": [{"reason": "r", "filter": {}, "count": 1, "sample": sample}]})
+
+    c = client(make, Fake(answer))
+    got = list(c.read(tupl.match("document")))
+    assert [(r.subject.id, r.caveat) for r in got] == [
+        ("a", tupl.Caveat("on_net", {"cidr": "10.0.0.0/8"})),
+        ("b", tupl.Caveat("on_net")),
+        ("c", tupl.Caveat("on_net")),
+        ("d", tupl.Caveat("on_net")),
+        ("e", None),
+        ("f", None),
+        ("g", tupl.Caveat("on_net", {"cidr": "10.0.0.0/8"})),
+        ("h", tupl.Caveat("c", {"a": "é", "z": ["b", {"x": "1", "y": True}]})),
+    ]
+    assert [str(r) for r in got] == [
+        'document:readme#viewer@user:a[on_net:{"cidr":"10.0.0.0/8"}]',
+        "document:readme#viewer@user:b[on_net]",
+        "document:readme#viewer@user:c[on_net]",
+        "document:readme#viewer@user:d[on_net]",
+        "document:readme#viewer@user:e",
+        "document:readme#viewer@user:f",
+        'document:readme#viewer@user:g[on_net:{"cidr":"10.0.0.0/8"}][expiration:2100-01-01T00:00:00Z]',
+        'document:readme#viewer@user:h[c:{"a":"é","z":["b",{"x":"1","y":true}]}]',
+    ]
+    assert len(set(got)) == len(got)
+    sample = c.write_schema("definition user {}").orphans[0].sample[0]
+    assert str(sample) == 'document:readme#viewer@user:i[on_net:{"cidr":"10.0.0.0/8"}]'
+
+
+MALFORMED_CAVEATS = [
+    "on_net",
+    "",
+    1,
+    True,
+    [],
+    {},
+    {"name": ""},
+    {"name": 1},
+    {"name": None, "context": {"cidr": "10.0.0.0/8"}},
+    {"context": {"cidr": "10.0.0.0/8"}},
+    {"name": "on_net", "context": '{"cidr":"10.0.0.0/8"}'},
+    {"name": "on_net", "context": ["cidr"]},
+    {"name": "on_net", "context": 1},
+]
+
+
+@pytest.mark.parametrize("value", MALFORMED_CAVEATS, ids=[repr(v) for v in MALFORMED_CAVEATS])
+def test_malformed_caveat_is_an_error(make: Any, value: Any) -> None:
+    """A malformed caveat fails the read: read as none, it would show access
+    under a condition as access without one."""
+    fake = Fake(lambda *_: reply({"relationships": [_rel("a", caveat=value)]}))
+    with pytest.raises(TuplError) as info:
+        list(client(make, fake).read(tupl.match("document")))
+    assert info.value.code == "internal", str(info.value)
+
+
+DECISIONS = [
+    ({"result": "RESULT_HAS_PERMISSION"}, tupl.Decision("allowed")),
+    ({"result": "RESULT_NO_PERMISSION"}, tupl.Decision("denied")),
+    (
+        {"result": "RESULT_CONDITIONAL", "missingContext": ["cidr", "user_ip"]},
+        tupl.Decision("conditional", ("cidr", "user_ip")),
+    ),
+    ({"result": "RESULT_CONDITIONAL", "allowed": True}, tupl.Decision("conditional")),
+    ({"result": "RESULT_CONDITIONAL", "missingContext": []}, tupl.Decision("conditional")),
+    ({"result": "RESULT_UNSPECIFIED", "missingContext": ["user_ip"]}, tupl.Decision("denied")),
+    ({"missingContext": ["user_ip"]}, tupl.Decision("denied")),
+]
+
+
+@pytest.mark.parametrize("body,want", DECISIONS, ids=[json.dumps(d[0]) for d in DECISIONS])
+def test_decide(make: Any, body: dict[str, Any], want: tupl.Decision) -> None:
+    """decide tells allowed, denied and conditional apart, with what a
+    conditional answer lacks; check, explain and check_all allow only what
+    is allowed, never what is conditional."""
+
+    def answer(_n: int, path: str, _b: dict[str, Any]) -> httpx.Response:
+        return reply({"results": [body]} if path.endswith("/BulkCheck") else body)
+
+    c = client(make, Fake(answer))
+    assert c.decide(ALICE_EDITS) == want
+    allowed = want.result == "allowed"
+    assert c.check(ALICE_EDITS) is allowed
+    assert c.explain(ALICE_EDITS)[0] is allowed
+    assert c.check_all([ALICE_EDITS]) == [allowed]
+
+
+MALFORMED_MISSING = ["user_ip", [1], [None], ["cidr", 2], {"user_ip": True}, 1, True]
+
+
+@pytest.mark.parametrize("value", MALFORMED_MISSING, ids=[repr(v) for v in MALFORMED_MISSING])
+def test_malformed_missing_context_is_an_error(make: Any, value: Any) -> None:
+    fake = Fake(lambda *_: reply({"result": "RESULT_CONDITIONAL", "missingContext": value}))
+    with pytest.raises(TuplError) as info:
+        client(make, fake).decide(ALICE_EDITS)
+    assert info.value.code == "internal", str(info.value)
+
+
 def test_short_bulk_reply(make: Any) -> None:
     fake = Fake(lambda *_: reply({"results": [{"result": "RESULT_HAS_PERMISSION"}]}))
     with pytest.raises(TuplError) as info:
@@ -520,8 +790,24 @@ BAD_INPUTS: dict[str, Callable[[Any], Any]] = {
             "resource": {"type": "d", "id": "x"},
             "relation": "owner",
             "subject": {"type": "user", "id": "a"},
-            "caveat": "x",
+            "condition": "x",
         }
+    ),
+    # A caveat that would be sent as none, or with its context dropped.
+    "a caveat that is a str": lambda c: c.grant({**_rel("a"), "caveat": "on_net"}),
+    "a caveat without a name": lambda c: c.grant(REL.caveated("")),
+    "a caveat dict without a name": lambda c: c.grant({**_rel("a"), "caveat": {"context": ON_NET}}),
+    "an unknown field in a caveat": lambda c: c.grant({**_rel("a"), "caveat": {"name": "on_net", "contxt": ON_NET}}),
+    "a caveat's context that is a str": lambda c: c.grant(REL.caveated("on_net", '{"cidr":"10.0.0.0/8"}')),  # type: ignore[arg-type]
+    "a caveat's context JSON can't encode": lambda c: c.grant(REL.caveated("on_net", {"cidr": object()})),
+    "a context that is a list": lambda c: c.check(ALICE_EDITS.with_([("user_ip", "10.1.2.3")])),  # type: ignore[arg-type]
+    "a context with NaN": lambda c: c.decide(ALICE_EDITS.with_({"n": float("nan")})),
+    "a context with a set": lambda c: c.check_all([ALICE_EDITS.with_({"cidrs": {"10.0.0.0/8"}})]),
+    "a context with a key that isn't a str": lambda c: c.lookup(
+        tupl.user("a").can("view").all("document").with_({1: "10.1.2.3"})  # type: ignore[dict-item]
+    ),
+    "a subject lookup's context that is a str": lambda c: c.lookup_subjects(
+        tupl.subjects("user").can("view").on("document", "readme").with_("user_ip=10.1.2.3")  # type: ignore[arg-type]
     ),
     "an unknown field in a relationship's subject": lambda c: c.grant(
         {
@@ -642,6 +928,11 @@ def test_shared_denials(make: Any, row: dict[str, Any]) -> None:
     except TuplError:
         allowed = False
     assert allowed is False
+    try:
+        decided = client(make, fake).decide(ALICE_EDITS).result
+    except TuplError:
+        decided = "an error"
+    assert decided != "allowed"
 
 
 class Raw:

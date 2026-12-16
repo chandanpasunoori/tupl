@@ -45,18 +45,20 @@ Every step has an `op` and may have:
 - `error` and `reason`: the call must fail with this code (invalid_argument, failed_precondition, ...) and, when given, this reason (precondition, no_schema, orphans, bad_token, ...);
 - `save`: keep the call's token (writes and schema calls) under this name;
 - `want`: what the call returns, compared as JSON;
-- `legacy_allowed`, on a check and on each check of a check_all: true or false, another system's decision, which the runner sends with the SDK's option for it (`ComparedWith` in Go). When it is absent, the SDK sends nothing.
+- `legacy_allowed`, on a check and on each check of a check_all: true or false, another system's decision, which the runner sends with the SDK's option for it (`ComparedWith` in Go). When it is absent, the SDK sends nothing;
+- `context`, on a check, each check of a check_all, a lookup and a lookup_subjects: a JSON object of caveats' parameters, which the runner sends as the request's context (`With` in Go). When it is absent, the SDK sends none;
+- `missing`, on a check whose want is `"conditional"`: the parameters the answer must name as lacking, in order.
 
 | op | fields | want |
 |---|---|---|
-| check | resource, permission, subject, legacy_allowed | bool |
-| check_all | checks: [{resource, permission, subject, legacy_allowed}] | [bool] |
+| check | resource, permission, subject, legacy_allowed, context, missing | true when allowed, false when denied, `"conditional"` when a caveat the context doesn't decide stands in the way. The runner uses the SDK's call that tells the three apart (`Decide` in Go), so false is a denial. |
+| check_all | checks: [{resource, permission, subject, legacy_allowed, context}] | [bool], each true only when allowed |
 | explain | resource, permission, subject, relationships | bool. Every listed relationship must appear in the explanation tree. |
 | grant, revoke | relationships | (none) |
 | write | touch, create, delete; require, forbid (before) and ensure, ensure_none (after) filters | (none) |
 | read | filter | relationship strings in key order, with their expirations |
-| lookup | subject, permission, resource_type | resource ids in order |
-| lookup_subjects | subject_type, permission, resource | subject strings in order, ending with `type:*` when every other subject of the type has it |
+| lookup | subject, permission, resource_type, context | resource ids in order: only those allowed, not those conditional |
+| lookup_subjects | subject_type, permission, resource, context | subject strings in order, ending with `type:*` when every other subject of the type has it |
 | expand | resource, relation | the sorted set of subjects anywhere in the tree |
 | read_schema | | the schema text; without want, the case's schema |
 | write_schema | schema, force, dry_run | {"orphans": total stranded, "warnings": count} |
@@ -65,6 +67,8 @@ Every step has an `op` and may have:
 A filter is `{"resource_type", "resource_id", "relation", "subject": {"type", "id", "relation", "non_wildcard"}}`, with every field optional. Relationships, objects and subjects are strings: `document:readme#owner@user:alice`, `document:readme`, `team:eng#member`.
 
 A relationship that expires ends in `[expiration:<RFC 3339 time>]`: `document:readme#viewer@user:alice[expiration:2100-01-01T00:00:00.123456Z]`. The runner sends that time as the relationship's expiration. A `read` returns each relationship in the same form, its expiration in UTC with no trailing zeros in the fraction, and no fraction for a whole second: `2101-02-03T04:05:06.7Z`, `2100-06-01T12:30:00Z`.
+
+A relationship under a caveat ends in `[name]`, or `[name:<JSON object>]` with the context stored with it, before any expiration: `document:readme#viewer@user:alice[on_net:{"cidr":"10.0.0.0/8"}][expiration:2100-01-01T00:00:00Z]`. The runner sends the caveat's name and its context. A `read` returns the context as compact JSON with its keys sorted at every level. Beyond that, languages write JSON differently: the API carries numbers as doubles, which they print differently, and Go escapes `<`, `>` and `&` where the others don't. So a case's contexts hold only strings without those characters, booleans, lists and objects.
 
 The Go runner refuses a case file that would check nothing on some step, so no runner has to:
 - an unknown field, op, code, reason or limit;

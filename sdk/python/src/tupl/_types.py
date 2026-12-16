@@ -4,10 +4,11 @@ inputs that come in as plain dicts."""
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 
 class TuplError(Exception):
@@ -62,6 +63,29 @@ class Subject:
 
 
 @dataclass(frozen=True)
+class Caveat:
+    """The condition a relationship holds under: a caveat the schema
+    declares, by name, and the context stored with it, a JSON object of some
+    of its parameters. None or {} stores none."""
+
+    name: str
+    context: dict[str, Any] | None = None
+
+    # A dict can't be hashed; equal caveats have equal names.
+    def __hash__(self) -> int:
+        return hash(self.name)
+
+    def __str__(self) -> str:
+        """[name], or [name:{context}] with the context as compact JSON, its keys sorted."""
+        if not self.context:
+            return f"[{self.name}]"
+        try:
+            return f"[{self.name}:{format_context(check_context(self.context, 'a caveat'))}]"
+        except TuplError:
+            return f"[{self.name}:{self.context!r}]"
+
+
+@dataclass(frozen=True)
 class Relationship:
     resource: ObjectRef
     relation: str
@@ -69,17 +93,27 @@ class Relationship:
     # When the relationship stops counting: a timezone-aware datetime, kept
     # to the microsecond. None never expires.
     expires_at: datetime | None = None
+    # The condition it holds under; None for none.
+    caveat: Caveat | None = None
 
     def until(self, t: datetime) -> Relationship:
         """The relationship, expiring at t, a timezone-aware datetime. The
         schema must allow its subject type "with expiration"."""
         return dataclasses.replace(self, expires_at=t)
 
+    def caveated(self, name: str, context: dict[str, Any] | None = None) -> Relationship:
+        """The relationship, holding only under caveat name, with context
+        stored with it: some of the caveat's parameters. The schema must
+        allow its subject type "with name"."""
+        return dataclasses.replace(self, caveat=Caveat(name, context))
+
     def __str__(self) -> str:
         """document:readme#owner@user:alice, and
-        document:readme#viewer@user:alice[expiration:2026-12-31T00:00:00Z]
-        for one that expires."""
+        document:readme#viewer@user:alice[on_net:{"cidr":"10.0.0.0/8"}][expiration:2026-12-31T00:00:00Z]
+        for one under a caveat that expires."""
         key = f"{self.resource.type}:{self.resource.id}#{self.relation}@{self.subject}"
+        if self.caveat is not None:
+            key += str(self.caveat)
         if self.expires_at is None:
             return key
         try:
@@ -95,6 +129,8 @@ class CheckRequest:
     subject: Subject
     # Another system's decision for the same question; None sends none.
     legacy_allowed: bool | None = None
+    # Caveats' parameters; None sends none.
+    context: dict[str, Any] | None = None
 
     def compared_with(self, allowed: bool) -> CheckRequest:
         """The check, carrying another system's decision for the same
@@ -103,12 +139,35 @@ class CheckRequest:
         disagreement."""
         return dataclasses.replace(self, legacy_allowed=allowed)
 
+    def with_(self, context: dict[str, Any] | None) -> CheckRequest:
+        """The check with caveats' parameters, a JSON object:
+        .with_({"user_ip": ip}). Where a relationship stores a value for the
+        same parameter, the stored one wins."""
+        return dataclasses.replace(self, context=context)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """A check's answer. "conditional" is an answer that rests on a caveat
+    the check's context doesn't decide; missing names the parameters it
+    lacks, sorted."""
+
+    result: Literal["allowed", "denied", "conditional"]
+    missing: tuple[str, ...] = ()
+
 
 @dataclass(frozen=True)
 class LookupRequest:
     resource_type: str
     permission: str
     subject: Subject
+    # Caveats' parameters; None sends none. A lookup returns only what is
+    # allowed, never what is conditional.
+    context: dict[str, Any] | None = None
+
+    def with_(self, context: dict[str, Any] | None) -> LookupRequest:
+        """The lookup with caveats' parameters, as CheckRequest.with_."""
+        return dataclasses.replace(self, context=context)
 
 
 @dataclass(frozen=True)
@@ -116,6 +175,12 @@ class SubjectsRequest:
     resource: ObjectRef
     permission: str
     subject_type: str
+    # Caveats' parameters, as in LookupRequest.
+    context: dict[str, Any] | None = None
+
+    def with_(self, context: dict[str, Any] | None) -> SubjectsRequest:
+        """The lookup with caveats' parameters, as CheckRequest.with_."""
+        return dataclasses.replace(self, context=context)
 
 
 @dataclass(frozen=True)
@@ -290,6 +355,10 @@ class Explanation:
     note: str = ""
     children: tuple[Explanation, ...] = ()
     more: int = 0
+    # When not allowed: neither allowed nor denied, as the node rests on a
+    # caveat the context leaves undecided, or one that failed. The note
+    # says which.
+    conditional: bool = False
 
 
 @dataclass(frozen=True)
@@ -326,7 +395,7 @@ class SchemaResult:
 # to every resource.
 
 _NESTED: dict[type, dict[str, type]] = {
-    Relationship: {"resource": ObjectRef, "subject": Subject},
+    Relationship: {"resource": ObjectRef, "subject": Subject, "caveat": Caveat},
     CheckRequest: {"resource": ObjectRef, "subject": Subject},
     LookupRequest: {"subject": Subject},
     SubjectsRequest: {"resource": ObjectRef},
@@ -337,6 +406,7 @@ _WHAT = {
     ObjectRef: "an object",
     Subject: "a subject",
     Relationship: "a relationship",
+    Caveat: "a caveat",
     CheckRequest: "a check",
     LookupRequest: "a lookup",
     SubjectsRequest: "a subject lookup",
@@ -364,7 +434,7 @@ def coerce(cls: type, v: Any) -> Any:
         x = getattr(v, f.name)
         nested = _NESTED.get(cls, {}).get(f.name)
         if nested is not None:
-            if x is None and cls is Filter:
+            if x is None and (cls is Filter or f.name == "caveat"):
                 continue
             coerce(nested, x)
         elif f.name == "non_wildcard":
@@ -376,12 +446,50 @@ def coerce(cls: type, v: Any) -> Any:
         elif f.name == "expires_at":
             if x is not None:
                 check_expiration(x, what)
+        elif f.name == "context":
+            if x is not None:
+                check_context(x, what)
         elif f.name == "relation" and cls is SubjectFilter:
             if x is not None and not isinstance(x, str):
                 raise invalid(f"{what}: relation must be a str or None")
         elif not isinstance(x, str):
             raise invalid(f"{what}: {f.name} must be a str")
+    # A caveat without a name would be no caveat: the relationship would
+    # hold without its condition.
+    if cls is Caveat and not v.name:
+        raise invalid(f"{what} needs a name")
     return v
+
+
+def check_context(x: Any, what: str) -> dict[str, Any]:
+    """x, a caveat context: a dict with str keys that JSON can encode, with
+    no NaN or infinity, which JSON has no form for."""
+    if not isinstance(x, dict) or not all(isinstance(k, str) for k in x):
+        raise invalid(f"{what}: context must be a dict with str keys, or None")
+    try:
+        format_context(x)
+    except (TypeError, ValueError) as e:
+        raise invalid(f"{what}: context isn't a JSON object: {e}") from None
+    return x
+
+
+def format_context(x: dict[str, Any]) -> str:
+    """x as compact JSON with its keys sorted, the form a relationship's
+    text shows it in."""
+    return json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def parse_caveat(v: Any) -> Caveat | None:
+    """A reply's caveat; None (JSON null, or no field) is none. Anything the
+    server couldn't send is an error, never read as no caveat: that would
+    show access under a condition as access without one."""
+    if v is None:
+        return None
+    if isinstance(v, dict) and isinstance(v.get("name"), str) and v["name"]:
+        context = v.get("context")
+        if context is None or isinstance(context, dict):
+            return Caveat(v["name"], context or None)
+    raise TuplError("internal", f"the server sent a caveat that isn't a name and a JSON object: {v!r}")
 
 
 # Expirations: after the epoch, and at most the last microsecond RFC 3339

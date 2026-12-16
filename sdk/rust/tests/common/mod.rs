@@ -291,6 +291,7 @@ pub fn closed_port() -> SocketAddr {
 /// each call on its own runtime.
 pub trait Api {
     fn check(&self, r: &CheckRequest) -> Result<bool>;
+    fn decide(&self, r: &CheckRequest) -> Result<Decision>;
     fn check_all(&self, r: &[CheckRequest]) -> Result<Vec<bool>>;
     fn explain(&self, r: &CheckRequest) -> Result<(bool, Option<Explanation>)>;
     fn grant(&self, r: &[Relationship]) -> Result<Token>;
@@ -311,6 +312,9 @@ pub trait Api {
 impl Api for tupl::blocking::Client {
     fn check(&self, r: &CheckRequest) -> Result<bool> {
         tupl::blocking::Client::check(self, r)
+    }
+    fn decide(&self, r: &CheckRequest) -> Result<Decision> {
+        tupl::blocking::Client::decide(self, r)
     }
     fn check_all(&self, r: &[CheckRequest]) -> Result<Vec<bool>> {
         tupl::blocking::Client::check_all(self, r)
@@ -373,6 +377,9 @@ async fn collect<T>(s: impl futures_core::Stream<Item = Result<T>>) -> Result<Ve
 impl Api for Async {
     fn check(&self, r: &CheckRequest) -> Result<bool> {
         self.rt.block_on(self.c.check(r))
+    }
+    fn decide(&self, r: &CheckRequest) -> Result<Decision> {
+        self.rt.block_on(self.c.decide(r))
     }
     fn check_all(&self, r: &[CheckRequest]) -> Result<Vec<bool>> {
         self.rt.block_on(self.c.check_all(r))

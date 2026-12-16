@@ -83,6 +83,11 @@ fn deny_unless_explicit() {
                 !z.explain(&alice_edits()).unwrap().0,
                 "{kind} explain with {result}"
             );
+            assert_ne!(
+                z.decide(&alice_edits()).unwrap(),
+                Decision::Allowed,
+                "{kind} decide with {result}"
+            );
             assert_eq!(
                 z.check_all(&[alice_edits(), alice_edits()]).unwrap(),
                 vec![false, false],
@@ -93,6 +98,11 @@ fn deny_unless_explicit() {
     let f = fake(|_, _| json(200, json!({"result": "RESULT_HAS_PERMISSION"})));
     for (kind, z) in both(&f.url, &opts()) {
         assert!(z.check(&alice_edits()).unwrap(), "{kind}");
+        assert_eq!(
+            z.decide(&alice_edits()).unwrap(),
+            Decision::Allowed,
+            "{kind}"
+        );
     }
 }
 
@@ -720,6 +730,12 @@ fn shared_denials() {
                 "{kind}: {}",
                 r["name"]
             );
+            assert_ne!(
+                z.decide(&alice_edits()).unwrap_or(Decision::Denied),
+                Decision::Allowed,
+                "{kind} decide: {}",
+                r["name"]
+            );
         }
     }
 }
@@ -1242,5 +1258,326 @@ fn malformed_expirations_are_errors() {
                 .unwrap_err();
             assert_eq!(e.code(), Code::Internal, "{kind} schema {bad}: {e}");
         }
+    }
+}
+
+/// A JSON object as a context.
+fn ctx(v: Value) -> Context {
+    v.as_object().cloned().expect("a JSON object")
+}
+
+/// A context with keys out of order at every level, and the canonical text
+/// of it: compact, its keys sorted at every level.
+fn unsorted() -> (Context, &'static str) {
+    (
+        ctx(json!({"z": "last", "a": {"y": [true, {"d": "x", "c": null}], "b": "s"}})),
+        r#"{"a":{"b":"s","y":[true,{"c":null,"d":"x"}]},"z":"last"}"#,
+    )
+}
+
+/// A caveat goes out as its name, with its context only when one is stored,
+/// on the relationships that have one, beside an expiration.
+#[test]
+fn caveats_are_sent_only_when_set() {
+    let f = fake(|_, _| json(200, json!({"writtenAt": "tok"})));
+    let base = json!({"resource": {"type": "document", "id": "x"}, "relation": "owner", "subject": {"type": "user", "id": "a"}});
+    let with = |extra: Value| {
+        let mut r = base.clone();
+        r.as_object_mut().unwrap().extend(ctx(extra));
+        r
+    };
+    let (deep, _) = unsorted();
+    for (kind, z) in both(&f.url, &opts()) {
+        let before = f.count();
+        z.grant(&[
+            rel(),
+            rel().caveated("on_net", Context::new()),
+            rel()
+                .caveated("on_net", ctx(json!({"cidr": "10.0.0.0/8"})))
+                .until(micros(4_102_444_800_000_000)),
+        ])
+        .unwrap();
+        z.write(&[
+            create(&[rel().caveated("deep", deep.clone())]),
+            delete(&[rel()]),
+        ])
+        .unwrap();
+        let sent: Vec<Value> = (before..f.count())
+            .flat_map(|i| f.request(i).body["updates"].as_array().unwrap().clone())
+            .map(|u| u["relationship"].clone())
+            .collect();
+        assert_eq!(
+            sent,
+            vec![
+                base.clone(),
+                with(json!({"caveat": {"name": "on_net"}})),
+                with(json!({
+                    "caveat": {"name": "on_net", "context": {"cidr": "10.0.0.0/8"}},
+                    "expiresAt": "2100-01-01T00:00:00Z",
+                })),
+                with(json!({"caveat": {"name": "deep", "context": deep.clone()}})),
+                base.clone(),
+            ],
+            "{kind}"
+        );
+    }
+}
+
+/// A context goes with a check, a decide, an explain, each item of a bulk
+/// check, and both lookups, and only when it has a parameter.
+#[test]
+fn contexts_are_sent_only_when_set() {
+    let f = fake(|_, req| {
+        let yes = json!({"result": "RESULT_HAS_PERMISSION"});
+        json(
+            200,
+            match req.body["items"].as_array() {
+                Some(items) => json!({"results": vec![yes; items.len()]}),
+                None => yes,
+            },
+        )
+    });
+    let (c, _) = unsorted();
+    let ip = ctx(json!({"user_ip": "10.1.2.3"}));
+    for (kind, z) in both(&f.url, &opts()) {
+        let before = f.count();
+        z.check(&alice_edits().with(c.clone())).unwrap();
+        z.check(&alice_edits()).unwrap();
+        z.decide(&alice_edits().with(ip.clone())).unwrap();
+        z.decide(&alice_edits().with(Context::new())).unwrap();
+        z.explain(&alice_edits().with(ip.clone())).unwrap();
+        z.check_all(&[
+            alice_edits().with(ip.clone()),
+            alice_edits(),
+            alice_edits().with(c.clone()),
+        ])
+        .unwrap();
+        z.lookup(&user("alice").can("view").all("document").with(ip.clone()))
+            .unwrap();
+        z.lookup(&user("alice").can("view").all("document"))
+            .unwrap();
+        z.lookup_subjects(
+            &subjects("user")
+                .can("view")
+                .on("document", "readme")
+                .with(c.clone()),
+        )
+        .unwrap();
+        z.lookup_subjects(&subjects("user").can("view").on("document", "readme"))
+            .unwrap();
+        let context = |b: &Value| b.get("context").cloned().unwrap_or(json!("unset"));
+        let sent: Vec<Value> = (before..f.count())
+            .map(|i| {
+                let b = f.request(i).body;
+                match b["items"].as_array() {
+                    Some(items) => Value::Array(items.iter().map(context).collect()),
+                    None => context(&b),
+                }
+            })
+            .collect();
+        let (c, ip) = (Value::Object(c.clone()), Value::Object(ip.clone()));
+        assert_eq!(
+            sent,
+            vec![
+                c.clone(),
+                json!("unset"),
+                ip.clone(),
+                json!("unset"),
+                ip.clone(),
+                json!([ip, "unset", c]),
+                ip.clone(),
+                json!("unset"),
+                c.clone(),
+                json!("unset"),
+            ],
+            "{kind}"
+        );
+    }
+}
+
+/// A reply's caveat reads back with its name and its context, in a read and
+/// in an orphan sample; one that is missing or null is none. Display writes
+/// it before the expiration, its context compact with its keys sorted at
+/// every level.
+#[test]
+fn caveats_are_read_back() {
+    let (deep, text) = unsorted();
+    let caveated = |caveat: Value| {
+        let mut r = rel_json(Value::Null);
+        r["caveat"] = caveat;
+        r
+    };
+    let mut expiring = caveated(json!({"name": "on_net", "context": {"cidr": "10.0.0.0/8"}}));
+    expiring["expiresAt"] = json!("2100-01-01T00:00:00Z");
+    let rels = vec![
+        caveated(json!({"name": "on_net"})),
+        caveated(json!({"name": "on_net", "context": null})),
+        caveated(json!({"name": "deep", "context": deep.clone()})),
+        expiring,
+        caveated(Value::Null),
+        rel_json(Value::Null),
+    ];
+    let want = vec![
+        rel().caveated("on_net", Context::new()),
+        rel().caveated("on_net", Context::new()),
+        rel().caveated("deep", deep.clone()),
+        rel()
+            .caveated("on_net", ctx(json!({"cidr": "10.0.0.0/8"})))
+            .until(micros(4_102_444_800_000_000)),
+        rel(),
+        rel(),
+    ];
+    let shown = vec![
+        "document:x#owner@user:a[on_net]".to_string(),
+        "document:x#owner@user:a[on_net]".to_string(),
+        format!("document:x#owner@user:a[deep:{text}]"),
+        r#"document:x#owner@user:a[on_net:{"cidr":"10.0.0.0/8"}][expiration:2100-01-01T00:00:00Z]"#
+            .to_string(),
+        "document:x#owner@user:a".to_string(),
+        "document:x#owner@user:a".to_string(),
+    ];
+    let f = serving(rels);
+    for (kind, z) in both(&f.url, &opts()) {
+        let read = z.read(&match_("document", "", "")).unwrap();
+        assert_eq!(read, want, "{kind} read");
+        let got: Vec<String> = read.iter().map(|r| r.to_string()).collect();
+        assert_eq!(got, shown, "{kind} read, displayed");
+        let res = z
+            .write_schema("definition user {}", SchemaOptions::default())
+            .unwrap();
+        assert_eq!(res.orphans[0].sample, want, "{kind} orphan sample");
+    }
+}
+
+/// A caveat that isn't a name with an optional object context is an error,
+/// never a relationship that silently holds without its condition.
+#[test]
+fn malformed_caveats_are_errors() {
+    for bad in [
+        json!("on_net"),
+        json!(true),
+        json!(["on_net"]),
+        json!({}),
+        json!({"name": ""}),
+        json!({"name": 7}),
+        json!({"context": {"cidr": "10.0.0.0/8"}}),
+        json!({"name": "on_net", "context": "{\"cidr\":\"10.0.0.0/8\"}"}),
+        json!({"name": "on_net", "context": ["10.0.0.0/8"]}),
+    ] {
+        let mut r = rel_json(Value::Null);
+        r["caveat"] = bad.clone();
+        let f = serving(vec![rel_json(Value::Null), r]);
+        for (kind, z) in both(&f.url, &opts()) {
+            let e = z.read(&match_("document", "", "")).unwrap_err();
+            assert_eq!(e.code(), Code::Internal, "{kind} read {bad}: {e}");
+            let e = z
+                .write_schema("definition user {}", SchemaOptions::default())
+                .unwrap_err();
+            assert_eq!(e.code(), Code::Internal, "{kind} schema {bad}: {e}");
+        }
+    }
+}
+
+/// decide tells a conditional answer from a denial, with the parameters it
+/// lacks (none when missingContext is absent). check, explain and check_all
+/// read it as a denial, whatever allowed says.
+#[test]
+fn conditional_answers_are_not_allowed() {
+    for (reply, want) in [
+        (
+            json!({"result": "RESULT_CONDITIONAL", "allowed": true, "missingContext": ["cidr", "user_ip"]}),
+            Decision::Conditional {
+                missing: vec!["cidr".into(), "user_ip".into()],
+            },
+        ),
+        (
+            json!({"result": "RESULT_CONDITIONAL", "missingContext": ["user_ip"]}),
+            Decision::Conditional {
+                missing: vec!["user_ip".into()],
+            },
+        ),
+        (
+            json!({"result": "RESULT_CONDITIONAL", "allowed": true}),
+            Decision::Conditional { missing: vec![] },
+        ),
+        (
+            json!({"result": "RESULT_NO_PERMISSION", "missingContext": ["user_ip"]}),
+            Decision::Denied,
+        ),
+        (
+            json!({"result": "RESULT_SURPRISE", "allowed": true}),
+            Decision::Denied,
+        ),
+        (
+            json!({"result": "RESULT_HAS_PERMISSION"}),
+            Decision::Allowed,
+        ),
+    ] {
+        let r = reply.clone();
+        let f = fake(move |_, req| {
+            json(
+                200,
+                if req.path.ends_with("/BulkCheck") {
+                    json!({"results": [r, r]})
+                } else {
+                    r.clone()
+                },
+            )
+        });
+        let allowed = want == Decision::Allowed;
+        for (kind, z) in both(&f.url, &opts()) {
+            assert_eq!(
+                z.decide(&alice_edits()).unwrap(),
+                want,
+                "{kind} decide {reply}"
+            );
+            assert_eq!(
+                z.check(&alice_edits()).unwrap(),
+                allowed,
+                "{kind} check {reply}"
+            );
+            assert_eq!(
+                z.explain(&alice_edits()).unwrap().0,
+                allowed,
+                "{kind} explain {reply}"
+            );
+            assert_eq!(
+                z.check_all(&[alice_edits(), alice_edits()]).unwrap(),
+                vec![allowed, allowed],
+                "{kind} check_all {reply}"
+            );
+        }
+    }
+}
+
+/// An explanation node's conditional flag reads at every level; a missing
+/// one is false.
+#[test]
+fn explanations_mark_what_is_conditional() {
+    let f = fake(|_, _| {
+        json(
+            200,
+            json!({"result": "RESULT_CONDITIONAL", "missingContext": ["user_ip"], "explanation": {
+                "kind": "union", "conditional": true, "children": [
+                    {"kind": "relationship", "relationship": "document:x#owner@user:a"},
+                    {"kind": "relation", "conditional": false, "children": [
+                        {"kind": "caveat", "conditional": true, "note": "lacks user_ip"},
+                    ]},
+                ],
+            }}),
+        )
+    });
+    for (kind, z) in both(&f.url, &opts()) {
+        let (allowed, e) = z.explain(&alice_edits()).unwrap();
+        assert!(!allowed, "{kind}");
+        let e = e.expect("an explanation");
+        let flags = (
+            e.conditional,
+            e.children[0].conditional,
+            e.children[1].conditional,
+            e.children[1].children[0].conditional,
+        );
+        assert_eq!(flags, (true, false, false, true), "{kind}");
+        assert_eq!(e.children[1].children[0].note, "lacks user_ip", "{kind}");
     }
 }

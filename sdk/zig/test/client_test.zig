@@ -440,6 +440,235 @@ test "a read's expirations, and a sample's, are exact; a bad one is Internal aft
     try testing.expectEqual(@as(?tupl.Relationship, null), try bit.next());
 }
 
+/// The JSON at path (as "updates", 0, "relationship", "caveat") in request
+/// i's body, compact, or "(none)": the caller's to free.
+fn sentAt(s: Server, i: c_int, path: []const []const u8) ![]u8 {
+    const sent = try s.body(i);
+    defer testing.allocator.free(sent);
+    const b = try std.json.parseFromSlice(std.json.Value, testing.allocator, sent, .{});
+    defer b.deinit();
+    var v: ?std.json.Value = b.value;
+    for (path) |key| {
+        const here = v orelse break;
+        v = switch (here) {
+            .array => |a| if (std.fmt.parseInt(usize, key, 10) catch null) |n| (if (n < a.items.len) a.items[n] else null) else null,
+            .object => |o| o.get(key),
+            else => null,
+        };
+    }
+    if (v) |x| return std.fmt.allocPrint(testing.allocator, "{f}", .{std.json.fmt(x, .{})});
+    return testing.allocator.dupe(u8, "(none)");
+}
+
+fn expectSentAt(s: Server, i: c_int, path: []const []const u8, want: []const u8) !void {
+    const got = try sentAt(s, i, path);
+    defer testing.allocator.free(got);
+    try testing.expectEqualStrings(want, got);
+}
+
+test "a caveat is sent with its name and its context as an object, and formatted before the expiration" {
+    const s = Server.start(&replyJson, body("{\"writtenAt\":\"t1\"}"));
+    defer s.stop();
+    var z = try client(s);
+    defer z.deinit();
+    const named = bob_edits.caveated("on_net", "");
+    const held = bob_edits.caveated("on_net", "{\"cidr\": \"10.0.0.0/8\"}");
+    _ = try z.write(&.{ tupl.touch(&.{ bob_edits, named, held }), tupl.delete(&.{held.until(4102444800000000)}) }, .{});
+    const want = [_][]const u8{ "(none)", "{\"name\":\"on_net\"}", "{\"name\":\"on_net\",\"context\":{\"cidr\":\"10.0.0.0/8\"}}", "{\"name\":\"on_net\",\"context\":{\"cidr\":\"10.0.0.0/8\"}}" };
+    const index = [_][]const u8{ "0", "1", "2", "3" };
+    for (want, index) |w, i| try expectSentAt(s, 0, &.{ "updates", i, "relationship", "caveat" }, w);
+    try expectSentAt(s, 0, &.{ "updates", "3", "relationship", "expiresAt" }, "\"2100-01-01T00:00:00Z\"");
+    var buf: [160]u8 = undefined;
+    try testing.expectEqualStrings("document:readme#editor@user:bob[on_net]", try std.fmt.bufPrint(&buf, "{f}", .{named}));
+    try testing.expectEqualStrings("document:readme#editor@user:bob[on_net:{\"cidr\": \"10.0.0.0/8\"}][expiration:2100-01-01T00:00:00Z]", try std.fmt.bufPrint(&buf, "{f}", .{held.until(4102444800000000)}));
+    try testing.expectEqual(@as(?tupl.Caveat, null), bob_edits.caveat);
+
+    // A caveat without a name, or a context that isn't one JSON object, is
+    // refused before anything is sent.
+    const sent = s.count();
+    const bad = [_]tupl.Relationship{
+        bob_edits.caveated("", "{\"cidr\":\"10.0.0.0/8\"}"),
+        bob_edits.caveated("", ""),
+        bob_edits.caveated("on_net", "[1]"),
+        bob_edits.caveated("on_net", "{} {}"),
+        bob_edits.caveated("on_net", "{\"a\":\"b\"}\x00x"),
+    };
+    for (bad) |r| {
+        var d: tupl.Diagnostics = .{};
+        try testing.expectError(error.InvalidArgument, z.grant(&.{r}, .{ .diag = &d }));
+        try testing.expectEqualStrings("invalid", d.reason());
+    }
+    try testing.expectEqual(sent, s.count());
+}
+
+fn replyByPath(req: [*c]const ct.fs_request, r: [*c]ct.fs_reply, _: ?*anyopaque) callconv(.c) void {
+    const path = std.mem.sliceTo(&req.*.path, 0);
+    const first = std.mem.indexOf(u8, req.*.body[0..req.*.len], "\"cursor\":\"\"") != null;
+    r.*.body = if (std.mem.endsWith(u8, path, "BulkCheck"))
+        "{\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"},{\"result\":\"RESULT_HAS_PERMISSION\"}]}"
+    else if (std.mem.endsWith(u8, path, "LookupSubjects"))
+        (if (first) "{\"subjectIds\":[\"alice\"],\"nextCursor\":\"n\"}" else "{\"subjectIds\":[\"bob\"]}")
+    else if (std.mem.endsWith(u8, path, "LookupResources"))
+        (if (first) "{\"resourceIds\":[\"a\"],\"nextCursor\":\"n\"}" else "{\"resourceIds\":[\"b\"]}")
+    else
+        allowed_reply;
+}
+
+test "a request's context is sent as an object on checks and every page of both lookups; empty sends none" {
+    const s = Server.start(&replyByPath, null);
+    defer s.stop();
+    var z = try client(s);
+    defer z.deinit();
+    const ip = "{\"user_ip\": \"10.1.2.3\"}";
+    const want = "{\"user_ip\":\"10.1.2.3\"}";
+    const with = alice_edits.with(ip);
+    try testing.expect(try z.check(with, .{}));
+    var d = try z.decide(with, .{});
+    d.deinit();
+    try testing.expect(try z.check(alice_edits, .{}));
+    var allowed: [2]bool = undefined;
+    try z.checkAll(&.{ with, alice_edits }, &allowed, .{});
+    try expectSentAt(s, 0, &.{"context"}, want);
+    try expectSentAt(s, 1, &.{"context"}, want);
+    try expectSentAt(s, 2, &.{"context"}, "(none)");
+    try expectSentAt(s, 3, &.{ "items", "0", "context" }, want);
+    try expectSentAt(s, 3, &.{ "items", "1", "context" }, "(none)");
+
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(testing.allocator);
+    {
+        var it = try z.lookup(tupl.user("alice").can("view").all("document").with(ip), .{});
+        defer it.deinit();
+        while (try it.next()) |id| try got.print(testing.allocator, "{s} ", .{id});
+    }
+    {
+        var it = try z.lookupSubjects(tupl.subjects("user").can("view").on("document", "readme").with(ip), .{});
+        defer it.deinit();
+        while (try it.next()) |sub| try got.print(testing.allocator, "{f} ", .{sub});
+    }
+    {
+        var it = try z.lookup(tupl.user("alice").can("view").all("document"), .{});
+        defer it.deinit();
+        while (try it.next()) |id| try got.print(testing.allocator, "{s} ", .{id});
+    }
+    try testing.expectEqualStrings("a b user:alice user:bob a b ", got.items);
+    for (4..10) |i| try expectSentAt(s, @intCast(i), &.{"context"}, if (i < 8) want else "(none)");
+    try testing.expectEqualStrings("", alice_edits.context);
+
+    // One that isn't a JSON object is refused before anything is sent.
+    const sent = s.count();
+    var diag: tupl.Diagnostics = .{};
+    try testing.expectError(error.InvalidArgument, z.check(alice_edits.with("[]"), .{ .diag = &diag }));
+    try testing.expect(std.mem.indexOf(u8, diag.message(), "context") != null);
+    try testing.expectError(error.InvalidArgument, z.decide(alice_edits.with("null"), .{}));
+    try testing.expectError(error.InvalidArgument, z.checkAll(&.{ alice_edits, alice_edits.with("{") }, &allowed, .{}));
+    try testing.expectError(error.InvalidArgument, z.check(alice_edits.with("{}\x00x"), .{}));
+    {
+        var it = try z.lookup(tupl.user("alice").can("view").all("document").with("\"x\""), .{ .diag = &diag });
+        defer it.deinit();
+        try testing.expectError(error.InvalidArgument, it.next());
+        try testing.expect(std.mem.indexOf(u8, diag.message(), "context") != null);
+    }
+    {
+        var it = try z.lookupSubjects(tupl.subjects("user").can("view").on("document", "readme").with("7"), .{});
+        defer it.deinit();
+        try testing.expectError(error.InvalidArgument, it.next());
+    }
+    try testing.expectEqual(sent, s.count());
+}
+
+test "a read's caveats, and a sample's, come back with their contexts sorted; a bad one is Internal after the items before it" {
+    const s = Server.start(&replyJson, body(
+        "{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":" ++
+            "{\"type\":\"user\",\"id\":\"alice\"},\"caveat\":{\"name\":\"on_net\",\"context\":{\"z\":\"1\",\"cidr\":\"10.0.0.0/8\"}}}," ++
+            "{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"}," ++
+            "\"expiresAt\":\"2100-01-01T00:00:00Z\",\"caveat\":{\"name\":\"on_net\"}}," ++
+            "{\"resource\":{\"type\":\"document\",\"id\":\"c\"},\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"carol\"}}]," ++
+            "\"writtenAt\":\"w1\",\"orphans\":[{\"count\":1,\"sample\":[{\"resource\":{\"type\":\"document\",\"id\":\"x\"}," ++
+            "\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"caveat\":{\"name\":\"on_net\",\"context\":" ++
+            "{\"b\":true,\"a\":[\"x\"]}}}]}]}",
+    ));
+    defer s.stop();
+    var z = try client(s);
+    defer z.deinit();
+    var it = try z.read(tupl.match("document", "", ""), .{});
+    defer it.deinit();
+    var buf: [160]u8 = undefined;
+    const a = (try it.next()).?.caveat orelse return error.TestExpectedCaveat;
+    try testing.expectEqualStrings("on_net", a.name);
+    try testing.expectEqualStrings("{\"cidr\":\"10.0.0.0/8\",\"z\":\"1\"}", a.context);
+    const b = (try it.next()).?;
+    try testing.expectEqualStrings("document:b#viewer@user:bob[on_net][expiration:2100-01-01T00:00:00Z]", try std.fmt.bufPrint(&buf, "{f}", .{b}));
+    try testing.expectEqualStrings("", (b.caveat orelse return error.TestExpectedCaveat).context);
+    try testing.expectEqual(@as(?tupl.Caveat, null), (try it.next()).?.caveat);
+    try testing.expectEqual(@as(?tupl.Relationship, null), try it.next());
+    var res = try z.writeSchema("definition user {}", .{ .force = true }, .{});
+    defer res.deinit();
+    try testing.expectEqualStrings("document:x#viewer@user:bob[on_net:{\"a\":[\"x\"],\"b\":true}]", try std.fmt.bufPrint(&buf, "{f}", .{res.orphans(0).sample(0)}));
+
+    const bad = Server.start(&replyJson, body(
+        "{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":" ++
+            "{\"type\":\"user\",\"id\":\"alice\"}},{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\"," ++
+            "\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"caveat\":{\"context\":{}}}]}",
+    ));
+    defer bad.stop();
+    var zb = try client(bad);
+    defer zb.deinit();
+    var d: tupl.Diagnostics = .{};
+    var bit = try zb.read(tupl.match("document", "", ""), .{ .diag = &d });
+    defer bit.deinit();
+    try testing.expectEqual(@as(?tupl.Caveat, null), (try bit.next()).?.caveat);
+    try testing.expectError(error.Internal, bit.next());
+    try testing.expectEqual(tupl.Code.internal, d.code());
+    try testing.expectEqual(@as(?tupl.Relationship, null), try bit.next());
+}
+
+test "decide tells allowed, denied and conditional apart; check and checkAll read conditional as false" {
+    const Case = struct { reply: [:0]const u8, want: tupl.Decision.Result, missing: []const []const u8 };
+    const cases = [_]Case{
+        .{ .reply = "{\"result\":\"RESULT_HAS_PERMISSION\",\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"}]}", .want = .allowed, .missing = &.{} },
+        .{ .reply = "{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[\"cidr\",\"user_ip\"],\"allowed\":true,\"results\":[{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[\"cidr\"]}]}", .want = .conditional, .missing = &.{ "cidr", "user_ip" } },
+        .{ .reply = "{\"result\":\"RESULT_CONDITIONAL\",\"results\":[{\"result\":\"RESULT_CONDITIONAL\"}]}", .want = .conditional, .missing = &.{} },
+        .{ .reply = "{\"result\":\"RESULT_NO_PERMISSION\",\"missingContext\":[\"user_ip\"],\"results\":[{\"result\":\"RESULT_NO_PERMISSION\"}]}", .want = .denied, .missing = &.{} },
+        .{ .reply = "{\"result\":\"RESULT_SOMETHING_NEW\",\"results\":[{\"result\":\"RESULT_SOMETHING_NEW\"}]}", .want = .denied, .missing = &.{} },
+    };
+    for (cases) |cs| {
+        const s = Server.start(&replyJson, body(cs.reply));
+        defer s.stop();
+        var z = try client(s);
+        defer z.deinit();
+        var d = try z.decide(alice_edits, .{});
+        defer d.deinit();
+        try testing.expectEqual(cs.want, d.result);
+        try testing.expectEqual(cs.missing.len, d.missingCount());
+        for (cs.missing, 0..) |m, i| try testing.expectEqualStrings(m, d.missing(i));
+        try testing.expectEqual(cs.want == .allowed, try z.check(alice_edits, .{}));
+        var allowed: [1]bool = undefined;
+        try z.checkAll(&.{alice_edits}, &allowed, .{});
+        try testing.expectEqual(cs.want == .allowed, allowed[0]);
+    }
+    const s = Server.start(&replyJson, body("{\"result\":\"RESULT_CONDITIONAL\",\"missingContext\":[1]}"));
+    defer s.stop();
+    var z = try client(s);
+    defer z.deinit();
+    try testing.expectError(error.Internal, z.decide(alice_edits, .{}));
+}
+
+test "an explanation's conditional is read on every node, nested ones too" {
+    const s = Server.start(&replyJson, body("{\"result\":\"RESULT_CONDITIONAL\",\"explanation\":{\"kind\":\"permission\",\"conditional\":true,\"children\":[{\"kind\":\"union\",\"conditional\":true,\"children\":[{\"kind\":\"relationship\",\"conditional\":true,\"relationship\":\"document:readme#viewer@user:alice[on_net]\"},{\"kind\":\"relationship\",\"conditional\":false},{\"kind\":\"nil\"}]}]}}"));
+    defer s.stop();
+    var z = try client(s);
+    defer z.deinit();
+    var x = try z.explain(alice_edits, .{});
+    defer x.deinit();
+    try testing.expect(!x.allowed);
+    const e = x.explanation orelse return error.TestExpectedExplanation;
+    try testing.expectEqual(@as(usize, 1), e.childCount());
+    const u = e.child(0);
+    try testing.expectEqual(@as(usize, 3), u.childCount());
+    try testing.expectEqual([5]bool{ true, true, true, false, false }, [5]bool{ e.conditional(), u.conditional(), u.child(0).conditional(), u.child(1).conditional(), u.child(2).conditional() });
+}
+
 fn legacySent(o: std.json.Value) []const u8 {
     const v = o.object.get("legacyAllowed") orelse return "unset";
     return if (v != .bool) "not a bool" else if (v.bool) "true" else "false";
@@ -541,6 +770,15 @@ test "the shared table of replies every SDK must deny (sdk/conformance/deny.json
             std.debug.print("allowed: {s}\n", .{w.object.get("name").?.string});
             return e;
         };
+        // Nor is a decision.
+        if (z.decide(alice_edits, .{})) |dec| {
+            var d = dec;
+            defer d.deinit();
+            testing.expect(d.result != .allowed) catch |e| {
+                std.debug.print("decided allowed: {s}\n", .{w.object.get("name").?.string});
+                return e;
+            };
+        } else |_| {}
     }
 }
 

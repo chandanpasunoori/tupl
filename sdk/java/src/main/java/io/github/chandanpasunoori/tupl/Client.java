@@ -404,9 +404,17 @@ public final class Client implements AutoCloseable {
         return StreamSupport.stream(Spliterators.spliteratorUnknownSize(it, Spliterator.ORDERED | Spliterator.NONNULL), false);
     }
 
-    /** Whether the request is allowed. */
+    /**
+     * Whether the request is allowed. A conditional answer, one that rests on caveat context the request doesn't give,
+     * is false: {@link #decide} tells it from a denial.
+     */
     public boolean check(CheckRequest r) {
         return Wire.allowed(call(Kind.READ, "PermissionsService/Check", Wire.check(consistency, Tupl.need(r, "the check"), false)));
+    }
+
+    /** Whether the request is allowed, denied, or conditional, and for conditional the caveat parameters its context lacks. */
+    public Decision decide(CheckRequest r) {
+        return Wire.decision(call(Kind.READ, "PermissionsService/Check", Wire.check(consistency, Tupl.need(r, "the check"), false)));
     }
 
     /** Whether the request is allowed, and why. */
@@ -444,22 +452,24 @@ public final class Client implements AutoCloseable {
         return pages("RelationshipsService/ReadRelationships", body, m -> Wire.list(m, "relationships").stream().map(Wire::relationshipIn).toList());
     }
 
-    /** The ids of the resources the request's subject has the permission on, in id order. */
+    /** The ids of the resources the request's subject has the permission on, in id order: those allowed, not those conditional. */
     public Stream<String> lookup(LookupRequest r) {
         Tupl.need(r, "the lookup");
         ObjectNode body = Wire.obj().put("resourceType", r.resourceType()).put("permission", r.permission());
         body.set("subject", Wire.subject(r.subject()));
+        Wire.context(body, r.context());
         return pages("PermissionsService/LookupResources", body, m -> Wire.list(m, "resourceIds").stream().map(JsonNode::stringValue).toList());
     }
 
     /**
-     * The subjects of the request's type with the permission on its resource, in id order. A last subject with id
-     * {@code *} means every other subject of the type has it too.
+     * The subjects of the request's type with the permission on its resource, in id order: those allowed, not those
+     * conditional. A last subject with id {@code *} means every other subject of the type has it too.
      */
     public Stream<Subject> lookupSubjects(SubjectsRequest r) {
         Tupl.need(r, "the subject lookup");
         ObjectNode body = Wire.obj().put("permission", r.permission()).put("subjectType", r.subjectType());
         body.set("resource", Wire.object(r.resource()));
+        Wire.context(body, r.context());
         return pages("PermissionsService/LookupSubjects", body, m -> {
             List<Subject> out = new java.util.ArrayList<>(Wire.list(m, "subjectIds").stream().map(id -> Tupl.object(r.subjectType(), id.stringValue())).toList());
             JsonNode everyone = m.get("everyoneElse");

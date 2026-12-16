@@ -30,7 +30,7 @@ int main(void) {
     fakeserver *s = fs_start(reply, NULL);
     tupl_error err;
     tupl_client *z = tupl_client_new(fs_url(s), NULL, NULL, &err);
-    tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE};
+    tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE, TUPL_NO_CONTEXT};
     bool allowed = false;
     tupl_code c = z ? tupl_check(z, NULL, &req, &allowed, &err) : err.code;
     tupl_client_free(z);

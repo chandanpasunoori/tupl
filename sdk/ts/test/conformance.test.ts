@@ -62,15 +62,42 @@ function parseSubject(s: string): SubjectRef {
   return h < 0 ? o : { type: o.type, id: o.id.slice(0, h), relation: o.id.slice(h + 1) };
 }
 
-// A relationship that expires ends in [expiration:<RFC 3339 time>].
+function isJSON(s: string): boolean {
+  try {
+    JSON.parse(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A relationship may end in a caveat, [name] or [name:<JSON object>], and an
+// expiration, [expiration:<RFC 3339 time>], in either order.
 function parseRelationship(s: string): Relationship {
-  const m = /^(.*)\[expiration:([^\]]*)\]$/.exec(s);
-  const key = m ? m[1]! : s;
+  const b = s.indexOf("[");
+  const key = b < 0 ? s : s.slice(0, b);
   const h = key.indexOf("#");
   const at = key.indexOf("@", h);
   if (h < 0 || at < 0) throw new Error(`relationship ${s}: needs '#' and '@'`);
   const r: Relationship = { resource: parseObject(key.slice(0, h)), relation: key.slice(h + 1, at), subject: parseSubject(key.slice(at + 1)) };
-  if (m) r.expiresAt = m[2]!;
+  for (let rest = b < 0 ? "" : s.slice(b); rest; ) {
+    const m = /^\[([^:\]]+)(\]|:)/.exec(rest);
+    if (!m) throw new Error(`relationship ${s}: can't read ${rest}`);
+    if (m[2] === "]") {
+      r.caveat = { name: m[1]! };
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    const start = m[0].length;
+    let end = rest.indexOf("]", start);
+    // A context may hold ']': it ends at the first ']' after a whole JSON value.
+    if (m[1] !== "expiration") while (end >= 0 && !isJSON(rest.slice(start, end))) end = rest.indexOf("]", end + 1);
+    if (end < 0) throw new Error(`relationship ${s}: an unclosed [${m[1]}:`);
+    const value = rest.slice(start, end);
+    if (m[1] === "expiration") r.expiresAt = value;
+    else r.caveat = { name: m[1]!, context: JSON.parse(value) };
+    rest = rest.slice(end + 1);
+  }
   return r;
 }
 
@@ -89,8 +116,15 @@ function filterOf(f: CaseFilter): Filter {
 }
 
 function checkOf(x: Step): CheckRequest {
-  const c = { resource: parseObject(x.resource), permission: x.permission, subject: parseSubject(x.subject) };
-  return x.legacy_allowed === undefined ? c : { ...c, legacyAllowed: x.legacy_allowed };
+  const c: CheckRequest = { resource: parseObject(x.resource), permission: x.permission, subject: parseSubject(x.subject) };
+  if (x.legacy_allowed !== undefined) c.legacyAllowed = x.legacy_allowed;
+  if (x.context !== undefined) c.context = x.context;
+  return c;
+}
+
+// withContext adds a step's context to a lookup, only when it has one.
+function withContext<T extends object>(req: T, s: Step): T & { context?: Record<string, unknown> } {
+  return s.context === undefined ? req : { ...req, context: s.context };
 }
 
 // compared sums the server's tupl_compared_checks_total by outcome, over its
@@ -179,8 +213,14 @@ async function runCase(t: { after(fn: () => Promise<void> | void): void }, file:
 
 async function call(z: Client, s: Step, opts: { deadline?: number }, c: Case): Promise<[unknown, string]> {
   switch (s.op) {
-    case "check":
-      return [await z.check(checkOf(s), opts), ""];
+    case "check": {
+      // decide, so that false is a denial and a conditional answer is
+      // "conditional", with what it lacks.
+      const d = await z.decide(checkOf(s), opts);
+      if (d.result !== "conditional") return [d.result === "allowed", ""];
+      if (s.missing !== undefined) assert.deepEqual(d.missing, s.missing, "the parameters a conditional answer lacks");
+      return ["conditional", ""];
+    }
     case "check_all":
       return [await z.checkAll(s.checks.map(checkOf), opts), ""];
     case "explain": {
@@ -215,11 +255,11 @@ async function call(z: Client, s: Step, opts: { deadline?: number }, c: Case): P
     case "read":
       return [await collect(z.read(filterOf(s.filter), opts), relationshipString), ""];
     case "lookup": {
-      const sub = parseSubject(s.subject);
-      return [await collect(z.lookup({ resourceType: s.resource_type, permission: s.permission, subject: sub }, opts), (id) => id), ""];
+      const req = withContext({ resourceType: s.resource_type, permission: s.permission, subject: parseSubject(s.subject) }, s);
+      return [await collect(z.lookup(req, opts), (id) => id), ""];
     }
     case "lookup_subjects": {
-      const req = { resource: parseObject(s.resource), permission: s.permission, subjectType: s.subject_type };
+      const req = withContext({ resource: parseObject(s.resource), permission: s.permission, subjectType: s.subject_type }, s);
       return [await collect(z.lookupSubjects(req, opts), subjectString), ""];
     }
     case "expand": {

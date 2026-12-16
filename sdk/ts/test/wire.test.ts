@@ -8,7 +8,7 @@ import { inspect, format } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Client, TuplError, atLeast, match, op, user } from "../dist/esm/index.js";
+import { Client, TuplError, atLeast, match, op, subjects, user } from "../dist/esm/index.js";
 
 const rel = user("a").as("owner").on("document", "x");
 const check = user("alice").can("edit").on("document", "readme");
@@ -62,13 +62,22 @@ test("replies every SDK must deny (sdk/conformance/deny.json)", async () => {
   assert.ok(denials.replies.length >= 10);
   for (const r of denials.replies) {
     const fetchFn: typeof fetch = async () => new Response(r.body, { status: 200, headers: { "Content-Type": "application/json" } });
+    const c = new Client({ url: "http://tupl.test", fetch: fetchFn, retryBackoffMs: 1 });
     let allowed: boolean;
     try {
-      allowed = await new Client({ url: "http://tupl.test", fetch: fetchFn, retryBackoffMs: 1 }).check(check);
+      allowed = await c.check(check);
     } catch {
       allowed = false;
     }
     assert.equal(allowed, false, r.name);
+    // decide may call it denied or conditional, or fail, but never allowed.
+    let decided: string;
+    try {
+      decided = (await c.decide(check)).result;
+    } catch {
+      decided = "failed";
+    }
+    assert.notEqual(decided, "allowed", `decide: ${r.name}`);
   }
 });
 
@@ -85,7 +94,7 @@ test("inputs are checked before anything is sent", async (t) => {
     "a snake_case filter field widens a condition": () =>
       c.write([op.touch(rel), op.require({ resourceType: "document", resource_id: "x", relation: "owner" } as never)]),
     "an unknown field in a filter's subject": () => c.read({ resourceType: "document", subject: { type: "user", ID: "alice" } } as never),
-    "an unknown field in a relationship": () => c.grant({ ...rel, caveat: "x" } as never),
+    "an unknown field in a relationship": () => c.grant({ ...rel, condition: "on_net" } as never),
     "an unknown field in a relationship's subject": () => c.grant({ ...rel, subject: { type: "user", id: "a", relaton: "member" } } as never),
     "a missing resource id": () => c.grant({ resource: { type: "document" }, relation: "owner", subject: { type: "user", id: "a" } } as never),
     // An expiration the server can't keep exactly, or can't keep at all.
@@ -97,6 +106,31 @@ test("inputs are checked before anything is sent", async (t) => {
     "an expiration that isn't a day": () => c.grant({ ...rel, expiresAt: "2100-02-30T00:00:00Z" }),
     "an expiration that is a Date": () => c.grant({ ...rel, expiresAt: new Date() } as never),
     "an invalid Date": () => c.grant(rel.until(new Date(NaN))),
+    // A caveat the server would read as none, or as something else.
+    "a caveat that is only a name": () => c.grant({ ...rel, caveat: "on_net" } as never),
+    "a caveat without a name": () => c.grant({ ...rel, caveat: { context: { cidr: "10.0.0.0/8" } } } as never),
+    "a caveat with an empty name": () => c.grant({ ...rel, caveat: { name: "" } }),
+    "caveated with an empty name": () => c.grant(rel.caveated("")),
+    "an unknown field in a caveat": () => c.grant({ ...rel, caveat: { name: "on_net", ctx: { cidr: "10.0.0.0/8" } } } as never),
+    "a caveat's context as JSON text": () => c.grant({ ...rel, caveat: { name: "on_net", context: '{"cidr":"10.0.0.0/8"}' } } as never),
+    "a caveat's context that is an array": () => c.grant(rel.caveated("on_net", ["10.0.0.0/8"] as never)),
+    // A request's context that would go out as something else, or not at all.
+    "a check's context that is an array": () => c.check({ ...check, context: ["user_ip"] } as never),
+    "a check's context that is a Map": () => c.check(check.with(new Map([["user_ip", "10.1.2.3"]]) as never)),
+    "a check's context that is a Date": () => c.decide(check.with(new Date() as never)),
+    "a check's context that is null": () => c.checkAll([{ ...check, context: null } as never]),
+    "a context JSON can't hold": () => c.check(check.with({ n: 1n })),
+    "a context holding NaN, which JSON would send as null": () => c.grant(rel.caveated("quota", { limits: [1, NaN] })),
+    "a context holding Infinity": () => c.check(check.with({ n: Infinity })),
+    "a context that holds itself": () => {
+      const ctx: Record<string, unknown> = {};
+      ctx.self = ctx;
+      return c.explain(check.with(ctx));
+    },
+    "a lookup's context that isn't an object": () => c.lookup({ ...user("a").can("view").all("document"), context: "user_ip=10.1.2.3" } as never),
+    "a subject lookup's context that isn't an object": () => c.lookupSubjects(subjects("user").can("view").on("document", "x").with([] as never)),
+    "an unknown field in a subject lookup": () => c.lookupSubjects({ ...subjects("user").can("view").on("document", "x"), ctx: {} } as never),
+    "an unknown field in a decide": () => c.decide({ ...check, ctx: {} } as never),
     "an unknown field in a check": () => c.check({ ...check, explain: true } as never),
     "an unknown field in a check's subject": () => c.check({ ...check, subject: { type: "user", id: "a", rel: "x" } } as never),
     "another system's decision that isn't a boolean": () => c.checkAll([{ ...check, legacyAllowed: "false" } as never]),
@@ -124,7 +158,9 @@ test("inputs are checked before anything is sent", async (t) => {
   // And the good forms still pass.
   await c.write([op.touch(rel), op.ensure(match("document", "x", "owner"))]);
   await c.using(atLeast("t")).check(check);
-  assert.equal(sends, 2);
+  await c.grant(rel.caveated("on_net", { cidr: "10.0.0.0/8" }), rel.caveated("on_net"), { ...rel, caveat: { name: "on_net", context: {} } });
+  await c.decide(check.with({ user_ip: "10.1.2.3", at: new Date(0), cidrs: ["10.0.0.0/8"] }));
+  assert.equal(sends, 4);
 });
 
 test("a call whose signal is already aborted is canceled, and not sent", async () => {
