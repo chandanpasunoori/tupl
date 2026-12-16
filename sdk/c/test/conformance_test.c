@@ -68,18 +68,33 @@ static tupl_subject subject(const char *s) {
 }
 
 /* "document:readme#owner@user:alice": '@' may be in a subject id, but not
- * before the relation ends. */
+ * before the relation ends. It may end in [expiration:<RFC 3339 time>]. */
 static tupl_relationship relationship(const char *s) {
     char *c = keep(strdup(s));
     char *h = strchr(c, '#');
     char *at = h ? strchr(h, '@') : NULL;
     if (!at) {
         failf("%s isn't a relationship", s);
-        return (tupl_relationship){{"", ""}, "", {"", "", NULL}};
+        return (tupl_relationship){{"", ""}, "", {"", "", NULL}, TUPL_NO_EXPIRATION};
     }
     *h = '\0';
     *at = '\0';
-    return (tupl_relationship){object(c), h + 1, subject(at + 1)};
+    int64_t expires_us = TUPL_NO_EXPIRATION;
+    char *exp = strstr(at + 1, "[expiration:");
+    if (exp) {
+        size_t n = strlen(exp);
+        *exp = '\0';
+        exp += strlen("[expiration:");
+        if (n < strlen("[expiration:]") || exp[strlen(exp) - 1] != ']') {
+            failf("%s: the expiration doesn't end in ]", s);
+        } else {
+            exp[strlen(exp) - 1] = '\0';
+            if (!tupl__parse_time(exp, &expires_us)) {
+                failf("%s: %s isn't an RFC 3339 time", s, exp);
+            }
+        }
+    }
+    return (tupl_relationship){object(c), h + 1, subject(at + 1), expires_us};
 }
 
 static tupl_relationship *relationships(const cJSON *a, size_t *n) {

@@ -30,6 +30,7 @@ z.write(&[delete(&[user("alice").as_("owner").on("document", "readme")]), ensure
 | check many | `check_all(&[...])`, a `Result<Vec<bool>>` |
 | explain | `let (allowed, explanation) = explain(&req).await?` |
 | grant, revoke | `grant(&[rels])`, `revoke(&[rels])`, each returning a token |
+| expiring relationships | `user("alice").as_("viewer").on("document", "readme").until(t)`; the field is `expires_at` |
 | write with conditions | `write(&[create(&[r]), require(f)])`; also `touch`, `delete`, `forbid`, `ensure`, `ensure_none` |
 | read | `read(&match_("document", "readme", "editor"))`, a `Stream` |
 | lookup resources | `lookup(&user("alice").can("view").all("document"))`, a `Stream` of ids |
@@ -52,6 +53,21 @@ let ok = z.check(&user("alice").can("edit").on("document", "readme").compared_wi
 ```
 
 `check_all` takes it on each check. It is the request's `legacy_allowed` field; `None`, the default, sends none.
+
+## Expiring relationships
+
+A relationship can stop counting at a set time, on a relation whose schema lists the subject type `with expiration` ([schema docs](../../docs/schema.md#expiring-relationships)):
+
+```rust
+use std::time::{Duration, UNIX_EPOCH};
+
+// 30 days from now, in whole microseconds.
+let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH)?;
+let until = UNIX_EPOCH + Duration::from_micros(now.as_micros() as u64) + Duration::from_secs(30 * 86_400);
+z.grant(&[user("alice").as_("viewer").on("document", "readme").until(until)]).await?;
+```
+
+It is the relationship's `expires_at`, an `Option<SystemTime>`; `None` never expires. The server keeps it to the microsecond, so a time with nanoseconds is refused with `invalid_argument` rather than rounded, as are times at or before 1970 and past the year 9999. On Linux `SystemTime::now()` has nanoseconds, hence the rounding above. Reads return each relationship's `expires_at`, and leave out those that have expired. `Display` ends an expiring relationship in `[expiration:2026-12-31T00:00:00Z]`.
 
 ## The blocking client and async runtimes
 

@@ -11,6 +11,16 @@
 tupl_code tupl__decode(long status, const char *content_type, const char *reason, const char *request_id,
                        const char *body, size_t len, cJSON **out, tupl_error *err);
 
+/* An RFC 3339 time, as a reply's expiresAt, into microseconds since the
+ * epoch. False unless it is YYYY-MM-DDTHH:MM:SS, with up to 9 fractional
+ * digits (none past the sixth but 0), and Z or an offset ±HH:MM, naming a
+ * real date and time after 1970 and before the year 10000. */
+bool tupl__parse_time(const char *s, int64_t *us);
+
+/* us (from 1 to the end of 9999) as RFC 3339 in UTC, as a request's
+ * expiresAt: 2026-12-31T00:00:00Z, the fraction without trailing zeros. */
+void tupl__format_time(int64_t us, char buf[32]);
+
 /* Whether a libcurl with these features, at this version_num, can run a
  * client. */
 bool tupl__usable(long features, unsigned version);

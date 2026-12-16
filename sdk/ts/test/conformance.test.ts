@@ -62,11 +62,16 @@ function parseSubject(s: string): SubjectRef {
   return h < 0 ? o : { type: o.type, id: o.id.slice(0, h), relation: o.id.slice(h + 1) };
 }
 
+// A relationship that expires ends in [expiration:<RFC 3339 time>].
 function parseRelationship(s: string): Relationship {
-  const h = s.indexOf("#");
-  const at = s.indexOf("@", h);
+  const m = /^(.*)\[expiration:([^\]]*)\]$/.exec(s);
+  const key = m ? m[1]! : s;
+  const h = key.indexOf("#");
+  const at = key.indexOf("@", h);
   if (h < 0 || at < 0) throw new Error(`relationship ${s}: needs '#' and '@'`);
-  return { resource: parseObject(s.slice(0, h)), relation: s.slice(h + 1, at), subject: parseSubject(s.slice(at + 1)) };
+  const r: Relationship = { resource: parseObject(key.slice(0, h)), relation: key.slice(h + 1, at), subject: parseSubject(key.slice(at + 1)) };
+  if (m) r.expiresAt = m[2]!;
+  return r;
 }
 
 function filterOf(f: CaseFilter): Filter {

@@ -37,6 +37,17 @@ const ok = try z.check(req, .{});
 
 `checkAll` takes it on each request. `null`, the default, sends none.
 
+## Expiring relationships
+
+A relationship can stop counting at a set time, where the schema allows it ([expiring relationships](../../docs/schema.md#expiring-relationships)). `until` sets it, in microseconds since the Unix epoch, in UTC:
+
+```zig
+const in_30_days = std.Io.Clock.real.now(io).toMicroseconds() + 30 * std.time.us_per_day;
+_ = try z.grant(&.{tupl.user("carol").as("viewer").on("document", "readme").until(in_30_days)}, .{});
+```
+
+It is the relationship's `expires_us`, a `?i64`; `null`, the default, is none. A write refuses one at or before 1970, or past the year 9999, with `error.InvalidArgument`; the server refuses one that has already passed. Reads and schema results' samples carry it, exact to the microsecond, and `{f}` ends in `[expiration:2026-12-31T00:00:00Z]`.
+
 ## Build
 
 ```sh

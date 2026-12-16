@@ -370,13 +370,14 @@ public final class Client implements AutoCloseable {
                     ObjectNode m;
                     try {
                         m = call(Kind.READ, path, page);
+                        buf.addAll(items.apply(m));
                     } catch (TuplException e) {
-                        // A paged read ends after an error, so a loop that
-                        // goes on doesn't send the same page forever.
+                        // A paged read ends after an error, a page that
+                        // doesn't read included, so a loop that goes on
+                        // doesn't send the same page forever.
                         done = true;
                         throw e;
                     }
-                    buf.addAll(items.apply(m));
                     String next = Wire.text(m, "nextCursor");
                     // A server that answers with the cursor it was sent would
                     // make this page forever. Ours always moves it: it encodes

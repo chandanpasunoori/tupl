@@ -31,7 +31,7 @@ static const char *current;
 static const tupl_options fast = {0, 0, 1};
 
 static const tupl_check_request ALICE_EDITS = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE};
-static const tupl_relationship BOB_EDITS = {{"document", "readme"}, "editor", {"user", "bob", NULL}};
+static const tupl_relationship BOB_EDITS = {{"document", "readme"}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION};
 
 static tupl_client *client(fakeserver *s, const char *key) {
     tupl_error err;
@@ -974,7 +974,7 @@ static void test_a_repeated_cursor_ends_the_read(void) {
 static void test_write_body(void) {
     fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"t9\"}");
     tupl_client *z = client(s, NULL);
-    tupl_relationship team = {{"document", "readme"}, "editor", {"team", "eng", "member"}};
+    tupl_relationship team = {{"document", "readme"}, "editor", {"team", "eng", "member"}, TUPL_NO_EXPIRATION};
     tupl_subject_filter plain = {"user", NULL, "", true};
     tupl_filter f1 = {"document", "readme", "owner", NULL};
     tupl_filter f2 = {"document", NULL, NULL, &plain};
@@ -1006,6 +1006,235 @@ static void test_write_body(void) {
     fs_stop(s);
 }
 
+/* Expirations go out as RFC 3339 in UTC, without trailing zeros, and only
+ * when set: on a touch, a create and a grant alike. */
+static void test_expirations_are_sent(void) {
+    fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"t1\"}");
+    tupl_client *z = client(s, NULL);
+    struct {
+        int64_t us;
+        const char *want; /* NULL: no expiresAt */
+    } cases[] = {
+        {TUPL_NO_EXPIRATION, NULL},
+        {INT64_C(4115536200000000), "2100-06-01T12:30:00Z"},
+        {INT64_C(4136846706700000), "2101-02-03T04:05:06.7Z"},
+        {INT64_C(4102444800123456), "2100-01-01T00:00:00.123456Z"},
+        {INT64_C(951782400000000), "2000-02-29T00:00:00Z"},
+        {1, "1970-01-01T00:00:00.000001Z"},
+        {INT64_C(253402300799999999), "9999-12-31T23:59:59.999999Z"},
+    };
+    size_t n = sizeof cases / sizeof cases[0];
+    tupl_relationship rels[sizeof cases / sizeof cases[0]];
+    for (size_t i = 0; i < n; i++) {
+        rels[i] = BOB_EDITS;
+        rels[i].expires_us = cases[i].us;
+    }
+    tupl_write_op ops[] = {{TUPL_TOUCH, rels, n, NULL}, {TUPL_CREATE, rels, n, NULL}};
+    tupl_token tok;
+    tupl_error err;
+    CHECK(tupl_write(z, NULL, ops, 2, &tok, &err) == TUPL_OK, "%s", err.message);
+    CHECK(tupl_grant(z, NULL, rels, n, &tok, &err) == TUPL_OK, "%s", err.message);
+    for (int sent = 0; sent < 2; sent++) {
+        char *body = fs_body(s, sent);
+        cJSON *b = body ? cJSON_Parse(body) : NULL;
+        const cJSON *updates = cJSON_GetObjectItemCaseSensitive(b, "updates");
+        CHECK(cJSON_GetArraySize(updates) == (int)(sent == 0 ? 2 * n : n), "%s", body ? body : "(none)");
+        for (int i = 0; i < cJSON_GetArraySize(updates); i++) {
+            const cJSON *rel = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(updates, i), "relationship");
+            const cJSON *at = cJSON_GetObjectItemCaseSensitive(rel, "expiresAt");
+            const char *want = cases[(size_t)i % n].want;
+            if (!want) {
+                CHECK(!at, "body %d update %d sent an expiresAt for none: %s", sent, i, body);
+            } else {
+                CHECK(cJSON_IsString(at) && strcmp(at->valuestring, want) == 0, "body %d update %d: want %s in %s", sent, i, want, body);
+            }
+        }
+        cJSON_Delete(b);
+        free(body);
+    }
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* An expiration RFC 3339 can't write is refused before anything is sent. */
+static void test_bad_expirations_are_not_sent(void) {
+    fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"t1\"}");
+    tupl_client *z = client(s, NULL);
+    int64_t bad[] = {-1, INT64_MIN, INT64_C(253402300800000000), INT64_MAX};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        tupl_relationship r = BOB_EDITS;
+        r.expires_us = bad[i];
+        tupl_token tok;
+        tupl_error err;
+        CHECK(tupl_grant(z, NULL, &r, 1, &tok, &err) == TUPL_INVALID_ARGUMENT && strcmp(err.reason, "invalid") == 0 &&
+                  strstr(err.message, "expiration"),
+              "%lld: %s %s", (long long)bad[i], tupl_code_name(err.code), err.message);
+    }
+    CHECK(fs_count(s) == 0, "%d sent", fs_count(s));
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* What the server's protojson writes (0, 3, 6 or 9 digits), and offsets,
+ * which proto3 JSON accepts, read to the exact microsecond. */
+static void test_expirations_are_read(void) {
+    fakeserver *s = fs_start(reply_json, "{\"relationships\":["
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"user\",\"id\":\"alice\"},\"expiresAt\":\"2100-01-01T00:00:00.123456Z\"},"
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"user\",\"id\":\"alice\"},\"expiresAt\":\"2101-02-03T04:05:06.700Z\"},"
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"c\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"user\",\"id\":\"alice\"},\"expiresAt\":\"2101-02-03T05:35:06.700000000+01:30\"},"
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"d\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"team\",\"id\":\"eng\",\"relation\":\"member\"},\"expiresAt\":\"2100-06-01T12:30:00Z\"},"
+                                         "{\"resource\":{\"type\":\"document\",\"id\":\"e\"},\"relation\":\"viewer\",\"subject\":"
+                                         "{\"type\":\"user\",\"id\":\"bob\"}}]}");
+    tupl_client *z = client(s, NULL);
+    tupl_filter f = {"document", NULL, NULL, NULL};
+    tupl_iter *it = tupl_read(z, NULL, &f);
+    struct {
+        int64_t us;
+        const char *text;
+    } want[] = {
+        {INT64_C(4102444800123456), "document:a#viewer@user:alice[expiration:2100-01-01T00:00:00.123456Z]"},
+        {INT64_C(4136846706700000), "document:b#viewer@user:alice[expiration:2101-02-03T04:05:06.7Z]"},
+        {INT64_C(4136846706700000), "document:c#viewer@user:alice[expiration:2101-02-03T04:05:06.7Z]"},
+        {INT64_C(4115536200000000), "document:d#viewer@team:eng#member[expiration:2100-06-01T12:30:00Z]"},
+        {TUPL_NO_EXPIRATION, "document:e#viewer@user:bob"},
+    };
+    const char *item;
+    tupl_error err;
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        CHECK(tupl_next(it, &item, &err) == TUPL_OK && item && strcmp(item, want[i].text) == 0, "item %zu: %s", i,
+              item ? item : err.message);
+        const tupl_relationship *r = tupl_item_relationship(it);
+        CHECK(r && r->expires_us == want[i].us, "item %zu: %lld, want %lld", i, r ? (long long)r->expires_us : -1LL,
+              (long long)want[i].us);
+    }
+    CHECK(tupl_next(it, &item, &err) == TUPL_OK && !item, "the read didn't end");
+    tupl_iter_free(it);
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* A bad expiresAt is an error, never a relationship that doesn't expire:
+ * on a read, after the items before it, and in a schema result's sample. */
+static void test_bad_expirations_in_replies_are_internal(void) {
+    const char *bad[] = {
+        "\"not a time\"",
+        "4102444800",
+        "null",
+        "{}",
+        "\"\"",
+        "\"2100-01-01T00:00:00.123456789Z\"",
+        "\"2100-01-01T00:00:00.0000001Z\"",
+        "\"2100-01-01T00:00:00.1234567890Z\"",
+        "\"2100-01-01T00:00:00.Z\"",
+        "\"2100-01-01T00:00:60Z\"",
+        "\"2100-02-29T00:00:00Z\"",
+        "\"2100-02-30T00:00:00Z\"",
+        "\"2100-13-01T00:00:00Z\"",
+        "\"2100-01-01T24:00:00Z\"",
+        "\"2100-01-01T00:00:00z\"",
+        "\"2100-01-01t00:00:00Z\"",
+        "\"2100-01-01 00:00:00Z\"",
+        "\"2100-01-01T00:00:00\"",
+        "\"2100-01-01T00:00:00+0100\"",
+        "\"2100-01-01T00:00:00+24:00\"",
+        "\"2100-01-01T00:00:00Zx\"",
+        "\"2100-1-01T00:00:00Z\"",
+        "\"1970-01-01T00:00:00Z\"",
+        "\"1970-01-01T01:00:00+01:00\"",
+        "\"1969-12-31T23:59:59.999999Z\"",
+        "\"9999-12-31T23:59:59-00:01\"",
+        "\"+2100-01-01T00:00:00Z\"",
+    };
+    const char *good = "{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":"
+                       "{\"type\":\"user\",\"id\":\"alice\"},\"expiresAt\":\"2100-01-01T00:00:00Z\"}";
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char reply[1024];
+        snprintf(reply, sizeof reply,
+                 "{\"relationships\":[%s,{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":"
+                 "{\"type\":\"user\",\"id\":\"bob\"},\"expiresAt\":%s},%s]}",
+                 good, bad[i], good);
+        fakeserver *s = fs_start(reply_json, reply);
+        tupl_client *z = client(s, NULL);
+        tupl_filter f = {"document", NULL, NULL, NULL};
+        tupl_iter *it = tupl_read(z, NULL, &f);
+        const char *item;
+        tupl_error err;
+        CHECK(tupl_next(it, &item, &err) == TUPL_OK && item, "%s: the good item before it: %s", bad[i], err.message);
+        CHECK(tupl_next(it, &item, &err) == TUPL_INTERNAL && !item && strstr(err.message, "expiresAt"), "%s: %s %s", bad[i],
+              tupl_code_name(err.code), item ? item : err.message);
+        CHECK(!tupl_item_relationship(it), "%s: an item after the error", bad[i]);
+        CHECK(tupl_next(it, &item, &err) == TUPL_OK && !item, "%s: the read went on after the error", bad[i]);
+        tupl_iter_free(it);
+        tupl_client_free(z);
+        fs_stop(s);
+
+        snprintf(reply, sizeof reply,
+                 "{\"writtenAt\":\"w1\",\"orphans\":[{\"count\":1,\"sample\":[{\"resource\":{\"type\":\"document\","
+                 "\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"expiresAt\":%s}]}]}",
+                 bad[i]);
+        s = fs_start(reply_json, reply);
+        z = client(s, NULL);
+        tupl_schema_result *res = NULL;
+        CHECK(tupl_write_schema(z, NULL, "definition user {}", true, false, &res, &err) == TUPL_INTERNAL && !res,
+              "%s in a sample: %s", bad[i], tupl_code_name(err.code));
+        tupl_schema_result_free(res);
+        tupl_client_free(z);
+        fs_stop(s);
+    }
+}
+
+/* A sample's expiration is read too. */
+static void test_samples_carry_expirations(void) {
+    fakeserver *s = fs_start(reply_json, "{\"writtenAt\":\"w1\",\"orphans\":[{\"count\":2,\"sample\":[{\"resource\":"
+                                         "{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":{\"type\":"
+                                         "\"user\",\"id\":\"alice\"},\"expiresAt\":\"2100-01-01T00:00:00.123456Z\"},{\"resource\":"
+                                         "{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":{\"type\":"
+                                         "\"user\",\"id\":\"bob\"}}]}]}");
+    tupl_client *z = client(s, NULL);
+    tupl_schema_result *res = NULL;
+    tupl_error err;
+    CHECK(tupl_write_schema(z, NULL, "definition user {}", true, false, &res, &err) == TUPL_OK && res, "%s", err.message);
+    if (res) {
+        CHECK(res->n_orphans == 1 && res->orphans[0].n_sample == 2, "%zu groups", res->n_orphans);
+        if (res->n_orphans == 1 && res->orphans[0].n_sample == 2) {
+            CHECK(res->orphans[0].sample[0].expires_us == INT64_C(4102444800123456), "%lld", (long long)res->orphans[0].sample[0].expires_us);
+            CHECK(res->orphans[0].sample[1].expires_us == TUPL_NO_EXPIRATION, "%lld", (long long)res->orphans[0].sample[1].expires_us);
+        }
+    }
+    tupl_schema_result_free(res);
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+/* The calendar, against times worked out elsewhere: leap days, the first
+ * and last microseconds there are, and a round trip of each. */
+static void test_time_text(void) {
+    struct {
+        const char *text;
+        int64_t us;
+    } known[] = {
+        {"1970-01-01T00:00:00.000001Z", 1},
+        {"2000-02-29T00:00:00Z", INT64_C(951782400000000)},
+        {"2026-12-31T00:00:00Z", INT64_C(1798675200000000)},
+        {"2100-01-01T00:00:00.123456Z", INT64_C(4102444800123456)},
+        {"2100-06-01T12:30:00Z", INT64_C(4115536200000000)},
+        {"2101-02-03T04:05:06.7Z", INT64_C(4136846706700000)},
+        {"9999-12-31T23:59:59.999999Z", INT64_C(253402300799999999)},
+    };
+    for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
+        int64_t us = -1;
+        CHECK(tupl__parse_time(known[i].text, &us) && us == known[i].us, "%s: %lld, want %lld", known[i].text, (long long)us,
+              (long long)known[i].us);
+        char buf[32];
+        tupl__format_time(known[i].us, buf);
+        CHECK(strcmp(buf, known[i].text) == 0, "%lld: %s, want %s", (long long)known[i].us, buf, known[i].text);
+    }
+}
+
 static void test_nulls_are_invalid(void) {
     fakeserver *s = fs_start(reply_json, "{}");
     tupl_client *z = client(s, NULL);
@@ -1014,7 +1243,7 @@ static void test_nulls_are_invalid(void) {
     tupl_token tok;
     tupl_check_request no_permission = {{"document", "readme"}, NULL, {"user", "alice", NULL}, TUPL_LEGACY_NONE};
     tupl_check_request bad_legacy = {{"document", "readme"}, "edit", {"user", "alice", NULL}, (tupl_legacy)7};
-    tupl_relationship no_id = {{"document", NULL}, "editor", {"user", "bob", NULL}};
+    tupl_relationship no_id = {{"document", NULL}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION};
     tupl_write_op no_rels = {TUPL_TOUCH, NULL, 2, NULL};
     tupl_write_op no_filter = {TUPL_REQUIRE, NULL, 0, NULL};
     tupl_write_op bad_kind = {(tupl_op_kind)99, NULL, 0, NULL};
@@ -1349,7 +1578,7 @@ static void test_big_writes_send_no_expect(void) {
     char *id = malloc(n + 1);
     memset(id, 'a', n);
     id[n] = '\0';
-    tupl_relationship big = {{"document", "readme"}, "editor", {"user", id, NULL}};
+    tupl_relationship big = {{"document", "readme"}, "editor", {"user", id, NULL}, TUPL_NO_EXPIRATION};
     tupl_token tok;
     tupl_error err;
     int64_t start = tupl_now_ms();
@@ -1459,6 +1688,12 @@ int main(void) {
         T(test_lookups),
         T(test_a_repeated_cursor_ends_the_read),
         T(test_write_body),
+        T(test_expirations_are_sent),
+        T(test_bad_expirations_are_not_sent),
+        T(test_expirations_are_read),
+        T(test_bad_expirations_in_replies_are_internal),
+        T(test_samples_carry_expirations),
+        T(test_time_text),
         T(test_nulls_are_invalid),
         T(test_schema_calls),
         T(test_schema_results_are_read_strictly),

@@ -56,6 +56,18 @@ ok = z.check(user("alice").can("edit").on("document", "readme").compared_with(le
 
 `check_all` takes it on each check, and a dict as `legacy_allowed`. A check without it (`legacy_allowed=None`) sends none.
 
+## Expiring relationships
+
+A relationship can stop counting at a set time, where the schema lists its subject type `with expiration` ([schema docs](../../docs/schema.md#expiring-relationships)). `until` takes a timezone-aware `datetime`:
+
+```python
+from datetime import UTC, datetime, timedelta
+
+z.grant(user("alice").as_("viewer").on("document", "readme").until(datetime.now(UTC) + timedelta(days=7)))
+```
+
+A `Relationship` holds it as `expires_at`, a dict as `"expires_at"`. A naive `datetime` is refused, since its zone would be a guess, and so is one at or before 1970. Reads leave out relationships that have expired, and give the rest their `expires_at` as a `datetime` in UTC, exact to the microsecond. `str(r)` ends in `[expiration:2026-12-31T00:00:00Z]` for one that expires.
+
 ## Behaviour
 
 These rules are the same in every tupl SDK.

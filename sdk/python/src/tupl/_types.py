@@ -4,7 +4,9 @@ inputs that come in as plain dicts."""
 from __future__ import annotations
 
 import dataclasses
+import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 
@@ -64,9 +66,26 @@ class Relationship:
     resource: ObjectRef
     relation: str
     subject: Subject
+    # When the relationship stops counting: a timezone-aware datetime, kept
+    # to the microsecond. None never expires.
+    expires_at: datetime | None = None
+
+    def until(self, t: datetime) -> Relationship:
+        """The relationship, expiring at t, a timezone-aware datetime. The
+        schema must allow its subject type "with expiration"."""
+        return dataclasses.replace(self, expires_at=t)
 
     def __str__(self) -> str:
-        return f"{self.resource.type}:{self.resource.id}#{self.relation}@{self.subject}"
+        """document:readme#owner@user:alice, and
+        document:readme#viewer@user:alice[expiration:2026-12-31T00:00:00Z]
+        for one that expires."""
+        key = f"{self.resource.type}:{self.resource.id}#{self.relation}@{self.subject}"
+        if self.expires_at is None:
+            return key
+        try:
+            return f"{key}[expiration:{format_expiration(check_expiration(self.expires_at, 'a relationship'))}]"
+        except TuplError:
+            return f"{key}[expiration:{self.expires_at!r}]"
 
 
 @dataclass(frozen=True)
@@ -354,12 +373,77 @@ def coerce(cls: type, v: Any) -> Any:
         elif f.name == "legacy_allowed":
             if x is not None and not isinstance(x, bool):
                 raise invalid(f"{what}: legacy_allowed must be a bool or None")
+        elif f.name == "expires_at":
+            if x is not None:
+                check_expiration(x, what)
         elif f.name == "relation" and cls is SubjectFilter:
             if x is not None and not isinstance(x, str):
                 raise invalid(f"{what}: relation must be a str or None")
         elif not isinstance(x, str):
             raise invalid(f"{what}: {f.name} must be a str")
     return v
+
+
+# Expirations: after the epoch, and at most the last microsecond RFC 3339
+# can write, in the year 9999. The server keeps microseconds, as datetime
+# does.
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_LAST = datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC) - EPOCH
+_RFC3339 = re.compile(
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?(?:Z|([+-])([0-9]{2}):([0-9]{2}))"
+)
+
+
+def check_expiration(t: Any, what: str) -> datetime:
+    """t, a timezone-aware datetime after 1970 and before the year 10000, in
+    UTC. A naive datetime is refused: its zone would be a guess."""
+    if not isinstance(t, datetime):
+        raise invalid(f"{what}: expires_at must be a datetime or None, not {type(t).__name__}")
+    if t.utcoffset() is None:
+        raise invalid(f"{what}: expires_at has no timezone; give one, such as datetime(..., tzinfo=UTC)")
+    since = t - EPOCH
+    if since <= timedelta(0) or since > _LAST:
+        raise invalid(f"{what}: expires_at {t.isoformat()} must be after 1970 and before the year 10000")
+    return EPOCH + since
+
+
+def format_expiration(u: datetime) -> str:
+    """u, a datetime in UTC, as the server keeps it: RFC 3339 with no trailing
+    zeros in the fraction, 2026-12-31T00:00:00.5Z."""
+    frac = f"{u.microsecond:06d}".rstrip("0")
+    return f"{u.year:04d}-{u.month:02d}-{u.day:02d}T{u.hour:02d}:{u.minute:02d}:{u.second:02d}" + (
+        f".{frac}Z" if frac else "Z"
+    )
+
+
+def parse_expiration(v: Any) -> datetime | None:
+    """A reply's expiresAt as a datetime in UTC, exact to the microsecond.
+    None (JSON null, or no field) is no expiration. Anything that isn't a
+    time the server could send is an error, never read as no expiration."""
+    if v is None:
+        return None
+    m = _RFC3339.fullmatch(v) if isinstance(v, str) else None
+    if m is not None:
+        frac = (m[7] or "").ljust(9, "0")
+        offset = timedelta(hours=int(m[9] or 0), minutes=int(m[10] or 0))
+        # Digits past the microsecond would be lost, so they must be zeros.
+        if frac[6:] == "000" and int(m[10] or 0) < 60 and offset < timedelta(days=1):
+            try:
+                t = datetime(
+                    *(int(m[i]) for i in range(1, 7)),
+                    int(frac[:6]),
+                    tzinfo=timezone(-offset if m[8] == "-" else offset),
+                )
+            except ValueError:
+                pass
+            else:
+                since = t - EPOCH
+                if timedelta(0) < since <= _LAST:
+                    return EPOCH + since
+    raise TuplError(
+        "internal",
+        f"the server sent an expiresAt that isn't an RFC 3339 time after 1970 and before the year 10000, to the microsecond: {v!r}",
+    )
 
 
 def check_op(o: Any) -> WriteOp:

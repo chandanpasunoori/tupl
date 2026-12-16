@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -34,10 +35,14 @@ def parse_subject(s: str) -> tupl.Subject:
 
 
 def parse_relationship(s: str) -> tupl.Relationship:
+    # One that expires ends in [expiration:<RFC 3339 time>].
+    expires_at = None
+    if m := re.fullmatch(r"(.*)\[expiration:([^\]]*)\]", s):
+        s, expires_at = m[1], datetime.fromisoformat(m[2])
     # '@' may appear in a subject id, but not before the relation ends.
     at = s.index("@", s.index("#"))
     res, _, rel = s[:at].partition("#")
-    return tupl.Relationship(parse_object(res), rel, parse_subject(s[at + 1 :]))
+    return tupl.Relationship(parse_object(res), rel, parse_subject(s[at + 1 :]), expires_at)
 
 
 def filter_of(f: dict[str, Any]) -> tupl.Filter:

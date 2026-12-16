@@ -29,6 +29,13 @@ export interface Relationship {
   resource: ObjectRef;
   relation: string;
   subject: SubjectRef;
+  /**
+   * When the relationship stops counting: an RFC 3339 time with a zone, to
+   * the microsecond, such as "2026-12-31T00:00:00Z" or date.toISOString().
+   * Unset, it never expires. Reads give it in UTC with no trailing zeros. A
+   * string, not a Date, because a Date holds only milliseconds.
+   */
+  expiresAt?: string;
 }
 
 export interface CheckRequest {
@@ -152,8 +159,35 @@ export class Granting {
     this.#relation = relation;
   }
 
-  on(type: string, id: string): Relationship {
-    return { resource: { type, id }, relation: this.#relation, subject: plain(this.#subject) };
+  on(type: string, id: string): Grant {
+    return new Grant({ type, id }, this.#relation, plain(this.#subject));
+  }
+}
+
+/** A relationship, as as(...).on(...) builds it. */
+export class Grant implements Relationship {
+  readonly resource: ObjectRef;
+  readonly relation: string;
+  readonly subject: SubjectRef;
+  // Declared only, so a relationship that never expires has no such field.
+  declare readonly expiresAt?: string;
+
+  constructor(resource: ObjectRef, relation: string, subject: SubjectRef, expiresAt?: string) {
+    this.resource = resource;
+    this.relation = relation;
+    this.subject = subject;
+    if (expiresAt !== undefined) this.expiresAt = expiresAt;
+  }
+
+  /**
+   * The relationship, expiring at t: a Date, or an RFC 3339 time with a zone.
+   * The schema must allow its subject type "with expiration".
+   */
+  until(t: Date | string): Grant {
+    const s = t instanceof Date ? (Number.isNaN(t.getTime()) ? "" : t.toISOString()) : t;
+    const e = typeof s === "string" ? expiration(s) : undefined;
+    if (e === undefined) throw invalid(`until takes a Date or ${expirationRule}`);
+    return new Grant(this.resource, this.relation, this.subject, e);
   }
 }
 
@@ -725,9 +759,44 @@ function checkSubject(s: unknown, what: string): void {
 }
 
 function checkRelationship(r: unknown): void {
-  const v = fields(r, "a relationship", ["resource", "relation", "subject"], ["relation"]);
+  const v = fields(r, "a relationship", ["resource", "relation", "subject", "expiresAt"], ["relation"]);
   checkObject(v.resource, "a relationship's resource");
   checkSubject(v.subject, "a relationship's subject");
+  if (v.expiresAt !== undefined && (typeof v.expiresAt !== "string" || expiration(v.expiresAt) === undefined)) {
+    throw invalid(`a relationship: expiresAt must be ${expirationRule}; for a Date, use date.toISOString() or .until(date)`);
+  }
+}
+
+const expirationRule = "an RFC 3339 time with a zone, such as 2026-12-31T00:00:00Z, after 1970 and before the year 10000, to the microsecond";
+
+// The last second RFC 3339 can write: 9999-12-31T23:59:59Z.
+const lastSecond = 253402300799;
+
+/**
+ * expiration reads an RFC 3339 time and returns it as the server keeps it, in
+ * UTC with no trailing zeros in the fraction: 2026-12-31T00:00:00.5Z. It
+ * returns undefined for anything else, a time at or before the epoch, past
+ * the year 9999, or finer than a microsecond.
+ */
+function expiration(s: string): string | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(s);
+  if (!m) return undefined;
+  const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  const frac = (m[7] ?? "").padEnd(9, "0");
+  // The server keeps microseconds: a nanosecond part would be lost.
+  if (frac.slice(6) !== "000") return undefined;
+  const oh = Number(m[9] ?? 0);
+  const om = Number(m[10] ?? 0);
+  if (mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59 || oh > 23 || om > 59) return undefined;
+  const day = new Date(0);
+  day.setUTCFullYear(y, mo - 1, d);
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return undefined;
+  const offset = (m[8] === "-" ? -1 : 1) * (oh * 3600 + om * 60);
+  const seconds = day.getTime() / 1000 + h * 3600 + mi * 60 + sec - offset;
+  const micros = Number(frac.slice(0, 6));
+  if (seconds < 0 || (seconds === 0 && micros === 0) || seconds > lastSecond) return undefined;
+  const fraction = frac.slice(0, 6).replace(/0+$/, "");
+  return new Date(seconds * 1000).toISOString().slice(0, 19) + (fraction ? `.${fraction}` : "") + "Z";
 }
 
 function checkFilter(f: unknown): void {
@@ -834,15 +903,26 @@ function legacyOut(r: CheckRequest): Wire {
   return r.legacyAllowed === undefined ? {} : { legacyAllowed: r.legacyAllowed };
 }
 
+// relationshipOut sends expiresAt only when it is set, in the server's form.
 function relationshipOut(r: Relationship): Wire {
-  return { resource: r.resource, relation: r.relation, subject: subjectOut(r.subject) };
+  const out: Wire = { resource: r.resource, relation: r.relation, subject: subjectOut(r.subject) };
+  if (r.expiresAt !== undefined) out.expiresAt = expiration(r.expiresAt);
+  return out;
 }
 
 function relationshipIn(r: Wire): Relationship {
   const s = r.subject ?? {};
   const subject: SubjectRef = { type: s.type ?? "", id: s.id ?? "" };
   if (s.relation) subject.relation = s.relation;
-  return { resource: { type: r.resource?.type ?? "", id: r.resource?.id ?? "" }, relation: r.relation ?? "", subject };
+  const out: Relationship = { resource: { type: r.resource?.type ?? "", id: r.resource?.id ?? "" }, relation: r.relation ?? "", subject };
+  // Null is no expiration, as in proto3 JSON. Anything else must be a time,
+  // and is never read as no expiration.
+  if (r.expiresAt != null) {
+    const e = typeof r.expiresAt === "string" ? expiration(r.expiresAt) : undefined;
+    if (e === undefined) throw new TuplError("internal", `the server sent an expiresAt that isn't ${expirationRule}: ${JSON.stringify(r.expiresAt)}`);
+    out.expiresAt = e;
+  }
+  return out;
 }
 
 function filterOut(f: Filter): Wire {
@@ -904,7 +984,12 @@ export function subjectString(s: SubjectRef): string {
   return `${s.type}:${s.id}${s.relation ? `#${s.relation}` : ""}`;
 }
 
-/** The string form of a relationship: document:readme#owner@user:alice. */
+/**
+ * The string form of a relationship: document:readme#owner@user:alice, and
+ * document:readme#viewer@user:alice[expiration:2026-12-31T00:00:00Z] for one
+ * that expires.
+ */
 export function relationshipString(r: Relationship): string {
-  return `${r.resource.type}:${r.resource.id}#${r.relation}@${subjectString(r.subject)}`;
+  const key = `${r.resource.type}:${r.resource.id}#${r.relation}@${subjectString(r.subject)}`;
+  return r.expiresAt === undefined ? key : `${key}[expiration:${expiration(r.expiresAt) ?? r.expiresAt}]`;
 }

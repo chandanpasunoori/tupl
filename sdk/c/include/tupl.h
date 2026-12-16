@@ -99,11 +99,20 @@ typedef struct tupl_subject {
     const char *relation;
 } tupl_subject;
 
+/* expires_us is when the relationship stops counting, in microseconds
+ * since the Unix epoch, in UTC: (int64_t)t * 1000000 for a time_t t. 0,
+ * a zero-initialised relationship's, is none. A write refuses a negative
+ * one, or one past the end of the year 9999, with invalid_argument; the
+ * server refuses one that has already passed. */
 typedef struct tupl_relationship {
     tupl_object resource;
     const char *relation;
     tupl_subject subject;
+    int64_t expires_us;
 } tupl_relationship;
+
+/* No expiration, for a relationship's expires_us. */
+#define TUPL_NO_EXPIRATION 0
 
 /* Another system's decision for the same question as a check, such as the
  * system tupl replaces. The server compares its answer with it, counts the
@@ -194,10 +203,12 @@ typedef struct tupl_options {
 } tupl_options; /* zero takes the default; a negative value is invalid_argument */
 
 /* What a server returns is read strictly: a field of the wrong JSON type,
- * or a count that isn't a whole number from 0 to INT32_MAX, makes the call
- * internal. A field the server left out is "", 0, false or no elements.
- * Strings are never NULL, except where NULL means something: a filter's
- * subject, and that subject's relation (NULL for any). */
+ * a count that isn't a whole number from 0 to INT32_MAX, or an expiresAt
+ * that isn't an RFC 3339 time after 1970, exact to the microsecond, makes
+ * the call internal (a read ends with it at that item). A field the server
+ * left out is "", 0, false or no elements. Strings are never NULL, except
+ * where NULL means something: a filter's subject, and that subject's
+ * relation (NULL for any). */
 
 /* How a check was decided: for an allowed check, the relationships that
  * grant access; for a denied one, where each path stopped. */
@@ -288,9 +299,10 @@ tupl_code tupl_write_schema(tupl_client *z, const tupl_call *call, const char *s
 void tupl_schema_result_free(tupl_schema_result *r);
 
 /* Paged reads. Each item is text: a relationship
- * ("document:readme#owner@user:alice"), a resource id, or a subject
- * ("user:alice"; a last "user:*" means every other user too). Pages are
- * fetched as tupl_next goes; NULL only when out of memory. */
+ * ("document:readme#owner@user:alice", ending in
+ * "[expiration:2026-12-31T00:00:00Z]" when it expires), a resource id, or a
+ * subject ("user:alice"; a last "user:*" means every other user too). Pages
+ * are fetched as tupl_next goes; NULL only when out of memory. */
 tupl_iter *tupl_read(tupl_client *z, const tupl_call *call, const tupl_filter *f);
 tupl_iter *tupl_lookup(tupl_client *z, const tupl_call *call, const tupl_lookup_request *req);
 tupl_iter *tupl_lookup_subjects(tupl_client *z, const tupl_call *call, const tupl_subjects_request *req);

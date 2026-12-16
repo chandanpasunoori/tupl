@@ -36,6 +36,17 @@ bool ok = z.check(tupl::user("alice").can("edit").on("document", "readme").compa
 
 `check_all` takes it on each check. It is the request's `legacy_allowed`, a `std::optional<bool>`; empty, the default, sends none.
 
+## Expiring relationships
+
+A relationship can stop counting at a set time, where the schema allows it ([expiring relationships](../../docs/schema.md#expiring-relationships)). `until` sets it:
+
+```cpp
+using namespace std::chrono;
+z.grant(tupl::user("carol").as("viewer").on("document", "readme").until(floor<microseconds>(system_clock::now()) + days(30)));
+```
+
+It is the relationship's `expires_at`, a `std::optional<tupl::Expiration>`: a `sys_time` in microseconds, which is `system_clock::time_point` on libc++. Empty, the default, is none. A write refuses one at or before 1970, or past the year 9999, with `invalid_argument`; the server refuses one that has already passed. Reads and schema results' samples carry it, exact to the microsecond, and `to_string()` ends in `[expiration:2026-12-31T00:00:00Z]`.
+
 ## Build
 
 ```sh

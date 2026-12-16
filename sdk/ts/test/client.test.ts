@@ -5,7 +5,7 @@ import { inspect, format } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Client, TuplError, full, match, op, user } from "../dist/esm/index.js";
+import { Client, TuplError, full, match, op, relationshipString, user } from "../dist/esm/index.js";
 
 interface Reply {
   status?: number;
@@ -323,6 +323,104 @@ test("a check carries another system's decision only when given one", async (t) 
   const sent = f.requests.map((r) => (r.path.endsWith("/BulkCheck") ? r.body.items.map(legacy) : legacy(r.body)));
   assert.deepEqual(sent, [true, false, "unset", false, "unset", [true, false, "unset"], [true, "unset"]]);
   assert.equal(aliceEdits.legacyAllowed, undefined, "comparedWith changed the check it was called on");
+});
+
+// An expiration goes out only when it is set, in UTC with no trailing zeros,
+// however it was given.
+test("a write sends an expiration only when it is set", async (t) => {
+  const f = await fake(t, () => ({ body: { writtenAt: "tok" } }));
+  const c = client(f.url);
+  const rel = user("alice").as("viewer").on("document", "readme");
+  const plain = { resource: { type: "document", id: "readme" }, relation: "viewer", subject: { type: "user", id: "bob" } };
+  await c.grant(rel);
+  await c.write([
+    op.touch(rel.until("2100-06-01T12:30:00Z"), { ...plain, expiresAt: "2101-02-03T04:05:06.700Z" }),
+    op.create(rel.until("2100-01-01T00:00:00.123456Z"), plain),
+  ]);
+  await c.write([
+    op.touch(rel.until(new Date(Date.UTC(2100, 0, 1, 0, 0, 0, 500)))),
+    op.create({ ...plain, expiresAt: "2100-01-01T01:00:00+01:00" }, { ...plain, expiresAt: "2100-01-01T00:00:00.123456000Z" }),
+  ]);
+  const sent = f.requests.map((r) => r.body.updates.map((u: any) => [u.op, "expiresAt" in u.relationship ? u.relationship.expiresAt : "unset"]));
+  assert.deepEqual(sent, [
+    [["OP_TOUCH", "unset"]],
+    [["OP_TOUCH", "2100-06-01T12:30:00Z"], ["OP_TOUCH", "2101-02-03T04:05:06.7Z"], ["OP_CREATE", "2100-01-01T00:00:00.123456Z"], ["OP_CREATE", "unset"]],
+    [["OP_TOUCH", "2100-01-01T00:00:00.5Z"], ["OP_CREATE", "2100-01-01T00:00:00Z"], ["OP_CREATE", "2100-01-01T00:00:00.123456Z"]],
+  ]);
+  assert.equal(rel.expiresAt, undefined, "until changed the relationship it was called on");
+  assert.equal("expiresAt" in rel, false, "a relationship that never expires has an expiresAt field");
+});
+
+// Every form the server may send is read to the microsecond, in UTC.
+test("a reply's expiration is read to the microsecond", async (t) => {
+  const rel = (id: string, expiresAt?: unknown) => ({
+    resource: { type: "document", id: "readme" },
+    relation: "viewer",
+    subject: { type: "user", id },
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+  });
+  const rels = [
+    rel("a", "2100-01-01T00:00:00.123456Z"),
+    rel("b", "2100-01-01T01:00:00.100+01:00"),
+    rel("c", "2100-01-01T00:00:00.120000000Z"),
+    rel("d", "2100-06-01T12:30:00Z"),
+    rel("e", "2100-01-01T00:00:00.000001-00:30"),
+    rel("f", null),
+    rel("g"),
+  ];
+  const f = await fake(t, (_n, path) =>
+    path.endsWith("/ReadRelationships")
+      ? { body: { relationships: rels } }
+      : { body: { writtenAt: "tok", orphans: [{ reason: "r", filter: {}, count: 1, sample: [rel("h", "2100-01-01T00:00:00.5Z")] }] } },
+  );
+  const c = client(f.url);
+  const got = [];
+  for await (const r of c.read(match("document"))) got.push(relationshipString(r));
+  assert.deepEqual(got, [
+    "document:readme#viewer@user:a[expiration:2100-01-01T00:00:00.123456Z]",
+    "document:readme#viewer@user:b[expiration:2100-01-01T00:00:00.1Z]",
+    "document:readme#viewer@user:c[expiration:2100-01-01T00:00:00.12Z]",
+    "document:readme#viewer@user:d[expiration:2100-06-01T12:30:00Z]",
+    "document:readme#viewer@user:e[expiration:2100-01-01T00:30:00.000001Z]",
+    "document:readme#viewer@user:f",
+    "document:readme#viewer@user:g",
+  ]);
+  const sample = (await c.writeSchema("definition user {}")).orphans[0]?.sample[0];
+  assert.equal(sample?.expiresAt, "2100-01-01T00:00:00.5Z");
+});
+
+// A malformed expiration fails the read: read as none, it would show access
+// that ends as access that never does.
+test("a malformed expiration in a reply is an error", async (t) => {
+  for (const expiresAt of [
+    "2100-01-01",
+    "tomorrow",
+    "",
+    4102444800,
+    {},
+    true,
+    "2100-01-01T00:00:00.123456789Z",
+    "2100-01-01T00:00:60Z",
+    "2100-02-30T00:00:00Z",
+    "2100-01-01T24:00:00Z",
+    "2100-01-01t00:00:00z",
+    "2100-01-01T00:00:00",
+    "2100-01-01T00:00:00+24:00",
+    "1970-01-01T00:00:00Z",
+    "1969-12-31T23:59:59Z",
+    "9999-12-31T23:59:59-01:00",
+  ]) {
+    const f = await fake(t, () => ({
+      body: { relationships: [{ resource: { type: "document", id: "readme" }, relation: "viewer", subject: { type: "user", id: "a" }, expiresAt }] },
+    }));
+    await assert.rejects(
+      async () => {
+        for await (const _ of client(f.url).read(match("document")));
+      },
+      (e: TuplError) => e instanceof TuplError && e.code === "internal",
+      JSON.stringify(expiresAt),
+    );
+  }
 });
 
 test("a reply with fewer results than checks is an error", async (t) => {

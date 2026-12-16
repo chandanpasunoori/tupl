@@ -1,5 +1,6 @@
 package io.github.chandanpasunoori.tupl;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -75,16 +76,36 @@ public final class Tupl {
         }
     }
 
-    public record Relationship(ObjectRef resource, String relation, Subject subject) {
+    /**
+     * The subject has the relation on the resource, until {@code expiresAt} when it is not null. The server keeps an
+     * expiration to the microsecond: a write refuses one with nanoseconds, one at or before 1970, and one past the year
+     * 9999, rather than round it.
+     */
+    public record Relationship(ObjectRef resource, String relation, Subject subject, Instant expiresAt) {
         public Relationship {
             need(resource, "a relationship's resource");
             need(relation, "a relationship's relation");
             need(subject, "a relationship's subject");
         }
 
+        /** A relationship that doesn't expire. */
+        public Relationship(ObjectRef resource, String relation, Subject subject) {
+            this(resource, relation, subject, null);
+        }
+
+        /** The relationship, expiring at {@code t}: {@code user("alice").as("viewer").on("document", "readme").until(t)}. */
+        public Relationship until(Instant t) {
+            return new Relationship(resource, relation, subject, need(t, "an expiration"));
+        }
+
+        /**
+         * The canonical form, {@code document:readme#viewer@user:alice}, ending in
+         * {@code [expiration:2026-12-31T00:00:00Z]} when it expires.
+         */
         @Override
         public String toString() {
-            return resource + "#" + relation + "@" + subject;
+            String s = resource + "#" + relation + "@" + subject;
+            return expiresAt == null ? s : s + "[expiration:" + Wire.time(expiresAt) + "]";
         }
     }
 

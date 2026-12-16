@@ -228,7 +228,7 @@ ts client accepts an unknown op kind @@ sdk/ts/src/index.ts @@ ts @@   } else {<
 ts client accepts an unknown consistency mode @@ sdk/ts/src/index.ts @@ ts @@   } else {<NL>    throw invalid(`unknown consistency mode @@   } else if (false) {<NL>    throw invalid(`unknown consistency mode
 ts client accepts unknown filter fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(f, "a filter", ["resourceType", "resourceId", "relation", "subject"]); @@ const v: Wire = f;
 ts client accepts unknown subject fields @@ sdk/ts/src/index.ts @@ ts @@ optionalString(fields(s, what, ["type", "id", "relation"], ["type", "id"]), "relation", what); @@ optionalString(s as Wire, "relation", what);
-ts client accepts unknown relationship fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a relationship", ["resource", "relation", "subject"], ["relation"]); @@ const v: Wire = r;
+ts client accepts unknown relationship fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a relationship", ["resource", "relation", "subject", "expiresAt"], ["relation"]); @@ const v: Wire = r;
 ts client accepts unknown check fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a check", ["resource", "permission", "subject", "legacyAllowed"], ["permission"]); @@ const v: Wire = r;
 ts client calls an aborted signal a deadline @@ sdk/ts/src/index.ts @@ ts @@ if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new TuplError("canceled", "the call was canceled"); @@ if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new TuplError("deadline_exceeded", "the call was canceled");
 ts client counts a cut-off reply as never sent @@ sdk/ts/src/index.ts @@ ts @@ throw new TuplError("unavailable", "the reply was cut off", "", requestId); @@ const cut = new TuplError("unavailable", "the reply was cut off", "", requestId);<NL>      unsent.add(cut);<NL>      throw cut;
@@ -714,3 +714,29 @@ playground ignores its now @@ site/engine/playground/playground.go @@ ./site/eng
 playground refuses expired relationships @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ z.Grant(tupl.WithNow(ctx, time.UnixMicro(1)), rels...) @@ z.Grant(ctx, rels...)
 site share link drops now @@ site/src/ts/share.ts @@ site @@ now: field("now"), @@ now: "",
 site page doesn't send now @@ site/src/ts/playground.ts @@ site @@ const nowError = this.z.setNow(this.nowInput.value).error ?? ""; @@ const nowError = this.z.setNow("").error ?? "";
+
+# Expirations in each SDK: set but not sent, sent back but not read, a
+# malformed one read as none, and one the server would refuse, or C would
+# read as none, sent anyway.
+ts client drops a written expiration @@ sdk/ts/src/index.ts @@ ts @@ if (r.expiresAt !== undefined) out.expiresAt = expiration(r.expiresAt); @@ void r;
+ts client drops a read expiration @@ sdk/ts/src/index.ts @@ ts @@ out.expiresAt = e; @@ void e;
+py client drops a written expiration @@ sdk/python/src/tupl/_client.py @@ py @@ out["expiresAt"] = format_expiration(check_expiration(r.expires_at, "a relationship")) @@ pass
+py client drops a read expiration @@ sdk/python/src/tupl/_client.py @@ py @@ parse_expiration(r.get("expiresAt")), @@ None,
+rs client drops a written expiration @@ sdk/rust/src/wire.rs @@ rs @@ v["expiresAt"] = json!(rfc3339::format(t)); @@ let _ = (&mut v, t);
+rs client drops a read expiration @@ sdk/rust/src/wire.rs @@ rs @@ subject: subject_in(&v["subject"]),<NL>        expires_at,<NL>    }) @@ subject: subject_in(&v["subject"]),<NL>        expires_at: expires_at.filter(|_| false),<NL>    })
+rs client reads a malformed expiration as none @@ sdk/rust/src/wire.rs @@ rs @@ None | Some(Value::Null) => None, @@ Some(x) if x.as_str().and_then(rfc3339::parse).is_none() => None,<NL>        None | Some(Value::Null) => None,
+rs client sends an expiration with nanoseconds @@ sdk/rust/src/rfc3339.rs @@ rs @@ if d.subsec_nanos() % 1000 != 0 { @@ if false {
+java client drops a written expiration @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ o.put("expiresAt", expiration(r)); @@ expiration(r);
+java client drops a read expiration @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ subjectIn(v.get("subject")), expiresAt); @@ subjectIn(v.get("subject")));
+java client reads a malformed expiration as none @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (t == null) {<NL>            throw new TuplException(Code.INTERNAL, "the server sent expiresAt " @@ if (t == null && false) {<NL>            throw new TuplException(Code.INTERNAL, "the server sent expiresAt "
+java client sends an expiration with nanoseconds @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (t.getNano() % 1000 != 0) { @@ if (false) {
+c client drops a written expiration @@ sdk/c/src/tupl.c @@ c @@ add_expiration(rel, r->expires_us, err) @@ add_expiration(rel, TUPL_NO_EXPIRATION, err)
+c client drops a read expiration @@ sdk/c/src/tupl.c @@ c @@ tupl__parse_time(v->valuestring, us) @@ tupl__parse_time(v->valuestring, &(int64_t){0})
+c client reads a bad expiration as none @@ sdk/c/src/tupl.c @@ c @@ return !v || (cJSON_IsString(v) && v->valuestring && tupl__parse_time(v->valuestring, us)); @@ return !v || !cJSON_IsString(v) || !v->valuestring || tupl__parse_time(v->valuestring, us) || true;
+c client cuts an expiration past the microsecond @@ sdk/c/src/tupl.c @@ c @@ if (n == 9 || (n >= 6 && *p != '0')) { @@ if (n == 9) {
+cpp client drops a written expiration @@ sdk/cpp/src/tupl.cpp @@ cpp @@ return {c_object(r.resource), cs(r.relation), c_subject(r.subject), expires_us}; @@ return {c_object(r.resource), cs(r.relation), c_subject(r.subject), TUPL_NO_EXPIRATION};
+cpp client drops a read expiration @@ sdk/cpp/src/tupl.cpp @@ cpp @@ out.expires_at = Expiration(std::chrono::microseconds(r.expires_us)); @@ out.expires_at = std::nullopt;
+cpp client sends an expiration at the epoch as none @@ sdk/cpp/src/tupl.cpp @@ cpp @@ if (expires_us <= 0) { @@ if (expires_us < 0) {
+zig client drops a written expiration @@ sdk/zig/src/tupl.zig @@ zig @@ expires_us = us;<NL>        }<NL>        return .{ @@ expires_us = c.TUPL_NO_EXPIRATION;<NL>        }<NL>        return .{
+zig client drops a read expiration @@ sdk/zig/src/tupl.zig @@ zig @@ .expires_us = if (r.expires_us != c.TUPL_NO_EXPIRATION) r.expires_us else null, @@ .expires_us = null,
+zig client sends an expiration at the epoch as none @@ sdk/zig/src/tupl.zig @@ zig @@ if (us <= 0) return invalid(d, @@ if (us < 0) return invalid(d,

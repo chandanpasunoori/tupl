@@ -9,7 +9,7 @@ tupl_error err;
 tupl_client *z = tupl_client_new("http://localhost:8080", getenv("TUPL_KEY"), NULL, &err);
 if (!z) { fprintf(stderr, "%s\n", err.message); return 1; }
 
-tupl_relationship bob = {{"document", "readme"}, "editor", {"user", "bob", NULL}};
+tupl_relationship bob = {{"document", "readme"}, "editor", {"user", "bob", NULL}, TUPL_NO_EXPIRATION};
 tupl_token tok;
 tupl_grant(z, NULL, &bob, 1, &tok, &err);
 
@@ -40,6 +40,18 @@ tupl_check(z, NULL, &req, &allowed, &err);
 ```
 
 `tupl_check_all` takes it on each request. `TUPL_LEGACY_NONE`, which is zero, sends none, so a zero-initialised request carries no decision; any other value is `invalid_argument`.
+
+## Expiring relationships
+
+A relationship can stop counting at a set time, where the schema allows it ([expiring relationships](../../docs/schema.md#expiring-relationships)). `expires_us` is that time in microseconds since the Unix epoch, in UTC; `TUPL_NO_EXPIRATION`, which is zero, is none.
+
+```c
+tupl_relationship trial = {{"document", "readme"}, "viewer", {"user", "carol", NULL}, TUPL_NO_EXPIRATION};
+trial.expires_us = ((int64_t)time(NULL) + 30 * 86400) * 1000000; /* in 30 days */
+tupl_grant(z, NULL, &trial, 1, &tok, &err);
+```
+
+A write sends it as an RFC 3339 time and refuses a negative one, or one past the year 9999, with `invalid_argument`; the server refuses one that has already passed. Reads fill in `expires_us` on `tupl_item_relationship` and on schema results' samples, and a read's text item ends in `[expiration:2026-12-31T00:00:00Z]`. An `expiresAt` from the server that isn't an RFC 3339 time after 1970, exact to the microsecond, is `internal`, never read as none. A touch with another expiration, or none, replaces the stored one.
 
 ## Build
 

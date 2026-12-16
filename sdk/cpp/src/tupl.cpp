@@ -1,6 +1,7 @@
 #include "tupl.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <type_traits>
 
 #include "../../c/include/tupl.h"
@@ -51,7 +52,16 @@ tupl_subject c_subject(const Subject& s) {
 }
 
 tupl_relationship c_relationship(const Relationship& r) {
-    return {c_object(r.resource), cs(r.relation), c_subject(r.subject)};
+    int64_t expires_us = TUPL_NO_EXPIRATION;
+    if (r.expires_at) {
+        expires_us = r.expires_at->time_since_epoch().count();
+        // C reads 0 as none, so the epoch itself must be refused here, not
+        // sent as a relationship that never expires. C refuses the rest.
+        if (expires_us <= 0) {
+            throw Error(Code::invalid_argument, "an expiration must be after 1970 and before the year 10000", "invalid");
+        }
+    }
+    return {c_object(r.resource), cs(r.relation), c_subject(r.subject), expires_us};
 }
 
 tupl_check_request c_check(const CheckRequest& r) {
@@ -84,7 +94,34 @@ Subject subject_of(const tupl_subject& s) {
 }
 
 Relationship relationship_of(const tupl_relationship& r) {
-    return {object_of(r.resource), r.relation, subject_of(r.subject)};
+    Relationship out{object_of(r.resource), r.relation, subject_of(r.subject)};
+    if (r.expires_us != TUPL_NO_EXPIRATION) {
+        out.expires_at = Expiration(std::chrono::microseconds(r.expires_us));
+    }
+    return out;
+}
+
+// t as RFC 3339 in UTC, the fraction without trailing zeros.
+std::string time_text(Expiration t) {
+    using namespace std::chrono;
+    auto day = floor<days>(t);
+    year_month_day ymd(day);
+    hh_mm_ss<microseconds> hms(t - day);
+    char buf[64];
+    int n = std::snprintf(buf, sizeof buf, "%04d-%02u-%02uT%02lld:%02lld:%02lld", static_cast<int>(ymd.year()),
+                          static_cast<unsigned>(ymd.month()), static_cast<unsigned>(ymd.day()),
+                          static_cast<long long>(hms.hours().count()), static_cast<long long>(hms.minutes().count()),
+                          static_cast<long long>(hms.seconds().count()));
+    long long frac = hms.subseconds().count();
+    if (frac != 0) {
+        int width = 6;
+        for (; frac % 10 == 0; frac /= 10) {
+            width--;
+        }
+        n += std::snprintf(buf + n, sizeof buf - static_cast<size_t>(n), ".%0*lld", width, frac);
+    }
+    std::snprintf(buf + n, sizeof buf - static_cast<size_t>(n), "Z");
+    return buf;
 }
 
 Filter filter_of(const tupl_filter& f) {
@@ -152,7 +189,17 @@ std::string Subject::to_string() const {
 }
 
 std::string Relationship::to_string() const {
-    return resource.type + ":" + resource.id + "#" + relation + "@" + subject.to_string();
+    std::string out = resource.type + ":" + resource.id + "#" + relation + "@" + subject.to_string();
+    if (expires_at) {
+        out += "[expiration:" + time_text(*expires_at) + "]";
+    }
+    return out;
+}
+
+Relationship Relationship::until(Expiration t) const {
+    Relationship r = *this;
+    r.expires_at = t;
+    return r;
 }
 
 CheckRequest Asking::on(std::string_view type, std::string_view id) const {

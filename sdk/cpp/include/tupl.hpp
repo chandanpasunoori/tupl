@@ -91,10 +91,23 @@ struct Subject {
     std::string to_string() const;
 };
 
+// When a relationship stops counting: a time in UTC, to the microsecond.
+// On libc++ it is std::chrono::system_clock::time_point; where that clock is
+// finer, floor or round a time to microseconds first.
+using Expiration = std::chrono::sys_time<std::chrono::microseconds>;
+
 struct Relationship {
     Object resource;
     std::string relation;
     Subject subject;
+    // When it stops counting, where the schema allows that; empty for never.
+    // A write refuses one at or before 1970, or past the year 9999, with
+    // invalid_argument; the server refuses one that has already passed.
+    std::optional<Expiration> expires_at = std::nullopt;
+    // The relationship, stopping at t: grant(user("carol").as("viewer").on("document", "readme").until(t)).
+    Relationship until(Expiration t) const;
+    // document:readme#owner@user:alice, ending in
+    // [expiration:2026-12-31T00:00:00Z] when it expires.
     std::string to_string() const;
 };
 

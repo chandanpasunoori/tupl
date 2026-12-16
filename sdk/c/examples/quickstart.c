@@ -34,8 +34,8 @@ int main(void) {
     }
     tupl_schema_result_free(res);
     tupl_relationship rels[] = {
-        {{"document", "readme"}, "editor", {"user", "alice", NULL}},
-        {{"document", "readme"}, "viewer", {"user", "bob", NULL}},
+        {{"document", "readme"}, "editor", {"user", "alice", NULL}, TUPL_NO_EXPIRATION},
+        {{"document", "readme"}, "viewer", {"user", "bob", NULL}, TUPL_NO_EXPIRATION},
     };
     tupl_token tok;
     if (tupl_grant(z, NULL, rels, 2, &tok, &err) != TUPL_OK) {

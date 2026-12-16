@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod client;
+mod rfc3339;
 mod types;
 mod wire;
 

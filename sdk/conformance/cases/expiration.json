@@ -1,0 +1,113 @@
+{
+  "name": "expiring relationships: kept to the microsecond, refused in the past and on types that don't allow them, replaced by a touch",
+  "schema": "use expiration\n\ndefinition user {}\n\ndefinition document {\n  relation owner: user\n  relation viewer: user | user with expiration\n  relation trial: user with expiration\n  permission view = owner + viewer + trial\n}\n",
+  "steps": [
+    {
+      "op": "grant",
+      "relationships": [
+        "document:readme#viewer@user:alice[expiration:2100-01-01T00:00:00.123456Z]",
+        "document:readme#viewer@user:bob"
+      ],
+      "save": "granted"
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "resource_id": "readme"
+      },
+      "consistency": "at_least:$granted",
+      "want": [
+        "document:readme#viewer@user:alice[expiration:2100-01-01T00:00:00.123456Z]",
+        "document:readme#viewer@user:bob"
+      ]
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:alice",
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:carol",
+      "want": false
+    },
+    {
+      "op": "grant",
+      "relationships": [
+        "document:readme#viewer@user:carol[expiration:2000-01-01T00:00:00Z]"
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "grant",
+      "relationships": [
+        "document:readme#owner@user:carol[expiration:2100-01-01T00:00:00Z]"
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "grant",
+      "relationships": [
+        "document:readme#trial@user:carol"
+      ],
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "write",
+      "create": [
+        "document:readme#trial@user:carol[expiration:2100-06-01T12:30:00Z]"
+      ]
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:carol",
+      "want": true
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#viewer@user:alice[expiration:2101-02-03T04:05:06.7Z]"
+      ]
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "resource_id": "readme"
+      },
+      "want": [
+        "document:readme#trial@user:carol[expiration:2100-06-01T12:30:00Z]",
+        "document:readme#viewer@user:alice[expiration:2101-02-03T04:05:06.7Z]",
+        "document:readme#viewer@user:bob"
+      ]
+    },
+    {
+      "op": "write",
+      "touch": [
+        "document:readme#viewer@user:alice"
+      ]
+    },
+    {
+      "op": "read",
+      "filter": {
+        "resource_type": "document",
+        "resource_id": "readme",
+        "relation": "viewer"
+      },
+      "want": [
+        "document:readme#viewer@user:alice",
+        "document:readme#viewer@user:bob"
+      ]
+    }
+  ]
+}

@@ -199,12 +199,61 @@ pub const Relationship = struct {
     resource: Object,
     relation: []const u8,
     subject: Subject,
+    /// When the relationship stops counting, in microseconds since the Unix
+    /// epoch, in UTC, where the schema allows that; null for never. A write
+    /// refuses one at or before 1970, or past the year 9999, with
+    /// error.InvalidArgument; the server refuses one that has already passed.
+    expires_us: ?i64 = null,
 
-    /// document:readme#owner@user:alice.
+    /// The relationship, stopping at us:
+    /// user("carol").as("viewer").on("document", "readme").until(us).
+    pub fn until(r: Relationship, us: i64) Relationship {
+        var out = r;
+        out.expires_us = us;
+        return out;
+    }
+
+    /// document:readme#owner@user:alice, ending in
+    /// [expiration:2026-12-31T00:00:00Z] when it expires.
     pub fn format(r: Relationship, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.print("{s}:{s}#{s}@{f}", .{ r.resource.typ, r.resource.id, r.relation, r.subject });
+        if (r.expires_us) |us| {
+            try w.writeAll("[expiration:");
+            try writeTime(w, us);
+            try w.writeAll("]");
+        }
     }
 };
+
+/// The last microsecond RFC 3339 can write: the end of the year 9999.
+const max_expires_us: i64 = 253402300799999999;
+
+/// us as RFC 3339 in UTC, the fraction without trailing zeros. One a write
+/// would refuse is shown as its number.
+fn writeTime(w: *std.Io.Writer, us: i64) std.Io.Writer.Error!void {
+    if (us <= 0 or us > max_expires_us) return w.print("{d}us", .{us});
+    const es: std.time.epoch.EpochSeconds = .{ .secs = @intCast(@divTrunc(us, 1_000_000)) };
+    const yd = es.getEpochDay().calculateYearDay();
+    const md = yd.calculateMonthDay();
+    const ds = es.getDaySeconds();
+    try w.print("{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}", .{
+        yd.year,                md.month.numeric(),       md.day_index + 1,
+        ds.getHoursIntoDay(), ds.getMinutesIntoHour(), ds.getSecondsIntoMinute(),
+    });
+    var frac: u64 = @intCast(@rem(us, 1_000_000));
+    if (frac != 0) {
+        var digits: [6]u8 = undefined;
+        var i: usize = digits.len;
+        while (i > 0) : (frac /= 10) {
+            i -= 1;
+            digits[i] = '0' + @as(u8, @intCast(frac % 10));
+        }
+        var n: usize = digits.len;
+        while (digits[n - 1] == '0') n -= 1;
+        try w.print(".{s}", .{digits[0..n]});
+    }
+    try w.writeAll("Z");
+}
 
 pub const CheckRequest = struct {
     resource: Object,
@@ -568,7 +617,12 @@ fn subjectOf(s: c.tupl_subject) Subject {
 }
 
 fn relationshipOf(r: c.tupl_relationship) Relationship {
-    return .{ .resource = objectOf(r.resource), .relation = span(r.relation), .subject = subjectOf(r.subject) };
+    return .{
+        .resource = objectOf(r.resource),
+        .relation = span(r.relation),
+        .subject = subjectOf(r.subject),
+        .expires_us = if (r.expires_us != c.TUPL_NO_EXPIRATION) r.expires_us else null,
+    };
 }
 
 /// A paged read: items one at a time, pages fetched as it goes. It keeps
@@ -689,7 +743,14 @@ pub const Client = struct {
     }
 
     fn cRelationship(a: std.mem.Allocator, r: Relationship, d: ?*Diagnostics) Error!c.tupl_relationship {
-        return .{ .resource = try cObject(a, r.resource, d), .relation = try cstr(a, r.relation, d), .subject = try cSubject(a, r.subject, d) };
+        var expires_us: i64 = c.TUPL_NO_EXPIRATION;
+        if (r.expires_us) |us| {
+            // C reads 0 as none, so the epoch itself is refused here, not
+            // sent as a relationship that never expires. C refuses the rest.
+            if (us <= 0) return invalid(d, "an expiration must be after 1970 and before the year 10000");
+            expires_us = us;
+        }
+        return .{ .resource = try cObject(a, r.resource, d), .relation = try cstr(a, r.relation, d), .subject = try cSubject(a, r.subject, d), .expires_us = expires_us };
     }
 
     fn cCheck(a: std.mem.Allocator, r: CheckRequest, d: ?*Diagnostics) Error!c.tupl_check_request {

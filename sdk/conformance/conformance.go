@@ -458,7 +458,7 @@ func (r *run) call(ctx context.Context, api tupl.API, s Step) (any, tupl.Token, 
 		if s.Filter == nil {
 			return nil, "", errors.New("read needs a filter")
 		}
-		return collect(api.Read(ctx, s.Filter.filter()), tuple.Relationship.String)
+		return collect(api.Read(ctx, s.Filter.filter()), tuple.Relationship.Full)
 	case "lookup":
 		sub, err := tuple.ParseSubject(s.Subject)
 		if err != nil {

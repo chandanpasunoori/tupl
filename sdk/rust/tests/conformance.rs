@@ -5,7 +5,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::*;
 use serde::Deserialize;
@@ -111,7 +111,38 @@ fn subject(s: &str) -> Subject {
     }
 }
 
+/// A case's expiration, an RFC 3339 time in UTC: counted day by day here,
+/// apart from the SDK's own conversion.
+fn time(s: &str) -> SystemTime {
+    let (date, clock) = s.split_once('T').expect("a time has a 'T'");
+    let clock = clock.strip_suffix('Z').expect("a case's time is in UTC");
+    let (hms, frac) = clock.split_once('.').unwrap_or((clock, ""));
+    let num = |x: &str| -> u64 { x.parse().expect("a number") };
+    let ymd: Vec<u64> = date.split('-').map(num).collect();
+    let hms: Vec<u64> = hms.split(':').map(num).collect();
+    let leap = |y: u64| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
+    let feb = if leap(ymd[0]) { 29 } else { 28 };
+    let months = [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let days = (1970..ymd[0])
+        .map(|y| if leap(y) { 366 } else { 365 })
+        .sum::<u64>()
+        + months[..ymd[1] as usize - 1].iter().sum::<u64>()
+        + ymd[2]
+        - 1;
+    assert!(frac.len() <= 6, "{s}: at most 6 fractional digits");
+    UNIX_EPOCH
+        + Duration::from_secs(days * 86_400 + hms[0] * 3600 + hms[1] * 60 + hms[2])
+        + Duration::from_micros(num(&format!("{frac:0<6}")))
+}
+
 fn relationship(s: &str) -> Relationship {
+    let (s, expires_at) = match s
+        .strip_suffix(']')
+        .and_then(|x| x.split_once("[expiration:"))
+    {
+        Some((base, t)) => (base, Some(time(t))),
+        None => (s, None),
+    };
     // '@' may appear in a subject id, but not before the relation ends.
     let h = s.find('#').expect("a relationship has a '#'");
     let at = h + s[h..].find('@').expect("a relationship has an '@'");
@@ -119,6 +150,7 @@ fn relationship(s: &str) -> Relationship {
         resource: object(&s[..h]),
         relation: s[h + 1..at].into(),
         subject: subject(&s[at + 1..]),
+        expires_at,
     }
 }
 

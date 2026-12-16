@@ -64,10 +64,17 @@ class ConformanceTest {
     }
 
     static Relationship relationship(String s) {
+        // An expiration ends it: [expiration:<RFC 3339 time>].
+        Instant expiresAt = null;
+        int x = s.indexOf("[expiration:");
+        if (x >= 0 && s.endsWith("]")) {
+            expiresAt = Instant.parse(s.substring(x + "[expiration:".length(), s.length() - 1));
+            s = s.substring(0, x);
+        }
         // '@' may appear in a subject id, but not before the relation ends.
         int h = s.indexOf('#');
         int at = s.indexOf('@', h);
-        return new Relationship(object(s.substring(0, h)), s.substring(h + 1, at), subject(s.substring(at + 1)));
+        return new Relationship(object(s.substring(0, h)), s.substring(h + 1, at), subject(s.substring(at + 1)), expiresAt);
     }
 
     static Relationship[] rels(List<String> ss) {

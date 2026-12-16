@@ -14,6 +14,9 @@
 
 extern "C" {
 #include "../../c/test/helper.h"
+// The C client's parser of RFC 3339 times, from sdk/c/src/internal.h (which
+// needs C's include path).
+bool tupl__parse_time(const char* s, int64_t* us);
 }
 
 using namespace std::chrono_literals;
@@ -49,11 +52,21 @@ static tupl::Subject subject(const std::string& s) {
 }
 
 // "document:readme#owner@user:alice": '@' may be in a subject id, but not
-// before the relation ends.
+// before the relation ends. It may end in [expiration:<RFC 3339 time>].
 static tupl::Relationship relationship(const std::string& s) {
     size_t h = s.find('#');
     size_t at = s.find('@', h);
-    return {object(s.substr(0, h)), s.substr(h + 1, at - h - 1), subject(s.substr(at + 1))};
+    size_t exp = s.find("[expiration:", at);
+    tupl::Relationship out{object(s.substr(0, h)), s.substr(h + 1, at - h - 1), subject(s.substr(at + 1, exp - at - 1))};
+    if (exp != std::string::npos) {
+        std::string text = s.substr(exp + std::strlen("[expiration:"));
+        int64_t us = 0;
+        if (text.empty() || text.back() != ']' || !tupl__parse_time(text.substr(0, text.size() - 1).c_str(), &us)) {
+            fail(s + ": the expiration isn't an RFC 3339 time in brackets");
+        }
+        out.expires_at = tupl::Expiration(std::chrono::microseconds(us));
+    }
+    return out;
 }
 
 static std::vector<tupl::Relationship> relationships(const cJSON* a) {

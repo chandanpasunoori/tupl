@@ -355,6 +355,91 @@ test "builders send what every SDK sends" {
     try testing.expectEqual(@as(c_int, 1), s.count());
 }
 
+fn expiresSent(o: std.json.Value) ?[]const u8 {
+    const v = o.object.get("relationship").?.object.get("expiresAt") orelse return null;
+    return if (v == .string) v.string else "not a string";
+}
+
+test "an expiration is sent only when it is set, in UTC without trailing zeros" {
+    const s = Server.start(&replyJson, body("{\"writtenAt\":\"t1\"}"));
+    defer s.stop();
+    var z = try client(s);
+    defer z.deinit();
+    const whole = bob_edits.until(4115536200000000);
+    const tenth = bob_edits.until(4136846706700000);
+    const micro = bob_edits.until(4102444800123456);
+    _ = try z.write(&.{ tupl.touch(&.{ bob_edits, whole, tenth }), tupl.create(&.{micro}) }, .{});
+    _ = try z.grant(&.{micro}, .{});
+    const want = [_]?[]const u8{ null, "2100-06-01T12:30:00Z", "2101-02-03T04:05:06.7Z", "2100-01-01T00:00:00.123456Z" };
+    for (0..2) |i| {
+        const sent = try s.body(@intCast(i));
+        defer testing.allocator.free(sent);
+        const b = try std.json.parseFromSlice(std.json.Value, testing.allocator, sent, .{});
+        defer b.deinit();
+        const updates = b.value.object.get("updates").?.array.items;
+        if (i == 0) {
+            try testing.expectEqual(@as(usize, 4), updates.len);
+            for (updates, want) |u, w| {
+                if (w) |text| try testing.expectEqualStrings(text, expiresSent(u) orelse "(none)") else try testing.expectEqual(@as(?[]const u8, null), expiresSent(u));
+            }
+        } else {
+            try testing.expectEqual(@as(usize, 1), updates.len);
+            try testing.expectEqualStrings(want[3].?, expiresSent(updates[0]) orelse "(none)");
+        }
+    }
+    var buf: [128]u8 = undefined;
+    try testing.expectEqualStrings("document:readme#editor@user:bob[expiration:2101-02-03T04:05:06.7Z]", try std.fmt.bufPrint(&buf, "{f}", .{tenth}));
+    try testing.expectEqualStrings("document:readme#editor@user:bob[expiration:2100-06-01T12:30:00Z]", try std.fmt.bufPrint(&buf, "{f}", .{whole}));
+
+    // C reads 0 as none, so the epoch is refused before C; C refuses the rest.
+    const sent = s.count();
+    for ([_]i64{ 0, -1, std.math.minInt(i64), 253402300800000000, std.math.maxInt(i64) }) |bad| {
+        var d: tupl.Diagnostics = .{};
+        try testing.expectError(error.InvalidArgument, z.grant(&.{bob_edits.until(bad)}, .{ .diag = &d }));
+        try testing.expectEqualStrings("invalid", d.reason());
+    }
+    try testing.expectEqual(sent, s.count());
+}
+
+test "a read's expirations, and a sample's, are exact; a bad one is Internal after the items before it" {
+    const s = Server.start(&replyJson, body(
+        "{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":" ++
+            "{\"type\":\"user\",\"id\":\"alice\"},\"expiresAt\":\"2100-01-01T00:00:00.123456Z\"}," ++
+            "{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":" ++
+            "{\"type\":\"user\",\"id\":\"bob\"},\"expiresAt\":\"2101-02-03T05:35:06.700000000+01:30\"}," ++
+            "{\"resource\":{\"type\":\"document\",\"id\":\"c\"},\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"carol\"}}]," ++
+            "\"writtenAt\":\"w1\",\"orphans\":[{\"count\":1,\"sample\":[{\"resource\":{\"type\":\"document\",\"id\":\"x\"}," ++
+            "\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"expiresAt\":\"2100-06-01T12:30:00.000Z\"}]}]}",
+    ));
+    defer s.stop();
+    var z = try client(s);
+    defer z.deinit();
+    var it = try z.read(tupl.match("document", "", ""), .{});
+    defer it.deinit();
+    const want = [_]?i64{ 4102444800123456, 4136846706700000, null };
+    for (want) |w| try testing.expectEqual(w, (try it.next()).?.expires_us);
+    try testing.expectEqual(@as(?tupl.Relationship, null), try it.next());
+    var res = try z.writeSchema("definition user {}", .{ .force = true }, .{});
+    defer res.deinit();
+    try testing.expectEqual(@as(?i64, 4115536200000000), res.orphans(0).sample(0).expires_us);
+
+    const bad = Server.start(&replyJson, body(
+        "{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":" ++
+            "{\"type\":\"user\",\"id\":\"alice\"}},{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\"," ++
+            "\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"expiresAt\":\"2100-01-01T00:00:00.123456789Z\"}]}",
+    ));
+    defer bad.stop();
+    var zb = try client(bad);
+    defer zb.deinit();
+    var d: tupl.Diagnostics = .{};
+    var bit = try zb.read(tupl.match("document", "", ""), .{ .diag = &d });
+    defer bit.deinit();
+    try testing.expectEqual(@as(?i64, null), (try bit.next()).?.expires_us);
+    try testing.expectError(error.Internal, bit.next());
+    try testing.expectEqual(tupl.Code.internal, d.code());
+    try testing.expectEqual(@as(?tupl.Relationship, null), try bit.next());
+}
+
 fn legacySent(o: std.json.Value) []const u8 {
     const v = o.object.get("legacyAllowed") orelse return "unset";
     return if (v != .bool) "not a bool" else if (v.bool) "true" else "false";

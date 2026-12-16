@@ -5,7 +5,7 @@ mod common;
 
 use std::io::Write;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::*;
 use serde_json::{Value, json};
@@ -1083,6 +1083,164 @@ fn bad_keys_are_refused() {
                     "part of the key is printed: {p}"
                 );
             }
+        }
+    }
+}
+
+fn micros(us: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_micros(us)
+}
+
+/// rel() as a reply carries it, with this expiresAt, or none for Value::Null.
+fn rel_json(expires_at: Value) -> Value {
+    let mut r = json!({"resource": {"type": "document", "id": "x"}, "relation": "owner", "subject": {"type": "user", "id": "a"}});
+    if !expires_at.is_null() {
+        r["expiresAt"] = expires_at;
+    }
+    r
+}
+
+/// A fake server that answers reads with rels and a schema write with rels
+/// as an orphan sample.
+fn serving(rels: Vec<Value>) -> Fake {
+    fake(move |_, got| {
+        json(
+            200,
+            if got.path.ends_with("/WriteSchema") {
+                json!({"orphans": [{"reason": "r", "count": rels.len(), "sample": rels}]})
+            } else {
+                json!({"relationships": rels})
+            },
+        )
+    })
+}
+
+/// An expiration goes out as RFC 3339 in UTC, with no trailing zeros, and
+/// only on the relationships that have one.
+#[test]
+fn expirations_are_sent_only_when_set() {
+    let f = fake(|_, _| json(200, json!({"writtenAt": "tok"})));
+    for (kind, z) in both(&f.url, &opts()) {
+        let before = f.count();
+        z.grant(&[rel(), rel().until(micros(4_115_536_200_000_000))])
+            .unwrap();
+        z.write(&[
+            create(&[rel().until(micros(4_136_846_706_700_000)), rel()]),
+            touch(&[rel().until(micros(4_102_444_800_123_456))]),
+        ])
+        .unwrap();
+        let sent: Vec<Value> = (before..f.count())
+            .flat_map(|i| f.request(i).body["updates"].as_array().unwrap().clone())
+            .map(|u| {
+                let at = u["relationship"].get("expiresAt").cloned();
+                json!([u["op"], at.unwrap_or(json!("unset"))])
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            vec![
+                json!(["OP_TOUCH", "unset"]),
+                json!(["OP_TOUCH", "2100-06-01T12:30:00Z"]),
+                json!(["OP_CREATE", "2101-02-03T04:05:06.7Z"]),
+                json!(["OP_CREATE", "unset"]),
+                json!(["OP_TOUCH", "2100-01-01T00:00:00.123456Z"]),
+            ],
+            "{kind}"
+        );
+    }
+}
+
+/// A time the server can't keep exactly is refused before anything is
+/// sent, never rounded: nanoseconds, at or before 1970, past the year 9999.
+#[test]
+fn expirations_the_server_cant_keep_are_refused() {
+    let f = fake(|_, _| json(200, json!({"writtenAt": "tok"})));
+    for t in [
+        micros(4_102_444_800_123_456) + Duration::from_nanos(1),
+        UNIX_EPOCH,
+        UNIX_EPOCH - Duration::from_secs(1),
+        micros(253_402_300_800_000_000),
+    ] {
+        for (kind, z) in both(&f.url, &opts()) {
+            for e in [
+                z.grant(&[rel().until(t)]).unwrap_err(),
+                z.write(&[touch(&[rel()]), create(&[rel().until(t)])])
+                    .unwrap_err(),
+            ] {
+                assert_eq!(
+                    (e.code(), e.reason()),
+                    (Code::InvalidArgument, "invalid"),
+                    "{kind} {t:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(f.count(), 0);
+}
+
+/// A reply's expiresAt reads to the exact microsecond, in the forms RFC 3339
+/// allows: an offset, and fractions with zeros past the microseconds. One
+/// that is missing or null is none.
+#[test]
+fn expirations_are_read_to_the_microsecond() {
+    let forms = [
+        ("2100-01-01T00:00:00.123456Z", 4_102_444_800_123_456),
+        ("2100-01-01T00:00:00.123456000Z", 4_102_444_800_123_456),
+        ("2100-01-01T01:00:00.123456+01:00", 4_102_444_800_123_456),
+        ("2101-02-03T04:05:06.700Z", 4_136_846_706_700_000),
+        ("2100-06-01T12:30:00Z", 4_115_536_200_000_000),
+    ];
+    let mut rels: Vec<Value> = forms.iter().map(|(t, _)| rel_json(json!(t))).collect();
+    rels.push(rel_json(Value::Null));
+    let mut null = rel_json(Value::Null);
+    null["expiresAt"] = Value::Null;
+    rels.push(null);
+    let mut want: Vec<Option<SystemTime>> = forms.iter().map(|(_, us)| Some(micros(*us))).collect();
+    want.extend([None, None]);
+    let f = serving(rels);
+    for (kind, z) in both(&f.url, &opts()) {
+        let read = z.read(&match_("document", "", "")).unwrap();
+        let got: Vec<_> = read.iter().map(|r| r.expires_at).collect();
+        assert_eq!(got, want, "{kind} read");
+        let res = z
+            .write_schema("definition user {}", SchemaOptions::default())
+            .unwrap();
+        let got: Vec<_> = res.orphans[0].sample.iter().map(|r| r.expires_at).collect();
+        assert_eq!(got, want, "{kind} orphan sample");
+        assert_eq!(
+            read[0].to_string(),
+            "document:x#owner@user:a[expiration:2100-01-01T00:00:00.123456Z]",
+            "{kind}"
+        );
+        assert_eq!(read[5].to_string(), "document:x#owner@user:a", "{kind}");
+    }
+}
+
+/// An expiresAt that isn't an RFC 3339 time the server could have kept is an
+/// error, never a relationship that silently doesn't expire.
+#[test]
+fn malformed_expirations_are_errors() {
+    for bad in [
+        json!("soon"),
+        json!(4_102_444_800i64),
+        json!({"seconds": 4_102_444_800i64}),
+        json!(true),
+        json!(""),
+        json!("2100-01-01T00:00:00.123456789Z"),
+        json!("2100-01-01T00:00:60Z"),
+        json!("2101-02-30T00:00:00Z"),
+        json!("1970-01-01T00:00:00Z"),
+        json!("2100-01-01 00:00:00Z"),
+        json!("2100-01-01T00:00:00"),
+    ] {
+        let f = serving(vec![rel_json(Value::Null), rel_json(bad.clone())]);
+        for (kind, z) in both(&f.url, &opts()) {
+            let e = z.read(&match_("document", "", "")).unwrap_err();
+            assert_eq!(e.code(), Code::Internal, "{kind} read {bad}: {e}");
+            let e = z
+                .write_schema("definition user {}", SchemaOptions::default())
+                .unwrap_err();
+            assert_eq!(e.code(), Code::Internal, "{kind} schema {bad}: {e}");
         }
     }
 }

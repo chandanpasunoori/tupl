@@ -228,7 +228,7 @@ impl Client {
                 let m = self
                     .call(Kind::Read, st.p.path, &st.p.page(&self.s, &st.cursor))
                     .await?;
-                st.buf.extend((st.p.items)(&m, &st.p.arg));
+                st.buf.extend((st.p.items)(&m, &st.p.arg)?);
                 match wire::advance(&st.cursor, &m) {
                     Ok(Some(next)) => st.cursor = next,
                     Ok(None) => st.done = true,
@@ -293,7 +293,7 @@ impl Client {
             .call(
                 Kind::Write,
                 "RelationshipsService/WriteRelationships",
-                &wire::write(ops),
+                &wire::write(ops)?,
             )
             .await?;
         Ok(wire::token(&m, "writtenAt"))
@@ -352,6 +352,6 @@ impl Client {
                 &wire::write_schema(schema, opts),
             )
             .await?;
-        Ok(wire::schema_result(&m))
+        wire::schema_result(&m)
     }
 }

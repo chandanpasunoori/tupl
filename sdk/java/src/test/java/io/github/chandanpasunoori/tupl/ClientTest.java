@@ -614,4 +614,104 @@ class ClientTest {
             assertNull(f.got.get(2).header("Connect-Timeout-Ms"), "200 days sent Connect-Timeout-Ms");
         }
     }
+
+    static Instant micros(long us) {
+        return Instant.EPOCH.plusNanos(us * 1000);
+    }
+
+    /** REL as a reply carries it, with this expiresAt (JSON), or none for null. */
+    static String relJson(String expiresAt) {
+        return "{\"resource\":{\"type\":\"document\",\"id\":\"x\"},\"relation\":\"owner\",\"subject\":{\"type\":\"user\",\"id\":\"a\"}"
+                + (expiresAt == null ? "" : ",\"expiresAt\":" + expiresAt) + "}";
+    }
+
+    /** A fake server that answers reads with rels, and a schema write with rels as an orphan sample. */
+    static Fake serving(List<String> rels) throws IOException {
+        String list = "[" + String.join(",", rels) + "]";
+        return new Fake((n, r) -> Reply.json(200, r.path().endsWith("/WriteSchema")
+                ? "{\"orphans\":[{\"reason\":\"r\",\"count\":" + rels.size() + ",\"sample\":" + list + "}]}"
+                : "{\"relationships\":" + list + "}"));
+    }
+
+    /** An expiration goes out as RFC 3339 in UTC, with no trailing zeros, and only on the relationships that have one. */
+    @Test
+    void expirationsAreSentOnlyWhenSet() throws Exception {
+        try (Fake f = new Fake((n, r) -> ok()); Client z = client(f.url)) {
+            z.grant(REL, REL.until(micros(4_115_536_200_000_000L)));
+            z.write(create(REL.until(micros(4_136_846_706_700_000L)), REL), touch(REL.until(micros(4_102_444_800_123_456L))));
+            List<String> sent = new ArrayList<>();
+            for (Support.Got g : f.got) {
+                for (JsonNode u : Support.JSON.readTree(g.body()).get("updates")) {
+                    JsonNode at = u.get("relationship").get("expiresAt");
+                    sent.add(u.get("op").stringValue() + " " + (at == null ? "unset" : at.toString()));
+                }
+            }
+            assertEquals(List.of("OP_TOUCH unset", "OP_TOUCH \"2100-06-01T12:30:00Z\"", "OP_CREATE \"2101-02-03T04:05:06.7Z\"",
+                    "OP_CREATE unset", "OP_TOUCH \"2100-01-01T00:00:00.123456Z\""), sent);
+        }
+    }
+
+    /** A time the server can't keep exactly is refused before anything is sent, never rounded: nanoseconds, at or before 1970, past the year 9999. */
+    @Test
+    void expirationsTheServerCantKeepAreRefused() throws Exception {
+        try (Fake f = new Fake((n, r) -> ok()); Client z = client(f.url)) {
+            for (Instant t : List.of(micros(4_102_444_800_123_456L).plusNanos(1), Instant.EPOCH, Instant.EPOCH.minusSeconds(1),
+                    Instant.parse("+10000-01-01T00:00:00Z"))) {
+                for (Runnable call : List.<Runnable>of(() -> z.grant(REL.until(t)), () -> z.write(touch(REL), create(REL.until(t))))) {
+                    TuplException e = fails(call);
+                    assertEquals(List.of(Code.INVALID_ARGUMENT, "invalid"), List.of(e.code(), e.reason()), t.toString());
+                }
+            }
+            assertEquals(Code.INVALID_ARGUMENT, fails(() -> REL.until(null)).code());
+            assertEquals(0, f.count());
+        }
+    }
+
+    /**
+     * A reply's expiresAt reads to the exact microsecond, in the forms RFC 3339 allows: an offset, and fractions with
+     * zeros past the microseconds. One that is missing or null is none.
+     */
+    @Test
+    void expirationsAreReadToTheMicrosecond() throws Exception {
+        Map<String, Long> forms = new java.util.LinkedHashMap<>();
+        forms.put("2100-01-01T00:00:00.123456Z", 4_102_444_800_123_456L);
+        forms.put("2100-01-01T00:00:00.123456000Z", 4_102_444_800_123_456L);
+        forms.put("2100-01-01T01:00:00.123456+01:00", 4_102_444_800_123_456L);
+        forms.put("2099-12-31T23:00:00.123456-01:00", 4_102_444_800_123_456L);
+        forms.put("2101-02-03T04:05:06.700Z", 4_136_846_706_700_000L);
+        forms.put("2100-06-01T12:30:00Z", 4_115_536_200_000_000L);
+        List<String> rels = new ArrayList<>();
+        List<Instant> want = new ArrayList<>();
+        forms.forEach((s, us) -> {
+            rels.add(relJson("\"" + s + "\""));
+            want.add(micros(us));
+        });
+        rels.add(relJson(null));
+        rels.add(relJson("null"));
+        want.add(null);
+        want.add(null);
+        try (Fake f = serving(rels); Client z = client(f.url)) {
+            List<Relationship> read = z.read(match("document", "", "")).toList();
+            assertEquals(want, read.stream().map(Relationship::expiresAt).toList(), "read");
+            List<Relationship> sample = z.writeSchema("definition user {}", SchemaOptions.NONE).orphans().getFirst().sample();
+            assertEquals(want, sample.stream().map(Relationship::expiresAt).toList(), "orphan sample");
+            assertEquals("document:x#owner@user:a[expiration:2100-01-01T00:00:00.123456Z]", read.getFirst().toString());
+            assertEquals("document:x#owner@user:a[expiration:2101-02-03T04:05:06.7Z]", read.get(4).toString());
+            assertEquals("document:x#owner@user:a", read.getLast().toString());
+        }
+    }
+
+    /** An expiresAt that isn't an RFC 3339 time the server could have kept is an error, never a relationship that silently doesn't expire. */
+    @Test
+    void malformedExpirationsAreErrors() throws Exception {
+        for (String bad : List.of("\"soon\"", "4102444800", "{\"seconds\":4102444800}", "true", "\"\"", "\"2100-01-01T00:00:00.123456789Z\"",
+                "\"2100-01-01T00:00:60Z\"", "\"2101-02-30T00:00:00Z\"", "\"2100-02-29T00:00:00Z\"", "\"1970-01-01T00:00:00Z\"",
+                "\"2100-01-01 00:00:00Z\"", "\"2100-01-01T00:00:00\"", "\"2100-01-01t00:00:00Z\"", "\"2100-01-01T00:00:00+24:00\"",
+                "\"9999-12-31T23:59:59-01:00\"", "\"2100-01-01T00:00:00.12345١Z\"")) {
+            try (Fake f = serving(List.of(relJson(null), relJson(bad))); Client z = client(f.url)) {
+                assertEquals(Code.INTERNAL, fails(() -> z.read(match("document", "", "")).toList()).code(), "read " + bad);
+                assertEquals(Code.INTERNAL, fails(() -> z.writeSchema("definition user {}", SchemaOptions.NONE)).code(), "schema " + bad);
+            }
+        }
+    }
 }

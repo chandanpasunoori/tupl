@@ -54,7 +54,7 @@ Every step has an `op` and may have:
 | explain | resource, permission, subject, relationships | bool. Every listed relationship must appear in the explanation tree. |
 | grant, revoke | relationships | (none) |
 | write | touch, create, delete; require, forbid (before) and ensure, ensure_none (after) filters | (none) |
-| read | filter | relationship strings in key order |
+| read | filter | relationship strings in key order, with their expirations |
 | lookup | subject, permission, resource_type | resource ids in order |
 | lookup_subjects | subject_type, permission, resource | subject strings in order, ending with `type:*` when every other subject of the type has it |
 | expand | resource, relation | the sorted set of subjects anywhere in the tree |
@@ -63,6 +63,8 @@ Every step has an `op` and may have:
 | compared | | the checks the server compared, by outcome: `{"agree": 2, "tupl_allows": 1}`. The runner GETs `<admin>/metrics` and sums `tupl_compared_checks_total` by its `outcome` label over every other label, leaving out outcomes with a count of zero, so no comparisons is `{}`. Only a runner against a server can run it. |
 
 A filter is `{"resource_type", "resource_id", "relation", "subject": {"type", "id", "relation", "non_wildcard"}}`, with every field optional. Relationships, objects and subjects are strings: `document:readme#owner@user:alice`, `document:readme`, `team:eng#member`.
+
+A relationship that expires ends in `[expiration:<RFC 3339 time>]`: `document:readme#viewer@user:alice[expiration:2100-01-01T00:00:00.123456Z]`. The runner sends that time as the relationship's expiration. A `read` returns each relationship in the same form, its expiration in UTC with no trailing zeros in the fraction, and no fraction for a whole second: `2101-02-03T04:05:06.7Z`, `2100-06-01T12:30:00Z`.
 
 The Go runner refuses a case file that would check nothing on some step, so no runner has to:
 - an unknown field, op, code, reason or limit;

@@ -619,6 +619,122 @@ static tupl_code call_json(tupl_client *z, const tupl_call *call, kind k, const 
     return code;
 }
 
+/* Expirations: microseconds since the epoch here, RFC 3339 on the wire. The
+ * last one RFC 3339 can write is the end of the year 9999. */
+#define MAX_EXPIRES_US INT64_C(253402300799999999)
+
+/* Days from 1970-01-01 to a date, and back, in the proleptic Gregorian
+ * calendar (Howard Hinnant's algorithms). Only years 0 to 9999 reach them. */
+static int64_t days_from_civil(int64_t y, int64_t m, int64_t d) {
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+static void civil_from_days(int64_t z, int64_t *y, int64_t *m, int64_t *d) {
+    z += 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153;
+    *d = doy - (153 * mp + 2) / 5 + 1;
+    *m = mp < 10 ? mp + 3 : mp - 9;
+    *y = yoe + era * 400 + (*m <= 2);
+}
+
+/* n decimal digits at s. It stops at the first that isn't one, so it never
+ * reads past the string's end. */
+static bool digits(const char *s, int n, int64_t *v) {
+    *v = 0;
+    for (int i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9') {
+            return false;
+        }
+        *v = *v * 10 + (s[i] - '0');
+    }
+    return true;
+}
+
+bool tupl__parse_time(const char *s, int64_t *us) {
+    int64_t y, mo, d, h, mi, sec, frac = 0, offset = 0;
+    if (!digits(s, 4, &y) || s[4] != '-' || !digits(s + 5, 2, &mo) || s[7] != '-' || !digits(s + 8, 2, &d) || s[10] != 'T' ||
+        !digits(s + 11, 2, &h) || s[13] != ':' || !digits(s + 14, 2, &mi) || s[16] != ':' || !digits(s + 17, 2, &sec)) {
+        return false;
+    }
+    static const int64_t month_days[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    if (mo < 1 || mo > 12 || d < 1 || d > month_days[mo - 1] || (mo == 2 && d == 29 && !leap) || h > 23 || mi > 59 || sec > 59) {
+        return false;
+    }
+    const char *p = s + 19;
+    if (*p == '.') {
+        int n = 0;
+        for (p++; *p >= '0' && *p <= '9'; p++, n++) {
+            /* A digit past the microsecond can only be 0: the time is kept
+             * exactly or refused, never cut. */
+            if (n == 9 || (n >= 6 && *p != '0')) {
+                return false;
+            }
+            if (n < 6) {
+                frac = frac * 10 + (*p - '0');
+            }
+        }
+        if (n == 0) {
+            return false;
+        }
+        for (; n < 6; n++) {
+            frac *= 10;
+        }
+    }
+    if (*p == '+' || *p == '-') {
+        int64_t oh, om;
+        if (!digits(p + 1, 2, &oh) || p[3] != ':' || !digits(p + 4, 2, &om) || oh > 23 || om > 59) {
+            return false;
+        }
+        offset = (oh * 60 + om) * 60 * (*p == '-' ? -1 : 1);
+        p += 6;
+    } else if (*p++ != 'Z') {
+        return false;
+    }
+    if (*p) {
+        return false;
+    }
+    int64_t v = (days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec - offset) * 1000000 + frac;
+    if (v <= 0 || v > MAX_EXPIRES_US) {
+        return false;
+    }
+    *us = v;
+    return true;
+}
+
+void tupl__format_time(int64_t us, char buf[32]) {
+    int64_t secs = us / 1000000, frac = us % 1000000, y, m, d;
+    civil_from_days(secs / 86400, &y, &m, &d);
+    int64_t t = secs % 86400;
+    int n = snprintf(buf, 32, "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld", (long long)y, (long long)m, (long long)d,
+                     (long long)(t / 3600), (long long)(t / 60 % 60), (long long)(t % 60));
+    if (frac) {
+        int width = 6;
+        for (; frac % 10 == 0; frac /= 10) {
+            width--;
+        }
+        n += snprintf(buf + n, (size_t)(32 - n), ".%0*lld", width, (long long)frac);
+    }
+    snprintf(buf + n, (size_t)(32 - n), "Z");
+}
+
+/* A relationship's expiresAt in a reply: 0 when it has none. False when it
+ * has one tupl__parse_time refuses, or one that isn't a string. */
+static bool expires_of(const cJSON *rel, int64_t *us) {
+    *us = 0;
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(rel, "expiresAt");
+    return !v || (cJSON_IsString(v) && v->valuestring && tupl__parse_time(v->valuestring, us));
+}
+
 /* Building requests. A NULL a required string gets is invalid_argument. */
 
 static bool add_str(cJSON *o, const char *k, const char *v) {
@@ -635,7 +751,21 @@ static bool add_subject(cJSON *parent, const char *k, tupl_subject s) {
     return v && add_str(v, "type", s.type) && add_str(v, "id", s.id) && (!s.relation || !*s.relation || add_str(v, "relation", s.relation));
 }
 
-static bool add_relationship(cJSON *arr, const tupl_relationship *r, const char *op) {
+/* expiresAt, when the relationship has one. */
+static bool add_expiration(cJSON *rel, int64_t us, tupl_error *err) {
+    if (us == TUPL_NO_EXPIRATION) {
+        return true;
+    }
+    if (us < 0 || us > MAX_EXPIRES_US) {
+        invalid(err, "an expiration must be after 1970 and before the year 10000, in microseconds since the epoch");
+        return false;
+    }
+    char at[32];
+    tupl__format_time(us, at);
+    return cJSON_AddStringToObject(rel, "expiresAt", at) != NULL;
+}
+
+static bool add_relationship(cJSON *arr, const tupl_relationship *r, const char *op, tupl_error *err) {
     cJSON *u = cJSON_CreateObject();
     if (!u || !cJSON_AddItemToArray(arr, u)) {
         cJSON_Delete(u);
@@ -643,7 +773,7 @@ static bool add_relationship(cJSON *arr, const tupl_relationship *r, const char 
     }
     cJSON *rel = op ? cJSON_AddObjectToObject(u, "relationship") : u;
     return (!op || add_str(u, "op", op)) && rel && add_object(rel, "resource", r->resource) && add_str(rel, "relation", r->relation) &&
-           add_subject(rel, "subject", r->subject);
+           add_subject(rel, "subject", r->subject) && add_expiration(rel, r->expires_us, err);
 }
 
 static bool add_filter(cJSON *parent, const char *k, const tupl_filter *f) {
@@ -949,6 +1079,9 @@ static void rd_relationship(reader *r, const cJSON *o, tupl_relationship *rel) {
     rel->resource = rd_object(r, o, "resource");
     rel->relation = rd_str(r, o, "relation");
     rel->subject = rd_subject(r, rd_message(r, o, "subject"));
+    if (!expires_of(o, &rel->expires_us)) {
+        r->bad = true;
+    }
 }
 
 static void rd_filter(reader *r, const cJSON *o, tupl_filter *f) {
@@ -1210,7 +1343,7 @@ tupl_code tupl_write(tupl_client *z, const tupl_call *call, const tupl_write_op 
                 good = false;
             }
             for (size_t j = 0; good && j < o->n; j++) {
-                good = add_relationship(updates, &o->relationships[j], ops_name[o->kind]);
+                good = add_relationship(updates, &o->relationships[j], ops_name[o->kind], err);
             }
             break;
         case TUPL_REQUIRE:
@@ -1443,20 +1576,28 @@ static char *subject_text(const cJSON *s) {
     return out;
 }
 
-static char *item_text(tupl_iter *it, const cJSON *v) {
+/* An item's text, and for a read its struct. A read's expiration is read
+ * before, since a bad one ends the read. */
+static char *item_text(tupl_iter *it, const cJSON *v, int64_t expires_us) {
     switch (it->kind) {
     case RELATIONSHIPS: {
         const cJSON *res = cJSON_GetObjectItemCaseSensitive(v, "resource");
         const cJSON *s = cJSON_GetObjectItemCaseSensitive(v, "subject");
-        it->rel = (tupl_relationship){{text(res, "type"), text(res, "id")}, text(v, "relation"), {text(s, "type"), text(s, "id"), text(s, "relation")}};
+        it->rel = (tupl_relationship){
+            {text(res, "type"), text(res, "id")}, text(v, "relation"), {text(s, "type"), text(s, "id"), text(s, "relation")}, expires_us};
         char *sub = subject_text(s);
         if (!sub) {
             return NULL;
         }
-        size_t n = strlen(text(res, "type")) + strlen(text(res, "id")) + strlen(text(v, "relation")) + strlen(sub) + 4;
+        char at[32] = "";
+        if (expires_us) {
+            tupl__format_time(expires_us, at);
+        }
+        size_t n = strlen(text(res, "type")) + strlen(text(res, "id")) + strlen(text(v, "relation")) + strlen(sub) + strlen(at) + 18;
         char *out = malloc(n);
         if (out) {
-            snprintf(out, n, "%s:%s#%s@%s", text(res, "type"), text(res, "id"), text(v, "relation"), sub);
+            snprintf(out, n, "%s:%s#%s@%s%s%s%s", text(res, "type"), text(res, "id"), text(v, "relation"), sub,
+                     expires_us ? "[expiration:" : "", at, expires_us ? "]" : "");
         }
         free(sub);
         return out;
@@ -1500,8 +1641,18 @@ tupl_code tupl_next(tupl_iter *it, const char **item, tupl_error *err) {
     ok(err);
     for (;;) {
         if (it->at) {
-            it->item = item_text(it, it->at);
-            it->at = it->at->next;
+            const cJSON *v = it->at;
+            it->at = v->next;
+            int64_t expires_us = 0;
+            if (it->kind == RELATIONSHIPS && !expires_of(v, &expires_us)) {
+                /* The items before it were good; the read ends here. */
+                it->at = NULL;
+                it->done = true;
+                it->repeated = false;
+                return fail(err, TUPL_INTERNAL, NULL, NULL,
+                            "the server sent an expiresAt that isn't an RFC 3339 time after 1970, exact to the microsecond");
+            }
+            it->item = item_text(it, v, expires_us);
             if (!it->item) {
                 it->done = true;
                 return fail(err, TUPL_INTERNAL, NULL, NULL, "out of memory");

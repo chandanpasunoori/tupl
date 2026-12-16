@@ -44,16 +44,26 @@ fn subject(s: []const u8) tupl.Subject {
 }
 
 /// "document:readme#owner@user:alice": '@' may be in a subject id, but not
-/// before the relation ends.
-fn relationship(s: []const u8) tupl.Relationship {
+/// before the relation ends. It may end in [expiration:<RFC 3339 time>].
+fn relationship(a: Allocator, s: []const u8) !tupl.Relationship {
     const h = std.mem.indexOfScalar(u8, s, '#').?;
     const at = h + std.mem.indexOfScalar(u8, s[h..], '@').?;
-    return .{ .resource = object(s[0..h]), .relation = s[h + 1 .. at], .subject = subject(s[at + 1 ..]) };
+    const tag = "[expiration:";
+    const exp = std.mem.indexOfPos(u8, s, at, tag);
+    var r: tupl.Relationship = .{ .resource = object(s[0..h]), .relation = s[h + 1 .. at], .subject = subject(s[at + 1 .. exp orelse s.len]) };
+    if (exp) |e| {
+        const text = s[e + tag.len ..];
+        var us: i64 = 0;
+        if (text.len == 0 or text[text.len - 1] != ']' or !ct.tupl__parse_time(try a.dupeSentinel(u8, text[0 .. text.len - 1], 0), &us))
+            return error.BadExpiration;
+        r.expires_us = us;
+    }
+    return r;
 }
 
 fn relationships(a: Allocator, vs: []const Value) ![]tupl.Relationship {
     const out = try a.alloc(tupl.Relationship, vs.len);
-    for (vs, out) |v, *r| r.* = relationship(v.string);
+    for (vs, out) |v, *r| r.* = try relationship(a, v.string);
     return out;
 }
 

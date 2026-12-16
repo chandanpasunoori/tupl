@@ -1,6 +1,7 @@
 //! The values the client takes and returns, and their builders.
 
 use std::fmt;
+use std::time::SystemTime;
 
 /// An opaque revision token: what a write returns.
 pub type Token = String;
@@ -79,20 +80,42 @@ pub fn everyone(typ: &str) -> Subject {
     obj(typ, "*")
 }
 
+/// The subject has the relation on the resource, until `expires_at` when it
+/// is set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Relationship {
     pub resource: ObjectRef,
     pub relation: String,
     pub subject: Subject,
+    /// When the relationship stops counting, kept to the microsecond; None
+    /// for never. A write refuses a time with nanoseconds, one at or before
+    /// 1970, and one past the year 9999, rather than round it.
+    pub expires_at: Option<SystemTime>,
 }
 
+impl Relationship {
+    /// The relationship, expiring at `t`:
+    /// `user("alice").as_("viewer").on("document", "readme").until(t)`.
+    pub fn until(mut self, t: SystemTime) -> Relationship {
+        self.expires_at = Some(t);
+        self
+    }
+}
+
+/// The canonical form, `document:readme#viewer@user:alice`, ending in
+/// `[expiration:2026-12-31T00:00:00Z]` when it expires.
 impl fmt::Display for Relationship {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "{}:{}#{}@{}",
             self.resource.typ, self.resource.id, self.relation, self.subject
-        )
+        )?;
+        if let Some(t) = self.expires_at {
+            let s = crate::rfc3339::format(t);
+            write!(f, "[expiration:{}]", s.as_deref().unwrap_or("out of range"))?;
+        }
+        Ok(())
     }
 }
 
@@ -176,6 +199,7 @@ impl Granting {
             },
             relation: self.relation,
             subject: self.subject,
+            expires_at: None,
         }
     }
 }

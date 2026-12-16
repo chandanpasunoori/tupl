@@ -501,6 +501,98 @@ static void test_typed_results(void) {
     fs_stop(s);
 }
 
+// An expiration goes out in UTC, without trailing zeros, only when set; one
+// C would read as none, or can't send, is refused before anything is sent.
+static void test_expirations_are_sent(void) {
+    using namespace std::chrono;
+    fakeserver* s = fs_start(reply_json, (void*)"{\"writtenAt\":\"t1\"}");
+    tupl::Client z(fs_url(s), nullptr, fast);
+    tupl::Expiration whole = sys_days{2100y / June / 1} + 12h + 30min;
+    tupl::Expiration tenth = sys_days{2101y / February / 3} + 4h + 5min + 6s + 700ms;
+    tupl::Expiration micro = sys_days{2100y / January / 1} + 123456us;
+    z.write({tupl::touch({bob_edits, bob_edits.until(whole), bob_edits.until(tenth)}), tupl::create({bob_edits.until(micro)})});
+    z.grant(bob_edits.until(micro));
+    const char* want[] = {nullptr, "2100-06-01T12:30:00Z", "2101-02-03T04:05:06.7Z", "2100-01-01T00:00:00.123456Z"};
+    for (int sent = 0; sent < 2; sent++) {
+        cJSON* b = cJSON_Parse(body(s, sent).c_str());
+        const cJSON* updates = cJSON_GetObjectItemCaseSensitive(b, "updates");
+        CHECK(cJSON_GetArraySize(updates) == (sent == 0 ? 4 : 1), "%s", body(s, sent).c_str());
+        for (int i = 0; i < cJSON_GetArraySize(updates); i++) {
+            const cJSON* rel = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(updates, i), "relationship");
+            const cJSON* at = cJSON_GetObjectItemCaseSensitive(rel, "expiresAt");
+            const char* w = sent == 0 ? want[i] : want[3];
+            if (!w) {
+                CHECK(!at, "update %d sent an expiresAt for none", i);
+            } else {
+                CHECK(cJSON_IsString(at) && std::strcmp(at->valuestring, w) == 0, "body %d update %d: want %s in %s", sent, i, w,
+                      body(s, sent).c_str());
+            }
+        }
+        cJSON_Delete(b);
+    }
+    CHECK(bob_edits.until(micro).to_string() == "document:readme#editor@user:bob[expiration:2100-01-01T00:00:00.123456Z]", "%s",
+          bob_edits.until(micro).to_string().c_str());
+    CHECK(bob_edits.until(tenth).to_string() == "document:readme#editor@user:bob[expiration:2101-02-03T04:05:06.7Z]", "%s",
+          bob_edits.until(tenth).to_string().c_str());
+    CHECK(bob_edits.to_string() == "document:readme#editor@user:bob", "%s", bob_edits.to_string().c_str());
+    int sent = fs_count(s);
+    for (tupl::Expiration bad : {tupl::Expiration{}, tupl::Expiration{} - 1us, tupl::Expiration(sys_days{10000y / January / 1}),
+                                 tupl::Expiration::max()}) {
+        tupl::Error e = fails([&] { z.grant(bob_edits.until(bad)); });
+        CHECK(e.code() == tupl::Code::invalid_argument && e.reason() == "invalid", "%lld: %s", (long long)bad.time_since_epoch().count(),
+              e.what());
+    }
+    CHECK(fs_count(s) == sent, "%d sent", fs_count(s) - sent);
+    fs_stop(s);
+}
+
+// A read's expirations, and a sample's, come back exact to the microsecond;
+// a bad one throws internal, after the items before it.
+static void test_expirations_are_read(void) {
+    using namespace std::chrono;
+    fakeserver* s = fs_start(
+        reply_json, (void*)"{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\",\"subject\":"
+                           "{\"type\":\"user\",\"id\":\"alice\"},\"expiresAt\":\"2100-01-01T00:00:00.123456Z\"},"
+                           "{\"resource\":{\"type\":\"document\",\"id\":\"b\"},\"relation\":\"viewer\",\"subject\":"
+                           "{\"type\":\"user\",\"id\":\"bob\"},\"expiresAt\":\"2101-02-03T05:35:06.700000000+01:30\"},"
+                           "{\"resource\":{\"type\":\"document\",\"id\":\"c\"},\"relation\":\"viewer\",\"subject\":"
+                           "{\"type\":\"user\",\"id\":\"carol\"}}],"
+                           "\"writtenAt\":\"w1\",\"orphans\":[{\"count\":1,\"sample\":[{\"resource\":{\"type\":\"document\",\"id\":\"x\"},"
+                           "\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},\"expiresAt\":\"2100-06-01T12:30:00.000Z\"}]}]}");
+    tupl::Client z(fs_url(s), nullptr, fast);
+    std::vector<tupl::Relationship> got;
+    for (const tupl::Relationship& r : z.read(tupl::match("document"))) {
+        got.push_back(r);
+    }
+    CHECK(got.size() == 3, "%zu items", got.size());
+    if (got.size() == 3) {
+        CHECK(got[0].expires_at == tupl::Expiration(sys_days{2100y / January / 1} + 123456us), "%s", got[0].to_string().c_str());
+        CHECK(got[1].expires_at == tupl::Expiration(sys_days{2101y / February / 3} + 4h + 5min + 6s + 700ms), "%s",
+              got[1].to_string().c_str());
+        CHECK(!got[2].expires_at, "%s", got[2].to_string().c_str());
+    }
+    tupl::SchemaResult w = z.write_schema("definition user {}", {.force = true});
+    CHECK(w.orphans.size() == 1 && w.orphans[0].sample.size() == 1 &&
+              w.orphans[0].sample[0].expires_at == tupl::Expiration(sys_days{2100y / June / 1} + 12h + 30min),
+          "the sample's expiration");
+    fs_stop(s);
+
+    s = fs_start(reply_json, (void*)"{\"relationships\":[{\"resource\":{\"type\":\"document\",\"id\":\"a\"},\"relation\":\"viewer\","
+                                    "\"subject\":{\"type\":\"user\",\"id\":\"alice\"}},{\"resource\":{\"type\":\"document\",\"id\":\"b\"},"
+                                    "\"relation\":\"viewer\",\"subject\":{\"type\":\"user\",\"id\":\"bob\"},"
+                                    "\"expiresAt\":\"2100-01-01T00:00:00.123456789Z\"}]}");
+    z = tupl::Client(fs_url(s), nullptr, fast);
+    std::string items;
+    tupl::Error e = fails([&] {
+        for (const tupl::Relationship& r : z.read(tupl::match("document"))) {
+            items += r.to_string() + " ";
+        }
+    });
+    CHECK(items == "document:a#viewer@user:alice ", "%s", items.c_str());
+    CHECK(e.code() == tupl::Code::internal, "%s", e.what());
+    fs_stop(s);
+}
+
 static void test_subjects(void) {
     fakeserver* s = fs_start(reply_json, (void*)"{\"subjectIds\":[\"alice\"],\"everyoneElse\":true}");
     tupl::Client z(fs_url(s), nullptr, fast);
@@ -534,6 +626,8 @@ int main() {
         T(test_http_errors),
         T(test_shared_denials),
         T(test_typed_results),
+        T(test_expirations_are_sent),
+        T(test_expirations_are_read),
         T(test_subjects),
 #undef T
     };

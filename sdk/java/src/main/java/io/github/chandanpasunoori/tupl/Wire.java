@@ -2,8 +2,15 @@ package io.github.chandanpasunoori.tupl;
 
 import io.github.chandanpasunoori.tupl.Tupl.*;
 import java.net.http.HttpHeaders;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -112,12 +119,96 @@ final class Wire {
         return o;
     }
 
+    /** A relationship on the wire, with expiresAt only when it expires. */
     static ObjectNode relationship(Relationship r) {
         ObjectNode o = obj();
         o.set("resource", object(r.resource()));
         o.put("relation", r.relation());
         o.set("subject", subject(r.subject()));
+        if (r.expiresAt() != null) {
+            o.put("expiresAt", expiration(r));
+        }
         return o;
+    }
+
+    /** 9999-12-31T23:59:59.999999Z, the last time RFC 3339 can write to the microsecond. */
+    static final Instant LAST = Instant.ofEpochSecond(253402300799L, 999_999_000);
+
+    /** A relationship's expiration as the server takes it, or invalid_argument for one it can't keep exactly. */
+    private static String expiration(Relationship r) {
+        Instant t = r.expiresAt();
+        if (!t.isAfter(Instant.EPOCH) || t.isAfter(LAST)) {
+            throw TuplException.invalid(r + ": an expiration must be after 1970-01-01T00:00:00Z and before the year 10000");
+        }
+        if (t.getNano() % 1000 != 0) {
+            throw TuplException.invalid(r + ": an expiration is kept to the microsecond, and this one has nanoseconds");
+        }
+        return time(t);
+    }
+
+    /** {@code t} in RFC 3339, in UTC, exactly: the fraction has no trailing zeros, and a whole second has none. */
+    static String time(Instant t) {
+        // ISO_INSTANT writes 0, 3, 6 or 9 fractional digits.
+        String s = DateTimeFormatter.ISO_INSTANT.format(t);
+        int dot = s.lastIndexOf('.');
+        if (dot < 0) {
+            return s;
+        }
+        int end = s.length() - 1;
+        while (end > dot + 1 && s.charAt(end - 1) == '0') {
+            end--;
+        }
+        return s.substring(0, end) + "Z";
+    }
+
+    // YYYY-MM-DDTHH:MM:SS, a fraction of 1 to 9 digits, and Z or an offset. \d is ASCII only.
+    private static final Pattern RFC3339 = Pattern.compile(
+            "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{1,9}))?(?:Z|([+-])(\\d{2}):(\\d{2}))");
+
+    /**
+     * A reply's expiresAt. It must be an RFC 3339 time of a date and time that exist, with zeros past the sixth
+     * fractional digit, after the epoch and before the year 10000. Anything else is an error, never a relationship that
+     * silently doesn't expire.
+     */
+    static Instant expirationIn(JsonNode v) {
+        Instant t = v.isString() ? parseTime(v.stringValue()) : null;
+        if (t == null) {
+            throw new TuplException(Code.INTERNAL, "the server sent expiresAt " + v + ", not an RFC 3339 time after 1970 to the microsecond");
+        }
+        return t;
+    }
+
+    private static Instant parseTime(String s) {
+        Matcher m = RFC3339.matcher(s);
+        if (!m.matches()) {
+            return null;
+        }
+        String frac = m.group(7) == null ? "" : m.group(7);
+        if (frac.length() > 6 && !frac.substring(6).chars().allMatch(c -> c == '0')) {
+            return null;
+        }
+        long seconds;
+        try {
+            seconds = LocalDateTime.of(num(m, 1), num(m, 2), num(m, 3), num(m, 4), num(m, 5), num(m, 6)).toEpochSecond(ZoneOffset.UTC);
+        } catch (DateTimeException e) {
+            return null;
+        }
+        if (m.group(8) != null) {
+            int hours = num(m, 9);
+            int minutes = num(m, 10);
+            if (hours > 23 || minutes > 59) {
+                return null;
+            }
+            int offset = hours * 3600 + minutes * 60;
+            seconds -= m.group(8).equals("-") ? -offset : offset;
+        }
+        int micros = Integer.parseInt((frac + "000000").substring(0, 6));
+        Instant t = Instant.ofEpochSecond(seconds, micros * 1000L);
+        return t.isAfter(Instant.EPOCH) && !t.isAfter(LAST) ? t : null;
+    }
+
+    private static int num(Matcher m, int group) {
+        return Integer.parseInt(m.group(group));
     }
 
     static ObjectNode filter(Filter f) {
@@ -240,8 +331,11 @@ final class Wire {
         return new Subject(text(v, "type"), text(v, "id"), text(v, "relation"));
     }
 
+    /** A relationship from a reply; a missing or null expiresAt is none. */
     static Relationship relationshipIn(JsonNode v) {
-        return new Relationship(objectIn(v.get("resource")), text(v, "relation"), subjectIn(v.get("subject")));
+        JsonNode at = v.get("expiresAt");
+        Instant expiresAt = at == null || at.isNull() ? null : expirationIn(at);
+        return new Relationship(objectIn(v.get("resource")), text(v, "relation"), subjectIn(v.get("subject")), expiresAt);
     }
 
     static Filter filterIn(JsonNode v) {

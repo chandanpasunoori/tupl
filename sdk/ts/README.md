@@ -62,6 +62,16 @@ const ok = await z.check(user("alice").can("edit").on("document", "readme").comp
 
 `checkAll` takes it on each check, and a plain request object as `legacyAllowed`. A check without it sends none.
 
+## Expiring relationships
+
+A relationship can stop counting at a set time, where the schema lists its subject type `with expiration` ([schema docs](../../docs/schema.md#expiring-relationships)). `until` takes a `Date` or an RFC 3339 time:
+
+```ts
+await z.grant(user("alice").as("viewer").on("document", "readme").until(new Date(Date.now() + 7 * 86_400_000)));
+```
+
+`expiresAt` is a string, an RFC 3339 time with a zone, because a `Date` holds only milliseconds and the server keeps microseconds. A plain relationship object takes it as `expiresAt: "2026-12-31T00:00:00Z"`. Reads leave out relationships that have expired, and give the rest their `expiresAt` in UTC with no trailing zeros: `2026-12-31T00:00:00.5Z`. `relationshipString` ends in `[expiration:...]` for one that expires. A time finer than a microsecond, at or before 1970, or past the year 9999 is refused before anything is sent.
+
 ## Behaviour
 
 These rules are the same in every tupl SDK.

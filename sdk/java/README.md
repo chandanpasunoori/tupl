@@ -31,6 +31,7 @@ try (Client z = Client.create("http://localhost:8080", System.getenv("TUPL_KEY")
 | check many | `checkAll(List.of(...))`, a `List<Boolean>` |
 | explain | `explain(req)`, an `Explained(allowed, explanation)` |
 | grant, revoke | `grant(rels...)`, `revoke(rels...)`, each returning a token |
+| expiring relationships | `user("alice").as("viewer").on("document", "readme").until(instant)`; the component is `expiresAt` |
 | write with conditions | `write(create(r), require(f))`; also `touch`, `delete`, `forbid`, `ensure`, `ensureNone` (a sealed `WriteOp`) |
 | read | `read(match("document", "readme", "editor"))`, a `Stream` fetched a page at a time |
 | lookup resources | `lookup(user("alice").can("view").all("document"))`, a `Stream` of ids |
@@ -53,6 +54,17 @@ boolean ok = z.check(user("alice").can("edit").on("document", "readme").compared
 ```
 
 `checkAll` takes it on each check. It is the request's `legacyAllowed` component, a `Boolean`; null, the default, sends none.
+
+## Expiring relationships
+
+A relationship can stop counting at a set time, on a relation whose schema lists the subject type `with expiration` ([schema docs](../../docs/schema.md#expiring-relationships)):
+
+```java
+Instant until = Instant.now().plus(Duration.ofDays(30)).truncatedTo(ChronoUnit.MICROS);
+z.grant(user("alice").as("viewer").on("document", "readme").until(until));
+```
+
+It is the relationship's `expiresAt` component, an `Instant`; null never expires, and the three-argument constructor leaves it null. The server keeps it to the microsecond, so a time with nanoseconds is refused with `invalid_argument` rather than rounded, as are times at or before 1970 and past the year 9999. `Instant.now()` can have nanoseconds, hence `truncatedTo`. Reads return each relationship's `expiresAt`, and leave out those that have expired. `toString()` ends an expiring relationship in `[expiration:2026-12-31T00:00:00Z]`.
 
 ## Keys and the JDK's own logging
 

@@ -11,6 +11,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -380,6 +381,124 @@ def test_legacy_decision_is_sent_only_when_set(make: Any) -> None:
     assert ALICE_EDITS.legacy_allowed is None, "compared_with changed the check it was called on"
 
 
+def test_expiration_is_sent_only_when_set(make: Any) -> None:
+    """An expiration goes out only when it is set, in UTC with no trailing
+    zeros, whatever zone it was given in."""
+    fake = Fake(lambda *_: OK())
+    c = client(make, fake)
+    rel = tupl.user("alice").as_("viewer").on("document", "readme")
+    plain = {
+        "resource": {"type": "document", "id": "readme"},
+        "relation": "viewer",
+        "subject": {"type": "user", "id": "bob"},
+    }
+    c.grant(rel)
+    c.write(
+        tupl.touch(
+            rel.until(datetime(2100, 6, 1, 12, 30, tzinfo=UTC)),
+            {**plain, "expires_at": datetime(2101, 2, 3, 4, 5, 6, 700000, tzinfo=UTC)},
+        ),
+        tupl.create(rel.until(datetime(2100, 1, 1, 0, 0, 0, 123456, tzinfo=UTC)), plain),
+    )
+    c.write(
+        tupl.touch(rel.until(datetime(2100, 1, 1, 1, tzinfo=timezone(timedelta(hours=1))))),
+        tupl.create(rel.until(datetime(2100, 1, 1, 0, 0, 0, 500000, tzinfo=timezone(timedelta(hours=-5))))),
+    )
+    sent = [
+        [(u["op"], u["relationship"].get("expiresAt", "unset")) for u in json.loads(r.content)["updates"]]
+        for r in fake.requests
+    ]
+    assert sent == [
+        [("OP_TOUCH", "unset")],
+        [
+            ("OP_TOUCH", "2100-06-01T12:30:00Z"),
+            ("OP_TOUCH", "2101-02-03T04:05:06.7Z"),
+            ("OP_CREATE", "2100-01-01T00:00:00.123456Z"),
+            ("OP_CREATE", "unset"),
+        ],
+        [("OP_TOUCH", "2100-01-01T00:00:00Z"), ("OP_CREATE", "2100-01-01T05:00:00.5Z")],
+    ]
+    assert rel.expires_at is None, "until changed the relationship it was called on"
+    assert str(rel.until(datetime(2100, 1, 1, 1, tzinfo=timezone(timedelta(hours=1))))) == (
+        "document:readme#viewer@user:alice[expiration:2100-01-01T00:00:00Z]"
+    )
+
+
+def _rel(id: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "resource": {"type": "document", "id": "readme"},
+        "relation": "viewer",
+        "subject": {"type": "user", "id": id},
+        **extra,
+    }
+
+
+def test_reply_expiration_is_read_to_the_microsecond(make: Any) -> None:
+    """Every form the server may send is read exactly, as a datetime in UTC."""
+    rels = [
+        _rel("a", expiresAt="2100-01-01T00:00:00.123456Z"),
+        _rel("b", expiresAt="2100-01-01T01:00:00.100+01:00"),
+        _rel("c", expiresAt="2100-01-01T00:00:00.120000000Z"),
+        _rel("d", expiresAt="2100-06-01T12:30:00Z"),
+        _rel("e", expiresAt="2100-01-01T00:00:00.000001-00:30"),
+        _rel("f", expiresAt=None),
+        _rel("g"),
+    ]
+
+    def answer(_n: int, path: str, _b: dict[str, Any]) -> httpx.Response:
+        if path.endswith("/ReadRelationships"):
+            return reply({"relationships": rels})
+        sample = [_rel("h", expiresAt="2100-01-01T00:00:00.5Z")]
+        return reply({"writtenAt": "tok", "orphans": [{"reason": "r", "filter": {}, "count": 1, "sample": sample}]})
+
+    c = client(make, Fake(answer))
+    got = [(r.subject.id, r.expires_at) for r in c.read(tupl.match("document"))]
+    assert got == [
+        ("a", datetime(2100, 1, 1, 0, 0, 0, 123456, tzinfo=UTC)),
+        ("b", datetime(2100, 1, 1, 0, 0, 0, 100000, tzinfo=UTC)),
+        ("c", datetime(2100, 1, 1, 0, 0, 0, 120000, tzinfo=UTC)),
+        ("d", datetime(2100, 6, 1, 12, 30, tzinfo=UTC)),
+        ("e", datetime(2100, 1, 1, 0, 30, 0, 1, tzinfo=UTC)),
+        ("f", None),
+        ("g", None),
+    ]
+    assert all(t is None or t.tzinfo is UTC for _, t in got)
+    sample = c.write_schema("definition user {}").orphans[0].sample[0]
+    assert str(sample) == "document:readme#viewer@user:h[expiration:2100-01-01T00:00:00.5Z]"
+
+
+MALFORMED_EXPIRATIONS = [
+    "2100-01-01",
+    "tomorrow",
+    "",
+    4102444800,
+    {},
+    True,
+    "2100-01-01T00:00:00.123456789Z",
+    "2100-01-01T00:00:60Z",
+    "2100-02-30T00:00:00Z",
+    "2100-01-01T24:00:00Z",
+    "2100-01-01t00:00:00z",
+    "2100-01-01T00:00:00",
+    "2100-01-01T00:00:00+24:00",
+    "2100-01-01T00:00:00.123456Z\n",
+    "２１００-01-01T00:00:00Z",
+    "1970-01-01T00:00:00Z",
+    "1969-12-31T23:59:59Z",
+    "9999-12-31T23:59:59-01:00",
+]
+
+
+@pytest.mark.parametrize("value", MALFORMED_EXPIRATIONS, ids=[repr(v) for v in MALFORMED_EXPIRATIONS])
+def test_malformed_expiration_is_an_error(make: Any, value: Any) -> None:
+    """A malformed expiration fails the read: read as none, it would show
+    access that ends as access that never does."""
+    fake = Fake(lambda *_: reply({"relationships": [_rel("a", expiresAt=value)]}))
+    with pytest.raises(TuplError) as info:
+        list(client(make, fake).read(tupl.match("document")))
+    assert info.value.code == "internal", str(info.value)
+
+
 def test_short_bulk_reply(make: Any) -> None:
     fake = Fake(lambda *_: reply({"results": [{"result": "RESULT_HAS_PERMISSION"}]}))
     with pytest.raises(TuplError) as info:
@@ -415,6 +534,25 @@ BAD_INPUTS: dict[str, Callable[[Any], Any]] = {
         {"resource": {"type": "d"}, "relation": "owner", "subject": {"type": "user", "id": "a"}}
     ),
     "a number for an id": lambda c: c.grant(tupl.Relationship(tupl.ObjectRef("d", 1), "owner", tupl.user("a"))),  # type: ignore[arg-type]
+    # An expiration without a zone, or one the server can't keep.
+    "a naive expiration": lambda c: c.grant(REL.until(datetime(2100, 1, 1))),
+    "a dict with a naive expiration": lambda c: c.grant(
+        {
+            "resource": {"type": "d", "id": "x"},
+            "relation": "owner",
+            "subject": {"type": "user", "id": "a"},
+            "expires_at": datetime(2100, 1, 1),
+        }
+    ),
+    "an expiration at the epoch": lambda c: c.grant(REL.until(datetime(1970, 1, 1, tzinfo=UTC))),
+    "an expiration before the epoch": lambda c: c.grant(
+        REL.until(datetime(1969, 12, 31, 23, 59, 59, 999999, tzinfo=UTC))
+    ),
+    "an expiration past the year 9999": lambda c: c.grant(
+        REL.until(datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone(timedelta(hours=-1))))
+    ),
+    "an expiration that is a string": lambda c: c.grant(REL.until("2100-01-01T00:00:00Z")),  # type: ignore[arg-type]
+    "an expiration that is a date": lambda c: c.grant(REL.until(date(2100, 1, 1))),  # type: ignore[arg-type]
     "an unknown field in a check": lambda c: c.check(
         {
             "resource": {"type": "d", "id": "x"},

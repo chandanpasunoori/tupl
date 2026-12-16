@@ -210,7 +210,7 @@ impl Client {
         let m = self.call(
             Kind::Write,
             "RelationshipsService/WriteRelationships",
-            &wire::write(ops),
+            &wire::write(ops)?,
         )?;
         Ok(wire::token(&m, "writtenAt"))
     }
@@ -251,7 +251,7 @@ impl Client {
             "SchemaService/WriteSchema",
             &wire::write_schema(schema, opts),
         )?;
-        Ok(wire::schema_result(&m))
+        wire::schema_result(&m)
     }
 }
 
@@ -293,13 +293,17 @@ impl<T> Iterator for Pages<'_, T> {
             if self.done {
                 return None;
             }
-            match self.c.call(
-                Kind::Read,
-                self.p.path,
-                &self.p.page(&self.c.s, &self.cursor),
-            ) {
-                Ok(m) => {
-                    self.buf.extend((self.p.items)(&m, &self.p.arg));
+            let page = self
+                .c
+                .call(
+                    Kind::Read,
+                    self.p.path,
+                    &self.p.page(&self.c.s, &self.cursor),
+                )
+                .and_then(|m| Ok(((self.p.items)(&m, &self.p.arg)?, m)));
+            match page {
+                Ok((items, m)) => {
+                    self.buf.extend(items);
                     match wire::advance(&self.cursor, &m) {
                         Ok(Some(next)) => self.cursor = next,
                         Ok(None) => self.done = true,

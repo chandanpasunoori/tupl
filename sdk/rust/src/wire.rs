@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{Map, Value, json};
 
+use crate::rfc3339;
 use crate::types::*;
 
 pub(crate) const ATTEMPTS: u32 = 3;
@@ -282,8 +283,16 @@ fn subject_out(s: &Subject) -> Value {
     }
 }
 
-fn relationship_out(r: &Relationship) -> Value {
-    json!({"resource": object_out(&r.resource), "relation": r.relation, "subject": subject_out(&r.subject)})
+/// A relationship on the wire, with expiresAt only when it expires. An
+/// expiration the server can't keep exactly is refused here.
+fn relationship_out(r: &Relationship) -> Result<Value> {
+    let mut v = json!({"resource": object_out(&r.resource), "relation": r.relation, "subject": subject_out(&r.subject)});
+    if let Some(t) = r.expires_at {
+        rfc3339::micros(t)
+            .map_err(|why| Error::full("invalid_argument", format!("{r}: {why}"), "invalid", ""))?;
+        v["expiresAt"] = json!(rfc3339::format(t));
+    }
+    Ok(v)
 }
 
 fn filter_out(f: &Filter) -> Value {
@@ -334,12 +343,27 @@ fn subject_in(v: &Value) -> Subject {
     }
 }
 
-fn relationship_in(v: &Value) -> Relationship {
-    Relationship {
+/// A relationship from a reply. A missing or null expiresAt is none; one
+/// that isn't an RFC 3339 time the server could have kept is an error, never
+/// a relationship that silently doesn't expire.
+fn relationship_in(v: &Value) -> Result<Relationship> {
+    let expires_at = match v.get("expiresAt") {
+        None | Some(Value::Null) => None,
+        Some(x) => Some(x.as_str().and_then(rfc3339::parse).ok_or_else(|| {
+            Error::new(
+                "internal",
+                format!(
+                    "the server sent expiresAt {x}, not an RFC 3339 time after 1970 to the microsecond"
+                ),
+            )
+        })?),
+    };
+    Ok(Relationship {
         resource: object_in(&v["resource"]),
         relation: str_of(v, "relation"),
         subject: subject_in(&v["subject"]),
-    }
+        expires_at,
+    })
 }
 
 fn filter_in(v: &Value) -> Filter {
@@ -470,7 +494,9 @@ pub(crate) fn check_all_reply(m: &Map<String, Value>, n: usize) -> Result<Vec<bo
         .collect()
 }
 
-pub(crate) fn write(ops: &[WriteOp]) -> Value {
+/// The body of a write, or invalid_argument for an expiration the server
+/// can't keep, before anything is sent.
+pub(crate) fn write(ops: &[WriteOp]) -> Result<Value> {
     let (mut updates, mut pre, mut post) = (vec![], vec![], vec![]);
     for o in ops {
         match o {
@@ -480,10 +506,9 @@ pub(crate) fn write(ops: &[WriteOp]) -> Value {
                     WriteOp::Delete(_) => "OP_DELETE",
                     _ => "OP_TOUCH",
                 };
-                updates.extend(
-                    rs.iter()
-                        .map(|r| json!({"op": op, "relationship": relationship_out(r)})),
-                );
+                for r in rs {
+                    updates.push(json!({"op": op, "relationship": relationship_out(r)?}));
+                }
             }
             WriteOp::Require(f) => pre.push(json!({"filter": filter_out(f), "must": "MUST_MATCH"})),
             WriteOp::Forbid(f) => {
@@ -495,7 +520,7 @@ pub(crate) fn write(ops: &[WriteOp]) -> Value {
             }
         }
     }
-    json!({"updates": updates, "preconditions": pre, "postconditions": post})
+    Ok(json!({"updates": updates, "preconditions": pre, "postconditions": post}))
 }
 
 pub(crate) fn token(m: &Map<String, Value>, k: &str) -> Token {
@@ -503,11 +528,11 @@ pub(crate) fn token(m: &Map<String, Value>, k: &str) -> Token {
 }
 
 /// A paged read: its path, its body without the paging fields, and how a
-/// page's items read.
+/// page's items read. A page with an item that doesn't read is an error.
 pub(crate) struct Paged<T> {
     pub path: &'static str,
     pub body: Map<String, Value>,
-    pub items: fn(&Map<String, Value>, &str) -> Vec<T>,
+    pub items: fn(&Map<String, Value>, &str) -> Result<Vec<T>>,
     /// Passed to items: the subject type of a subject lookup.
     pub arg: String,
 }
@@ -569,11 +594,11 @@ pub(crate) fn lookup(r: &LookupRequest) -> Paged<String> {
         path: "PermissionsService/LookupResources",
         body,
         items: |m, _| {
-            list(m, "resourceIds")
+            Ok(list(m, "resourceIds")
                 .iter()
                 .filter_map(Value::as_str)
                 .map(String::from)
-                .collect()
+                .collect())
         },
         arg: String::new(),
     }
@@ -600,7 +625,7 @@ pub(crate) fn lookup_subjects(r: &SubjectsRequest) -> Paged<Subject> {
             {
                 out.push(everyone(typ));
             }
-            out
+            Ok(out)
         },
         arg: r.subject_type.clone(),
     }
@@ -626,8 +651,8 @@ pub(crate) fn write_schema(schema: &str, o: SchemaOptions) -> Value {
     json!({"schema": schema, "force": o.force, "dryRun": o.dry_run})
 }
 
-pub(crate) fn schema_result(m: &Map<String, Value>) -> SchemaResult {
-    SchemaResult {
+pub(crate) fn schema_result(m: &Map<String, Value>) -> Result<SchemaResult> {
+    Ok(SchemaResult {
         token: token(m, "writtenAt"),
         warnings: list(m, "warnings")
             .iter()
@@ -636,18 +661,21 @@ pub(crate) fn schema_result(m: &Map<String, Value>) -> SchemaResult {
             .collect(),
         orphans: list(m, "orphans")
             .iter()
-            .map(|g| Orphans {
-                reason: str_of(g, "reason"),
-                filter: filter_in(&g["filter"]),
-                count: g.get("count").and_then(Value::as_i64).unwrap_or(0),
-                sample: g
-                    .get("sample")
-                    .and_then(Value::as_array)
-                    .map(|s| s.iter().map(relationship_in).collect())
-                    .unwrap_or_default(),
+            .map(|g| {
+                Ok(Orphans {
+                    reason: str_of(g, "reason"),
+                    filter: filter_in(&g["filter"]),
+                    count: g.get("count").and_then(Value::as_i64).unwrap_or(0),
+                    sample: g
+                        .get("sample")
+                        .and_then(Value::as_array)
+                        .map(|s| s.iter().map(relationship_in).collect())
+                        .transpose()?
+                        .unwrap_or_default(),
+                })
             })
-            .collect(),
-    }
+            .collect::<Result<_>>()?,
+    })
 }
 
 #[cfg(test)]

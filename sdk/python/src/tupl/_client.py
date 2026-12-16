@@ -38,11 +38,14 @@ from ._types import (
     TuplError,
     WriteOp,
     check_consistency,
+    check_expiration,
     check_op,
     coerce,
     delete,
+    format_expiration,
     invalid,
     latest,
+    parse_expiration,
     touch,
 )
 
@@ -173,7 +176,15 @@ def _object_out(o: ObjectRef) -> dict[str, str]:
 
 
 def _relationship_out(r: Relationship) -> dict[str, Any]:
-    return {"resource": _object_out(r.resource), "relation": r.relation, "subject": _subject_out(r.subject)}
+    out: dict[str, Any] = {
+        "resource": _object_out(r.resource),
+        "relation": r.relation,
+        "subject": _subject_out(r.subject),
+    }
+    # Only when it is set, in UTC, as the server keeps it.
+    if r.expires_at is not None:
+        out["expiresAt"] = format_expiration(check_expiration(r.expires_at, "a relationship"))
+    return out
 
 
 def _filter_out(f: Filter) -> dict[str, Any]:
@@ -208,7 +219,12 @@ def _subject_in(s: Any) -> Subject:
 
 
 def _relationship_in(r: dict[str, Any]) -> Relationship:
-    return Relationship(_object_in(r.get("resource")), r.get("relation", ""), _subject_in(r.get("subject")))
+    return Relationship(
+        _object_in(r.get("resource")),
+        r.get("relation", ""),
+        _subject_in(r.get("subject")),
+        parse_expiration(r.get("expiresAt")),
+    )
 
 
 def _filter_in(f: dict[str, Any]) -> Filter:
