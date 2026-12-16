@@ -6,7 +6,7 @@ The tupl column is checked against this repository. The other two columns were w
 
 ## In short
 
-- **Choose SpiceDB or OpenFGA** if you need something tupl doesn't have yet: conditions evaluated at check time, expiring relationships, or years of production use behind you.
+- **Choose SpiceDB or OpenFGA** if you need something tupl doesn't have yet: conditions evaluated at check time, or years of production use behind you.
 - **Consider tupl** if you want access control embedded in a Go process with the same interface as a remote server, on a datastore you already run, with an explanation for every check. It is built for applications with a few thousand users and plenty of traffic.
 
 ## Side by side
@@ -17,7 +17,7 @@ The tupl column is checked against this repository. The other two columns were w
 | Written in | Go | Go | Go | others unverified |
 | Schema | SpiceDB's language; many SpiceDB schemas load unchanged, and the differences are listed | its schema language | its own modeling language, as a DSL or JSON | others unverified |
 | Conditions at check time | not yet | caveats, in CEL | conditions, in CEL | others unverified |
-| Expiring relationships | not yet | yes | through a condition on the time | others unverified |
+| Expiring relationships | yes, swept from storage after a grace | yes | through a condition on the time | others unverified |
 | Datastores | memory, SQLite, PostgreSQL, MongoDB, Redis | memory, PostgreSQL, CockroachDB, Spanner, MySQL | memory, PostgreSQL, MySQL, SQLite | others unverified |
 | Consistency per request | the newest revision seen, at least as fresh as a token, an exact snapshot, or the head | the same four modes | a choice between lower latency and higher consistency | others unverified |
 | Client libraries | Go, TypeScript, Python, Rust, Java, C, C++, Zig | Go, Java, Python, Ruby, Node.js, .NET, among others | Go, JavaScript, Python, Java, .NET, among others | others unverified |
@@ -38,5 +38,4 @@ These are checked in this repository. Whether the other projects have something 
 ## What tupl doesn't have yet
 
 - Caveats: conditions evaluated at check time.
-- Expiring relationships.
 - Production use, and a tested container image: the Dockerfile and compose files are written but haven't run.
