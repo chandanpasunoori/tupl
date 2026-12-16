@@ -119,12 +119,15 @@ tupl playground model.yaml             # the browser playground, opened with a v
 
 ## Docs
 
+- [Concepts](docs/concepts.md): objects, relationships, schemas, checks, lookups and revisions, and what tupl leaves to your application.
 - [Schema language](docs/schema.md): syntax, type checking, ids, evaluation semantics, schema changes, and every known difference from SpiceDB.
 - [Server](docs/server.md): the API over HTTP/JSON and gRPC, consistency, API keys, limits, metrics, decision logs, configuration.
+- [API reference](docs/api.md): every method, with its fields, scope and an example.
+- [Operations](docs/operations.md): choosing a datastore, several instances, alerts, key rotation, schema changes, backups.
 - [Datastores](docs/datastore.md): the backend contract, the backends, benchmarks, and testing against PostgreSQL.
 - [SDKs](docs/sdks.md): the API every SDK shares, the rules they all follow (deny unless explicit, retries, timeouts, keys), and the Go client.
 - [Benchmarks](docs/benchmarks.md): Check, cached and cold, and Lookup on every datastore at the target size, and compare's run time.
-- [Migrating to tupl](docs/migration.md): shadow mode, replaying the old system's decisions, and comparing all the access two sources give.
+- [Migrating to tupl](docs/migration.md): the steps of a migration, shadow mode, replaying the old system's decisions, comparing all the access two sources give, and the guarded import.
 - [Compared with SpiceDB and OpenFGA](docs/comparison.md): what each does today, and what tupl doesn't have yet.
 
 ## Development

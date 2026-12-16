@@ -850,8 +850,9 @@ func (x *PermissionTree) GetChildren() []*PermissionTree {
 	return nil
 }
 
-// Lookups check every candidate the store mentions; they are correct, not
-// yet tuned for large stores. A page may come back empty only at the end.
+// LookupResources checks the candidates a walk back from the subject finds,
+// so its cost grows with what the subject can reach. A page may come back
+// empty only at the end.
 type LookupResourcesRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Consistency  *Consistency           `protobuf:"bytes,1,opt,name=consistency,proto3" json:"consistency,omitempty"`

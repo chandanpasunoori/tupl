@@ -64,8 +64,11 @@ type doc struct {
 
 var docs = []doc{
 	{"README.md", "docs/", "Overview", "Start"},
+	{"docs/concepts.md", "docs/concepts/", "Concepts", "Start"},
 	{"docs/schema.md", "docs/schema/", "Schema language", "Reference"},
 	{"docs/server.md", "docs/server/", "Server", "Reference"},
+	{"docs/api.md", "docs/api/", "API", "Reference"},
+	{"docs/operations.md", "docs/operations/", "Operations", "Reference"},
 	{"docs/datastore.md", "docs/datastores/", "Datastores", "Reference"},
 	{"docs/migration.md", "docs/migration/", "Migrating to tupl", "Reference"},
 	{"docs/benchmarks.md", "docs/benchmarks/", "Benchmarks", "Reference"},

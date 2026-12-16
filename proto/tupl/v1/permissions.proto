@@ -128,8 +128,9 @@ message PermissionTree {
   repeated PermissionTree children = 6;
 }
 
-// Lookups check every candidate the store mentions; they are correct, not
-// yet tuned for large stores. A page may come back empty only at the end.
+// LookupResources checks the candidates a walk back from the subject finds,
+// so its cost grows with what the subject can reach. A page may come back
+// empty only at the end.
 message LookupResourcesRequest {
   Consistency consistency = 1;
   string resource_type = 2;
