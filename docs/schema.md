@@ -160,6 +160,7 @@ document:readme#viewer@user:alice[expiration:2026-12-31T00:00:00Z]
 - **A write refuses an expiration that has already passed**, so an import of old data fails loudly instead of disappearing.
 - **The time is the server's.** Each request is judged at one moment, taken when it arrives. That includes a read at an older revision: its relationships expire by the current time, not by the revision's.
 - **To the microsecond.** Expirations are kept in microseconds, in UTC.
+- **Storage.** An expired relationship stays stored until the server's [expiry sweep](operations.md#the-expiry-sweep) deletes it, 30 seconds after its expiration by default.
 
 A check's result is cached only until the earliest expiration it read, including one on the subtracted side of an exclusion, such as a ban: once the ban ends, so does the cached denial.
 

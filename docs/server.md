@@ -120,6 +120,7 @@ An explanation lists at most 10 children under a node and 10,000 nodes in all, t
 - `tupl_feed_revision`;
 - `tupl_walk_cache_requests_total{outcome}` (hit or miss), `tupl_walk_cache_evictions_total` and `tupl_walk_cache_bytes`, for the lookups' walk cache;
 - `tupl_compared_checks_total{outcome, resource_type, permission}` and `tupl_mismatches_unlogged_total`, for checks compared with another system's decision ([below](#comparing-with-another-system));
+- `tupl_expired_swept_total`, `tupl_expiry_sweep_lag_seconds` and `tupl_expiry_sweep_last_success_timestamp_seconds`, for the [expiry sweep](operations.md#the-expiry-sweep);
 - the Go and process metrics.
 
 The public listener doesn't serve these paths.
@@ -167,6 +168,7 @@ Settings come from a YAML file (`--config`), then `TUPL_*` environment variables
 | `decision_log`, `allowed_sample_rate`, `denied_sample_rate` | none, 0.01, 0.1 |
 | `mismatch_log_per_second` | 100 (`-1` logs none; they are still counted) |
 | `walk_cache_bytes` | 64 MiB of lookups' walks kept between their pages (`-1` turns it off) |
+| `expiry_sweep_interval`, `expiry_sweep_grace` | `1m`, `30s`: how often expired relationships are deleted from the store, and how long after its expiration one stays stored first (a negative duration such as `-1s` turns either off); see [operations](operations.md#the-expiry-sweep) |
 | `playground` | false; true serves the browser playground at `/playground/` |
 | `log_format` | `json`, or `text` |
 | the limits above | as listed |

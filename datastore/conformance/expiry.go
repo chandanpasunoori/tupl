@@ -155,12 +155,172 @@ func testExpiration(t *testing.T, b Backend) {
 		}
 	})
 
+	// At the exact microsecond: one before its expiration a relationship
+	// counts, and at its expiration it doesn't, in every store as in
+	// tuple.Expired.
+	t.Run("AtTheExpiration", func(t *testing.T) {
+		ds := open(t, b)
+		if _, err := writeAt(ds, base, up(datastore.Touch, expiring("doc:a#viewer@user:u", e1))); err != nil {
+			t.Fatal(err)
+		}
+		justBefore := e1.Add(-time.Microsecond)
+		match := []datastore.Precondition{{Filter: datastore.Filter{ResourceType: "doc", ResourceID: "a"}, Must: datastore.Match}}
+		if _, err := ds.Write(context.Background(), datastore.WriteRequest{Preconditions: match, Now: justBefore}); err != nil {
+			t.Fatalf("a microsecond before, a condition that it matches: %v", err)
+		}
+		var ce *datastore.ConditionError
+		if _, err := ds.Write(context.Background(), datastore.WriteRequest{Preconditions: match, Now: e1}); !errors.As(err, &ce) {
+			t.Fatalf("at the expiration, a condition that it matches: %v, want a failed condition", err)
+		}
+		for now, want := range map[time.Time]int{justBefore: 1, e1: 0} {
+			if res, err := ds.Delete(context.Background(), datastore.DeleteRequest{Filter: doc, DryRun: true, Now: now}); err != nil || res.Count != want {
+				t.Fatalf("a dry-run delete at %v counts %d, %v; want %d", now, res.Count, err, want)
+			}
+		}
+		_, err := writeAt(ds, justBefore, up(datastore.Create, rel("doc:a#viewer@user:u")))
+		wantErr(t, err, datastore.ErrAlreadyExists)
+		if res, err := ds.DeleteExpired(context.Background(), justBefore, 10); err != nil || res.Count != 0 {
+			t.Fatalf("a sweep a microsecond before deleted %d, %v; want 0", res.Count, err)
+		}
+		if res, err := ds.DeleteExpired(context.Background(), e1, 10); err != nil || res.Count != 1 {
+			t.Fatalf("a sweep at the expiration deleted %d, %v; want 1", res.Count, err)
+		}
+	})
+
 	t.Run("PastExpirationRefused", func(t *testing.T) {
 		ds := open(t, b)
 		_, err := writeAt(ds, after, up(datastore.Touch, expiring("doc:a#viewer@user:u", e1)))
 		wantErr(t, err, datastore.ErrInvalid)
 		if got := all(t, ds); len(got) != 0 {
 			t.Fatalf("stored after a refused write: %v", got)
+		}
+	})
+}
+
+func testSweep(t *testing.T, b Backend) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	e1, e2, e3 := base.Add(time.Hour), base.Add(2*time.Hour), base.Add(3*time.Hour)
+	doc := datastore.Filter{ResourceType: "doc"}
+	up := func(r tuple.Relationship) datastore.Update { return datastore.Update{Op: datastore.Touch, Rel: r} }
+	sweep := func(t *testing.T, ds datastore.Datastore, before time.Time, limit int) datastore.SweepResult {
+		t.Helper()
+		res, err := ds.DeleteExpired(ctx, before, limit)
+		if err != nil {
+			t.Fatalf("DeleteExpired: %v", err)
+		}
+		return res
+	}
+
+	t.Run("DeletesExpired", func(t *testing.T) {
+		ds := open(t, b)
+		rels := []tuple.Relationship{
+			expiring("doc:a#viewer@user:u", e1), expiring("doc:b#viewer@user:u", e1.Add(time.Microsecond)),
+			expiring("doc:c#viewer@user:u", e2), expiring("doc:d#viewer@user:u", e3), rel("doc:f#viewer@user:u"),
+		}
+		var ups []datastore.Update
+		for _, r := range rels {
+			ups = append(ups, up(r))
+		}
+		r1, err := writeAt(ds, base, ups...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Everything expired by before, before itself included, goes.
+		res := sweep(t, ds, e2, 10)
+		if res.Count != 3 || res.Revision != r1+1 || res.Next != tuple.ExpiresAt(e3) {
+			t.Fatalf("sweep: %+v, want 3 deleted in revision %d, next %v", res, r1+1, tuple.ExpiresAt(e3))
+		}
+		want := []string{rels[3].Full(), rels[4].Full()}
+		if got := full(t, ds.At(res.Revision), doc); !slices.Equal(got, want) {
+			t.Fatalf("after the sweep: %v, want %v", got, want)
+		}
+		if got := full(t, ds.At(r1), doc); len(got) != 5 {
+			t.Fatalf("the revision before the sweep: %v, want all 5", got)
+		}
+		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		for c, err := range ds.Watch(wctx, r1) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range c.Deleted {
+				got = append(got, r.Full())
+			}
+			if want := []string{rels[0].Full(), rels[1].Full(), rels[2].Full()}; c.Revision != res.Revision || !slices.Equal(got, want) {
+				t.Fatalf("watch: revision %d deleted %v, want %d deleting %v", c.Revision, got, res.Revision, want)
+			}
+			break
+		}
+		// Nothing left to sweep writes nothing.
+		if again := sweep(t, ds, e2, 10); again.Count != 0 || again.Revision != res.Revision || again.Next != tuple.ExpiresAt(e3) {
+			t.Fatalf("a second sweep: %+v, want nothing deleted at %d", again, res.Revision)
+		}
+	})
+
+	t.Run("Limit", func(t *testing.T) {
+		ds := open(t, b)
+		a, bb, c := expiring("doc:a#viewer@user:u", e1.Add(2*time.Second)), expiring("doc:b#viewer@user:u", e1), expiring("doc:c#viewer@user:u", e1.Add(time.Second))
+		if _, err := writeAt(ds, base, up(a), up(bb), up(c)); err != nil {
+			t.Fatal(err)
+		}
+		// The earliest first; Next says one is left, already expired.
+		if res := sweep(t, ds, e2, 2); res.Count != 2 || res.Next != a.Expiration {
+			t.Fatalf("a sweep of 2: %+v, want 2 deleted, next %v", res, a.Expiration)
+		}
+		if got := full(t, ds.At(head(t, ds)), doc); !slices.Equal(got, []string{a.Full()}) {
+			t.Fatalf("after a sweep of 2: %v, want only the latest, %s", got, a.Full())
+		}
+		if res := sweep(t, ds, e2, 2); res.Count != 1 || res.Next != 0 {
+			t.Fatalf("the next sweep: %+v, want 1 deleted and none left", res)
+		}
+		_, err := ds.DeleteExpired(ctx, e2, 0)
+		wantErr(t, err, datastore.ErrInvalid)
+	})
+
+	t.Run("SparesRefreshed", func(t *testing.T) {
+		ds := open(t, b)
+		if _, err := writeAt(ds, base, up(expiring("doc:a#viewer@user:u", e1))); err != nil {
+			t.Fatal(err)
+		}
+		refreshed := expiring("doc:a#viewer@user:u", e3)
+		if _, err := writeAt(ds, base, up(refreshed)); err != nil {
+			t.Fatal(err)
+		}
+		if res := sweep(t, ds, e2, 10); res.Count != 0 {
+			t.Fatalf("a sweep after a refresh deleted %d", res.Count)
+		}
+		if got := full(t, ds.At(head(t, ds)), doc); !slices.Equal(got, []string{refreshed.Full()}) {
+			t.Fatalf("after the sweep: %v, want %s", got, refreshed.Full())
+		}
+	})
+
+	// The refresh lands between the sweep's read of its candidates and its
+	// write, where only the conditional delete can spare it.
+	t.Run("SparesRefreshedMidway", func(t *testing.T) {
+		if b.SweepHook == nil {
+			t.Skip("the backend chooses and deletes in one atomic step")
+		}
+		ds := open(t, b)
+		if _, err := writeAt(ds, base, up(expiring("doc:a#viewer@user:u", e1))); err != nil {
+			t.Fatal(err)
+		}
+		refreshed := expiring("doc:a#viewer@user:u", e3)
+		ran := false
+		b.SweepHook(ds, func() {
+			if !ran {
+				ran = true
+				if _, err := writeAt(ds, base, up(refreshed)); err != nil {
+					t.Errorf("the refresh: %v", err)
+				}
+			}
+		})
+		if res := sweep(t, ds, e2, 10); res.Count != 0 || !ran {
+			t.Fatalf("a sweep with a refresh midway deleted %d (hook ran: %v)", res.Count, ran)
+		}
+		if got := full(t, ds.At(head(t, ds)), doc); !slices.Equal(got, []string{refreshed.Full()}) {
+			t.Fatalf("after the sweep: %v, want %s", got, refreshed.Full())
 		}
 	})
 }

@@ -42,6 +42,8 @@ type serveConfig struct {
 	MismatchLogRate float64       `yaml:"mismatch_log_per_second"`
 	Playground      bool          `yaml:"playground"`
 	WalkCacheBytes  int64         `yaml:"walk_cache_bytes"`
+	SweepInterval   time.Duration `yaml:"expiry_sweep_interval"`
+	SweepGrace      time.Duration `yaml:"expiry_sweep_grace"`
 	LogFormat       string        `yaml:"log_format"`
 	MaxDepth        int           `yaml:"max_depth"`
 	MaxWork         int           `yaml:"max_work"`
@@ -137,6 +139,8 @@ func parseServe(args []string, stderr io.Writer) (serveConfig, int) {
 	fs.Float64Var(&flagCfg.MismatchLogRate, "mismatch-log-per-second", 0, "")
 	fs.BoolVar(&flagCfg.Playground, "playground", false, "")
 	fs.Int64Var(&flagCfg.WalkCacheBytes, "walk-cache-bytes", 0, "")
+	fs.DurationVar(&flagCfg.SweepInterval, "expiry-sweep-interval", 0, "")
+	fs.DurationVar(&flagCfg.SweepGrace, "expiry-sweep-grace", 0, "")
 	fs.StringVar(&flagCfg.LogFormat, "log-format", "", "")
 	fs.IntVar(&flagCfg.MaxDepth, "max-depth", 0, "")
 	fs.IntVar(&flagCfg.MaxWork, "max-work", 0, "")
@@ -186,6 +190,11 @@ func applyEnv(cfg *serveConfig) error {
 		"decision_log":  func(v string) error { cfg.DecisionLog = v; return nil },
 		"log_format":    func(v string) error { cfg.LogFormat = v; return nil },
 		"max_staleness": func(v string) (err error) { cfg.MaxStaleness, err = time.ParseDuration(v); return err },
+		"expiry_sweep_interval": func(v string) (err error) {
+			cfg.SweepInterval, err = time.ParseDuration(v)
+			return err
+		},
+		"expiry_sweep_grace": func(v string) (err error) { cfg.SweepGrace, err = time.ParseDuration(v); return err },
 		"insecure_no_auth": func(v string) (err error) {
 			cfg.InsecureNoAuth, err = strconv.ParseBool(v)
 			return err
@@ -259,6 +268,10 @@ func applyFlag(cfg, f *serveConfig, name string) {
 		cfg.Playground = f.Playground
 	case "walk-cache-bytes":
 		cfg.WalkCacheBytes = f.WalkCacheBytes
+	case "expiry-sweep-interval":
+		cfg.SweepInterval = f.SweepInterval
+	case "expiry-sweep-grace":
+		cfg.SweepGrace = f.SweepGrace
 	case "log-format":
 		cfg.LogFormat = f.LogFormat
 	case "max-depth":
@@ -354,6 +367,8 @@ func runServer(ctx context.Context, cfg serveConfig, log *slog.Logger, stderr io
 		MismatchLogPerSecond: cfg.MismatchLogRate,
 		Playground:           cfg.Playground,
 		WalkCacheBytes:       cfg.WalkCacheBytes,
+		ExpirySweepInterval:  cfg.SweepInterval,
+		ExpirySweepGrace:     cfg.SweepGrace,
 		Limits: server.Limits{
 			MaxBodyBytes: cfg.MaxBodyBytes, MaxReplyBytes: cfg.MaxReplyBytes, MaxSchemaBytes: cfg.MaxSchemaBytes,
 			MaxBulkCheckItems: cfg.MaxBulkCheck, MaxPageSize: cfg.MaxPageSize,

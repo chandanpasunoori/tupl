@@ -169,6 +169,7 @@ func TestConformance(t *testing.T) {
 	clocks := map[datastore.Datastore]*clock{}
 	paths := map[datastore.Datastore]string{}
 	conformance.Run(t, conformance.Backend{
+		SweepHook: func(ds datastore.Datastore, hook func()) { ds.(*Store).SetSweepHook(hook) },
 		Open: func(t testing.TB) datastore.Datastore {
 			c := &clock{now: time.Unix(1_000_000, 0)}
 			path := filepath.Join(t.TempDir(), "tupl.db")

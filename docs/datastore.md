@@ -72,6 +72,8 @@ Every backend keeps each version's expiration, in microseconds, and the conforma
 
 Redis scripts keep expirations as strings, since Lua and cjson print numbers with 14 significant digits, fewer than a microsecond time has.
 
+`DeleteExpired` deletes expired relationships for the server's sweep, in one revision, the earliest expirations first. SQL and MongoDB read the candidates through the index first, outside the write lock, then delete each one only if it is still live and still expired, so a Touch that lands in between is never undone; a test hook puts a Touch exactly there. Redis does both in one script, and lets each version, not the index, decide: an index entry that doesn't match is put right. The memory store holds its lock throughout.
+
 ## Durability
 
 - **memory**: none; the data lives in the process.

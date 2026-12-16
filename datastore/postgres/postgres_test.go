@@ -94,6 +94,7 @@ func TestConformance(t *testing.T) {
 	var mu sync.Mutex
 	handles := map[datastore.Datastore]handle{}
 	conformance.Run(t, conformance.Backend{
+		SweepHook: func(ds datastore.Datastore, hook func()) { ds.(*Store).SetSweepHook(hook) },
 		Open: func(t testing.TB) datastore.Datastore {
 			h := handle{dsn: freshSchema(t), c: &clock{now: time.Unix(1_000_000, 0)}}
 			s := open(t, h.dsn, WithClock(h.c.Now), WithRetention(time.Minute), WithPollInterval(50*time.Millisecond))

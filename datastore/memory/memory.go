@@ -3,12 +3,14 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
 	"iter"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -422,6 +424,58 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 		return res, nil
 	}
 	res.Revision = s.commit(nil, rels, nil)
+	return res, nil
+}
+
+// DeleteExpired removes up to limit live relationships expired by before,
+// the earliest first, in one revision. It holds the store's lock
+// throughout, so nothing can change between choosing and deleting.
+func (s *Store) DeleteExpired(ctx context.Context, before time.Time, limit int) (datastore.SweepResult, error) {
+	if err := datastore.ValidateSweep(limit); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	if err := s.lockForWrite(ctx); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	defer s.mu.Unlock()
+	type cand struct {
+		key string
+		exp tuple.Expiration
+	}
+	var expired []cand
+	var next tuple.Expiration
+	for k, e := range s.entries {
+		if !e.live() {
+			continue
+		}
+		x := e.versions[len(e.versions)-1].exp
+		switch {
+		case x == 0:
+		case x.Expired(before):
+			expired = append(expired, cand{k, x})
+		case next == 0 || x < next:
+			next = x
+		}
+	}
+	slices.SortFunc(expired, func(a, b cand) int {
+		if a.exp != b.exp {
+			return cmp.Compare(a.exp, b.exp)
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	if len(expired) > limit {
+		next = expired[limit].exp
+		expired = expired[:limit]
+	}
+	res := datastore.SweepResult{Revision: s.head, Count: len(expired), Next: next}
+	if len(expired) == 0 {
+		return res, nil
+	}
+	deleted := make([]tuple.Relationship, len(expired))
+	for i, c := range expired {
+		deleted[i] = s.entries[c.key].current()
+	}
+	res.Revision = s.commit(nil, deleted, nil)
 	return res, nil
 }
 

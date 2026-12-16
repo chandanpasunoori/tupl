@@ -31,6 +31,13 @@ type Datastore interface {
 	Write(ctx context.Context, req WriteRequest) (Revision, error)
 	// Delete removes the relationships that match a filter.
 	Delete(ctx context.Context, req DeleteRequest) (DeleteResult, error)
+	// DeleteExpired removes, in one revision, up to limit live
+	// relationships whose expiration has passed by before, the earliest
+	// first. It reads its candidates before it writes, and deletes each one
+	// only if it is still live and still expired by before then, so a Touch
+	// that extended an expiration in between is never undone. With nothing
+	// to delete it writes nothing and returns the head.
+	DeleteExpired(ctx context.Context, before time.Time, limit int) (SweepResult, error)
 	// WriteSchema stores a new schema version.
 	WriteSchema(ctx context.Context, req SchemaWrite) (Revision, error)
 	// Watch yields every change with a revision after after, in order, and
@@ -165,6 +172,24 @@ type DeleteRequest struct {
 
 // At returns req.Now, or the current time when it is zero.
 func (req DeleteRequest) At() time.Time { return orNow(req.Now) }
+
+// SweepResult reports a DeleteExpired. Revision is the head when nothing was
+// deleted. Next is the earliest expiration among the live relationships
+// still stored, zero when none expires; it is at or before the sweep's
+// before when the limit stopped it.
+type SweepResult struct {
+	Revision Revision
+	Count    int
+	Next     tuple.Expiration
+}
+
+// ValidateSweep checks a DeleteExpired's limit.
+func ValidateSweep(limit int) error {
+	if limit <= 0 {
+		return invalid("a sweep's limit must be positive, not %d", limit)
+	}
+	return nil
+}
 
 // DeleteResult reports a delete. Revision is the head when nothing was
 // deleted.

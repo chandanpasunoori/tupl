@@ -88,6 +88,7 @@ func TestConformance(t *testing.T) {
 		return []Option{WithDatabase(h.db), WithClock(h.c.Now), WithRetention(time.Minute), WithPollInterval(50 * time.Millisecond)}
 	}
 	conformance.Run(t, conformance.Backend{
+		SweepHook: func(ds datastore.Datastore, hook func()) { ds.(*Store).sweepHook = hook },
 		Open: func(t testing.TB) datastore.Datastore {
 			uri, db := freshDatabase(t)
 			h := handle{uri: uri, db: db, c: &clock{now: time.Unix(1_000_000, 0)}}

@@ -312,3 +312,21 @@ func TestServeStopsWhenClosed(t *testing.T) {
 		t.Fatal("the server is still up 5s after its --stop-when-closed descriptor closed")
 	}
 }
+
+func TestServeSweepSettings(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tupl.yaml")
+	if err := os.WriteFile(file, []byte("expiry_sweep_interval: 5m\nexpiry_sweep_grace: 1m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := parseServe([]string{"--config", file}, io.Discard); cfg.SweepInterval != 5*time.Minute || cfg.SweepGrace != time.Minute {
+		t.Fatalf("file: %v, %v", cfg.SweepInterval, cfg.SweepGrace)
+	}
+	t.Setenv("TUPL_EXPIRY_SWEEP_INTERVAL", "10m")
+	t.Setenv("TUPL_EXPIRY_SWEEP_GRACE", "2m")
+	if cfg, _ := parseServe([]string{"--config", file}, io.Discard); cfg.SweepInterval != 10*time.Minute || cfg.SweepGrace != 2*time.Minute {
+		t.Fatalf("env: %v, %v", cfg.SweepInterval, cfg.SweepGrace)
+	}
+	if cfg, _ := parseServe([]string{"--config", file, "--expiry-sweep-interval", "-1s", "--expiry-sweep-grace", "3m"}, io.Discard); cfg.SweepInterval != -time.Second || cfg.SweepGrace != 3*time.Minute {
+		t.Fatalf("flag: %v, %v", cfg.SweepInterval, cfg.SweepGrace)
+	}
+}

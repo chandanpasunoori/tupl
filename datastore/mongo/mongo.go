@@ -86,6 +86,7 @@ type Store struct {
 	compacting  bool
 	background  sync.WaitGroup
 	stopWatch   context.CancelFunc
+	sweepHook   func() // tests: runs between a sweep's read and its transaction
 }
 
 var _ datastore.Datastore = (*Store)(nil)

@@ -70,7 +70,13 @@ type Store struct {
 	compacting  bool
 	background  sync.WaitGroup
 	stmts       sync.Map // query text to *sql.Stmt on Read
+	sweepHook   func()   // tests: runs between a sweep's read and its write
 }
+
+// SetSweepHook makes DeleteExpired run hook after it reads its candidates
+// and before it takes the write lock. It is for tests: a write the hook
+// makes lands exactly where a concurrent one could.
+func (s *Store) SetSweepHook(hook func()) { s.sweepHook = hook }
 
 var _ datastore.Datastore = (*Store)(nil)
 
@@ -696,6 +702,102 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 	}
 	s.committed()
 	return res, nil
+}
+
+// DeleteExpired removes up to limit live relationships expired by before,
+// the earliest first, in one revision. Its candidates come from an indexed
+// read outside the write lock, which stays short; inside it, each one is
+// deleted only if it is still live and still expired, so a Touch that
+// extended it in between is never undone.
+func (s *Store) DeleteExpired(ctx context.Context, before time.Time, limit int) (datastore.SweepResult, error) {
+	if err := datastore.ValidateSweep(limit); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	if err := s.open(ctx); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	b := before.UnixMicro()
+	keys, err := s.expiredKeys(ctx, b, limit)
+	if err != nil {
+		return datastore.SweepResult{}, err
+	}
+	if s.sweepHook != nil {
+		s.sweepHook()
+	}
+	var res datastore.SweepResult
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		head, err := s.headOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		res.Revision = head
+		next := head + 1
+		for _, k := range keys {
+			r, err := tx.ExecContext(ctx, s.cfg.Rebind(`UPDATE relationships SET deleted = ? WHERE key = ? AND deleted = ? AND expires > 0 AND expires <= ?`), int64(next), k, int64(Live), b)
+			if err != nil {
+				return err
+			}
+			n, err := r.RowsAffected()
+			if err != nil {
+				return err
+			}
+			res.Count += int(n)
+		}
+		if res.Count == 0 {
+			return errUnchanged
+		}
+		res.Revision = next
+		return s.commitRevision(ctx, tx, next)
+	})
+	switch {
+	case errors.Is(err, errUnchanged):
+	case err != nil:
+		return datastore.SweepResult{}, err
+	default:
+		s.committed()
+	}
+	if res.Next, err = s.nextExpiration(ctx); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	return res, nil
+}
+
+// expiredKeys reads, through rel_expires, the keys of up to limit live rows
+// expired by b, the earliest first.
+func (s *Store) expiredKeys(ctx context.Context, b int64, limit int) ([]string, error) {
+	tx, err := s.cfg.BeginRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := s.rows(ctx, tx, `SELECT key FROM relationships WHERE deleted = ? AND expires > 0 AND expires <= ? ORDER BY expires, key LIMIT ?`, int64(Live), b, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	return keys, rows.Err()
+}
+
+// nextExpiration returns the earliest expiration of a live row, or zero.
+func (s *Store) nextExpiration(ctx context.Context) (tuple.Expiration, error) {
+	tx, err := s.cfg.BeginRead(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var next sql.NullInt64
+	if err := s.row(ctx, tx, `SELECT MIN(expires) FROM relationships WHERE deleted = ? AND expires > 0`, int64(Live)).Scan(&next); err != nil {
+		return 0, err
+	}
+	return tuple.Expiration(next.Int64), nil
 }
 
 // WriteSchema stores a new schema version.

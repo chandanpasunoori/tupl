@@ -22,6 +22,11 @@ type metrics struct {
 	// mismatchesUnlogged the disagreements left out of the decision log.
 	compared           *prometheus.CounterVec
 	mismatchesUnlogged prometheus.Counter
+	// The expiry sweep: relationships it deleted, how far behind it is,
+	// and when it last finished.
+	swept         prometheus.Counter
+	sweepLag      prometheus.Gauge
+	sweepFinished prometheus.Gauge
 }
 
 func newMetrics(walks *eval.WalkCache) *metrics {
@@ -54,9 +59,19 @@ func newMetrics(walks *eval.WalkCache) *metrics {
 			Name: "tupl_mismatches_unlogged_total",
 			Help: "Disagreements with another system not written to the decision log: over mismatch_log_per_second, or with no decision log set.",
 		}),
+		swept: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "tupl_expired_swept_total", Help: "Expired relationships the expiry sweep deleted from the store.",
+		}),
+		sweepLag: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "tupl_expiry_sweep_lag_seconds",
+			Help: "After the last sweep, how long the oldest relationship it should have deleted has been due: 0 when it kept up.",
+		}),
+		sweepFinished: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "tupl_expiry_sweep_last_success_timestamp_seconds", Help: "When the expiry sweep last finished without an error, in Unix seconds.",
+		}),
 	}
 	m.registry.MustRegister(m.checks, m.checkSeconds, m.cacheRequests, m.datastoreErrors, m.feedResets, m.feedRevision,
-		m.compared, m.mismatchesUnlogged,
+		m.compared, m.mismatchesUnlogged, m.swept, m.sweepLag, m.sweepFinished,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if walks != nil {
 		stat := func(f func(eval.WalkCacheStats) int64) func() float64 {

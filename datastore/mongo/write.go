@@ -269,6 +269,76 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 	return res, nil
 }
 
+// expiredBy matches a live version that expires, by b in microseconds.
+func expiredBy(b int64) bson.D {
+	return bson.D{{Key: "d", Value: int64(live)}, {Key: "x", Value: bson.D{{Key: "$gt", Value: int64(0)}, {Key: "$lte", Value: b}}}}
+}
+
+// DeleteExpired removes up to limit live relationships expired by before,
+// the earliest first, in one revision. Its candidates come from a read of
+// x_live outside the transaction; the transaction deletes each one only if
+// it is still live and still expired, so a Touch that extended it in
+// between is never undone.
+func (s *Store) DeleteExpired(ctx context.Context, before time.Time, limit int) (datastore.SweepResult, error) {
+	if err := datastore.ValidateSweep(limit); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	b := before.UnixMicro()
+	cur, err := s.rels.Find(ctx, expiredBy(b), options.Find().SetSort(bson.D{{Key: "x", Value: 1}, {Key: "_id", Value: 1}}).
+		SetLimit(int64(limit)).SetProjection(bson.D{{Key: "_id", Value: 1}}))
+	if err != nil {
+		return datastore.SweepResult{}, err
+	}
+	var ids []string
+	for cur.Next(ctx) {
+		id, _ := cur.Current.Lookup("_id").StringValueOK()
+		ids = append(ids, id)
+	}
+	if err := errors.Join(cur.Err(), cur.Close(ctx)); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	if s.sweepHook != nil {
+		s.sweepHook()
+	}
+	var res datastore.SweepResult
+	err = s.txn(ctx, func(ctx context.Context, head, next datastore.Revision) error {
+		res = datastore.SweepResult{Revision: head}
+		if len(ids) == 0 {
+			return errUnchanged
+		}
+		q := append(bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: ids}}}}, expiredBy(b)...)
+		u, err := s.rels.UpdateMany(ctx, q, bson.D{{Key: "$set", Value: bson.D{{Key: "d", Value: int64(next)}}}})
+		if err != nil {
+			return err
+		}
+		if res.Count = int(u.ModifiedCount); res.Count == 0 {
+			return errUnchanged
+		}
+		res.Revision = next
+		return s.commitRevision(ctx, next)
+	})
+	switch {
+	case errors.Is(err, errUnchanged):
+	case err != nil:
+		return datastore.SweepResult{}, err
+	default:
+		s.committed()
+	}
+	var d struct {
+		X int64 `bson:"x"`
+	}
+	err = s.rels.FindOne(ctx, bson.D{{Key: "d", Value: int64(live)}, {Key: "x", Value: bson.D{{Key: "$gt", Value: int64(0)}}}},
+		options.FindOne().SetSort(bson.D{{Key: "x", Value: 1}}).SetProjection(bson.D{{Key: "x", Value: 1}})).Decode(&d)
+	switch {
+	case errors.Is(err, mdb.ErrNoDocuments):
+	case err != nil:
+		return datastore.SweepResult{}, err
+	default:
+		res.Next = tuple.Expiration(d.X)
+	}
+	return res, nil
+}
+
 // WriteSchema stores a new schema version.
 func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (datastore.Revision, error) {
 	if err := datastore.ValidateConditions(req.Preconditions); err != nil {

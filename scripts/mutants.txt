@@ -685,3 +685,16 @@ redis delete counts expired relationships @@ datastore/redis/delete.lua @@ ./dat
 redis reads drop the expiration @@ datastore/redis/query.lua @@ ./datastore/redis @@ if v then found[#found + 1] = entry(key, v[3]) end @@ if v then found[#found + 1] = key end
 redis go drops the expiration @@ datastore/redis/redis.go @@ ./datastore/redis @@ X: strconv.FormatInt(int64(u.Rel.Expiration), 10) @@ X: "0"
 redis stream drops expirations @@ datastore/redis/write.lua @@ ./datastore/redis @@ for i, k in ipairs(created) do created[i] = entry(k, newX[k]) end @@ for i, k in ipairs(created) do created[i] = k end
+sweep ignores the grace @@ server/server.go @@ ./server @@ before := now.Add(-s.cfg.ExpirySweepGrace) @@ before := now
+sweep stops after one batch @@ server/server.go @@ ./server @@ if res.Count < sweepBatch { @@ if res.Count < sweepBatch || true {
+sweep never runs @@ server/server.go @@ ./server @@ <TAB>go s.sweep(ctx)<NL> @@ <TAB>_ = s.sweep<NL>
+sweep lag ignores the grace @@ server/server.go @@ ./server @@ lag = before.Sub(res.Next.Time()).Seconds() @@ lag = now.Sub(res.Next.Time()).Seconds()
+memory sweep deletes what hasn't expired @@ datastore/memory/memory.go @@ ./datastore/memory @@ case x.Expired(before): @@ case true:
+sql sweep deletes by key alone @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ WHERE key = ? AND deleted = ? AND expires > 0 AND expires <= ?`), int64(next), k, int64(Live), b) @@ WHERE key = ? AND deleted = ?`), int64(next), k, int64(Live))
+sql sweep reports no next expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ return tuple.Expiration(next.Int64), nil @@ return 0, nil
+mongo sweep deletes by id alone @@ datastore/mongo/write.go @@ ./datastore/mongo @@ q := append(bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: ids}}}}, expiredBy(b)...) @@ q := bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: ids}}}}
+redis sweep trusts the index @@ datastore/redis/sweep.lua @@ ./datastore/redis @@ if live and expired(vs[#vs][3], before) then @@ if true then
+redis sweep reports no next expiration @@ datastore/redis/sweep.lua @@ ./datastore/redis @@ if isLive(vs) then next = vs[#vs][3] end @@ if false then next = vs[#vs][3] end
+sql counts a relationship at its expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ const unexpired = " AND deleted = ? AND (expires = 0 OR expires > ?)" @@ const unexpired = " AND deleted = ? AND (expires = 0 OR expires >= ?)"
+mongo counts a relationship at its expiration @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ {Key: "$lte", Value: now.UnixMicro()} @@ {Key: "$lt", Value: now.UnixMicro()}
+redis counts a relationship at its expiration @@ datastore/redis/common.lua @@ ./datastore/redis @@ local function expired(x, now) return x ~= '0' and tonumber(x) <= now end @@ local function expired(x, now) return x ~= '0' and tonumber(x) < now end

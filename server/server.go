@@ -94,6 +94,17 @@ type Config struct {
 	// its pages, so that later pages only check (eval.WalkCache). Default
 	// 64 MiB; negative turns it off.
 	WalkCacheBytes int64
+	// ExpirySweepInterval is how often the server deletes, from the store,
+	// relationships that expired more than ExpirySweepGrace ago. Reads hide
+	// them from their expiration on, so the sweep only frees storage.
+	// Default one minute; negative turns it off. Every replica may sweep: a
+	// sweep with nothing to delete writes nothing.
+	ExpirySweepInterval time.Duration
+	// ExpirySweepGrace is how long an expired relationship stays stored, so
+	// that a replica whose clock runs fast never deletes one that another,
+	// within the grace of it, still counts. Default 30 seconds; negative
+	// means none.
+	ExpirySweepGrace time.Duration
 	// Playground serves the browser playground at /playground/ on the
 	// public listener: static files only, which call nothing. New fails
 	// with playground.ErrNotBuilt if this tupl was built without it.
@@ -150,6 +161,15 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.WalkCacheBytes == 0 {
 		cfg.WalkCacheBytes = 64 << 20
 	}
+	if cfg.ExpirySweepInterval == 0 {
+		cfg.ExpirySweepInterval = time.Minute
+	}
+	switch {
+	case cfg.ExpirySweepGrace == 0:
+		cfg.ExpirySweepGrace = 30 * time.Second
+	case cfg.ExpirySweepGrace < 0:
+		cfg.ExpirySweepGrace = 0
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -184,7 +204,57 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 
 // Run follows the store's change feed until ctx is done, so minimize_latency
 // reads see other instances' writes quickly.
-func (s *Server) Run(ctx context.Context) { s.feed.run(ctx) }
+func (s *Server) Run(ctx context.Context) {
+	go s.sweep(ctx)
+	s.feed.run(ctx)
+}
+
+// sweepBatch is how many expired relationships one DeleteExpired removes.
+const sweepBatch = 1000
+
+// sweep deletes expired relationships now and then every
+// ExpirySweepInterval, until ctx is done.
+func (s *Server) sweep(ctx context.Context) {
+	if s.cfg.ExpirySweepInterval < 0 {
+		return
+	}
+	t := time.NewTicker(s.cfg.ExpirySweepInterval)
+	defer t.Stop()
+	for {
+		s.sweepAt(ctx, time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// sweepAt deletes, in batches, the relationships that expired more than the
+// grace before now, and records how far behind that leaves the store.
+func (s *Server) sweepAt(ctx context.Context, now time.Time) {
+	before := now.Add(-s.cfg.ExpirySweepGrace)
+	for ctx.Err() == nil {
+		res, err := s.cfg.Datastore.DeleteExpired(ctx, before, sweepBatch)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.metrics.datastoreErrors.Inc()
+				s.log.Error("expiry sweep failed", "error", err)
+			}
+			return
+		}
+		s.metrics.swept.Add(float64(res.Count))
+		lag := 0.0
+		if res.Next.Expired(before) {
+			lag = before.Sub(res.Next.Time()).Seconds()
+		}
+		s.metrics.sweepLag.Set(lag)
+		if res.Count < sweepBatch {
+			s.metrics.sweepFinished.Set(float64(now.Unix()))
+			return
+		}
+	}
+}
 
 // Handler serves the public API.
 func (s *Server) Handler() http.Handler {

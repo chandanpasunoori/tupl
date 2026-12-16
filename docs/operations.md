@@ -45,6 +45,18 @@ A read with the default consistency may lag a write made on another instance by 
 
 Each instance judges [expirations](schema.md#expiring-relationships) by its own clock. So for a moment around an expiration, two instances can answer differently, by as much as their clocks differ. Keep the clocks in step with NTP.
 
+## The expiry sweep
+
+An expired relationship is absent from every read from its expiration on, but stays stored until the sweep deletes it. Every `expiry_sweep_interval` (one minute by default), each instance deletes, in batches of 1,000, the relationships that expired more than `expiry_sweep_grace` ago (30 seconds by default). Every instance can sweep: they don't need to agree on a leader, because a sweep that finds nothing writes nothing.
+
+The grace is there because each instance judges expiration by its own clock. Without it, an instance whose clock runs fast would delete a relationship that the others still count, and cut it short for everyone by its skew. Keep the clocks' skew well under the grace with NTP.
+
+A sweep reads its candidates first, then deletes each one only if it is still live and still expired. A Touch that extends an expiration in the meantime is never undone.
+
+- `tupl_expired_swept_total` counts the relationships deleted.
+- `tupl_expiry_sweep_lag_seconds` is, after the last sweep, how long the oldest relationship it should have deleted has been due. It is 0 while the sweep keeps up.
+- `tupl_expiry_sweep_last_success_timestamp_seconds` is when the last sweep finished without an error.
+
 ## History and tokens
 
 Every store keeps superseded revisions readable for one hour, and `tupl serve` doesn't change that yet. A token older than that is refused with `failed_precondition`, reason `revision_unavailable`. A Watch that starts from it ends with an error. A client holding a token that old drops it and reads again, as one that caches anything must after a Watch error.
@@ -61,6 +73,8 @@ Every store keeps superseded revisions readable for one hour, and `tupl serve` d
 | `histogram_quantile(0.99, sum by (le) (rate(tupl_check_duration_seconds_bucket[5m])))` | check latency, against what you need |
 | `tupl_feed_revision` far behind the other instances | an instance isn't hearing writes |
 | `increase(tupl_compared_checks_total{outcome="tupl_allows"}[10m]) > 0` | in shadow mode, tupl allows something the old system denies |
+| `tupl_expiry_sweep_lag_seconds > 90`, with the defaults: the interval plus the grace | the sweep has fallen behind; expired relationships pile up in storage, though no read counts them |
+| `time() - tupl_expiry_sweep_last_success_timestamp_seconds > 180`, with the defaults: three intervals | the sweep keeps failing; the server log says why |
 
 The check cache's hit rate (`tupl_check_cache_requests_total`) shows whether `cache_size` fits your traffic. The walk cache's (`tupl_walk_cache_requests_total`) does the same for `walk_cache_bytes`: a lookup's later pages should hit.
 

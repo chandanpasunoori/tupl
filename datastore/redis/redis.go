@@ -53,6 +53,8 @@ var (
 	compactLua string
 	//go:embed init.lua
 	initLua string
+	//go:embed sweep.lua
+	sweepLua string
 )
 
 func script(body string) *goredis.Script { return goredis.NewScript(common + "\n" + body) }
@@ -66,6 +68,7 @@ var (
 	changesScript    = script(changesLua)
 	compactScript    = script(compactLua)
 	initScript       = script(initLua)
+	sweepScript      = script(sweepLua)
 )
 
 // Option configures a Store.
@@ -569,6 +572,35 @@ func (s *Store) Watch(ctx context.Context, after datastore.Revision) iter.Seq2[d
 			}
 		}
 	}
+}
+
+// DeleteExpired removes up to limit live relationships expired by before,
+// the earliest first, in one revision: one script, so nothing can write
+// between choosing and deleting. The x index only suggests candidates; each
+// one's own version decides.
+func (s *Store) DeleteExpired(ctx context.Context, before time.Time, limit int) (datastore.SweepResult, error) {
+	if err := datastore.ValidateSweep(limit); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	if err := s.open(ctx); err != nil {
+		return datastore.SweepResult{}, err
+	}
+	res, err := sweepScript.Run(ctx, s.client, s.keys, micros(before), limit, s.testNow()).StringSlice()
+	if err != nil {
+		return datastore.SweepResult{}, err
+	}
+	if len(res) != 3 {
+		return datastore.SweepResult{}, fmt.Errorf("redis: unexpected sweep reply %v", res)
+	}
+	count, err1 := strconv.Atoi(res[1])
+	next, err2 := strconv.ParseInt(res[2], 10, 64)
+	if err := errors.Join(err1, err2); err != nil {
+		return datastore.SweepResult{}, fmt.Errorf("redis: unexpected sweep reply %v: %w", res, err)
+	}
+	if count > 0 {
+		s.committed()
+	}
+	return datastore.SweepResult{Revision: revisionOf(res[0]), Count: count, Next: tuple.Expiration(next)}, nil
 }
 
 // micros writes t as the scripts take it: microseconds, as a string.

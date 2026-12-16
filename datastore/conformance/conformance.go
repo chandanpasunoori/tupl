@@ -29,6 +29,10 @@ type Backend struct {
 	// or server instance would open it. Tests that need it are skipped when it
 	// is nil.
 	Reopen func(t testing.TB, ds datastore.Datastore) datastore.Datastore
+	// SweepHook installs hook on ds, to run between DeleteExpired's read of
+	// its candidates and its write. A backend that chooses and deletes in
+	// one atomic step leaves it nil, and the test that needs it is skipped.
+	SweepHook func(ds datastore.Datastore, hook func())
 }
 
 // Run runs the suite.
@@ -68,6 +72,7 @@ func Run(t *testing.T, b Backend) {
 		{"SharedWatch", testSharedWatch},
 		{"Durable", testDurable},
 		{"Expiration", testExpiration},
+		{"Sweep", testSweep},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, b) })
