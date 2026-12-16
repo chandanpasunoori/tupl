@@ -16,7 +16,35 @@
 
 ## Results
 
-Measured 2026-12-16 at commit 832a471, on an Apple M1 Max with 10 CPUs and 32 GB, darwin/arm64, go1.27.4. The datastores are local: PostgreSQL 18 on a Unix socket, MongoDB as a single-node replica set, and Redis with every write fsynced (appendfsync always), all on the same machine. Other desktop applications were running.
+Measured 2026-12-16 at commit be321b8, on an Apple M1 Max with 10 CPUs and 32 GB, darwin/arm64, go1.27.4. The datastores are local: PostgreSQL 18 on a Unix socket, MongoDB as a single-node replica set, and Redis with every write fsynced (appendfsync always), all on the same machine. Other desktop applications were running.
+
+| Datastore | Load | Check, cold p50 / p99 | Check, cached p50 / p99 | Lookup p50 / p99 | First page p50 / p99 | Walk p50 / p99 |
+| :-- | --: | --: | --: | --: | --: | --: |
+| memory | 694 ms | 0.22 ms / 0.46 ms | 0.07 ms / 0.12 ms | 75.6 ms / 501 ms | 19.8 ms / 62.8 ms | 5.5 ms / 38.9 ms |
+| sqlite | 11.0 s | 1.5 ms / 3.2 ms | 0.07 ms / 0.15 ms | 383 ms / 2174 ms | 104 ms / 352 ms | 40.1 ms / 276 ms |
+| postgres | 30.1 s | 3.3 ms / 6.6 ms | 0.08 ms / 0.20 ms | 596 ms / 2384 ms | 153 ms / 361 ms | 39.3 ms / 244 ms |
+| mongo | 27.9 s | 12.7 ms / 25.6 ms | 0.07 ms / 0.12 ms | 463 ms / 2698 ms | 216 ms / 1024 ms | 160 ms / 979 ms |
+| redis | 4897 ms | 5.3 ms / 10.7 ms | 0.07 ms / 0.11 ms | 860 ms / 5045 ms | 215 ms / 618 ms | 79.6 ms / 417 ms |
+
+A lookup returned 8,561 documents on average, in 9 pages.
+
+The server's walk cache over the 20 lookups, and the slowest lookup taken apart: its first page walks and checks, and its later pages find the walk in the cache and only check.
+
+| Datastore | Walk cache hits / misses / evictions | Slowest lookup | Pages | First page | Later pages | Its walk |
+| :-- | --: | --: | --: | --: | --: | --: |
+| memory | 160 / 20 / 0 | 501 ms | 25 | 44.8 ms | 456 ms | 22.2 ms |
+| sqlite | 160 / 20 / 0 | 2174 ms | 25 | 352 ms | 1823 ms | 276 ms |
+| postgres | 160 / 20 / 0 | 2384 ms | 25 | 361 ms | 2024 ms | 244 ms |
+| mongo | 160 / 20 / 0 | 2698 ms | 25 | 1024 ms | 1673 ms | 979 ms |
+| redis | 160 / 20 / 0 | 5045 ms | 25 | 618 ms | 4427 ms | 417 ms |
+
+**Compare**, the schema against one that no longer subtracts banned users, in memory with 10 workers: **4 min 28 s** for 6,002 subjects, at this commit with one later change (an empty read cache passes a batched read straight to the store). Each side allows about 59.9 million accesses; 235 differ, in 9 groups. The Go runtime's peak memory was 2.7 GB. Run back to back on the same day, 832a471's code took 4 min 25 s, and be321b8's as committed 4 min 38 s: its read cache, even empty, cost each batched read in memory three allocations, which the later change removes. (The full run above measured 4 min 44 s.)
+
+A lookup is now one walk and, page by page, a prefetch of the page's candidates' reads, a hop at a time, and their checks. On the slowest user's later pages, a page takes about 19 ms in memory, 76 ms on SQLite, 84 ms on PostgreSQL, 70 ms on MongoDB and 184 ms on Redis, against 17 ms, 150 ms, 0.4 s, 1.7 s and 0.7 s before. Memory doesn't prefetch: it has no round trips to save. Redis is now the slowest; there a hop is one pipeline, but of one script call per filter, which the server runs one after another. On MongoDB the walk is now half of a first page.
+
+### Before page batching
+
+Measured 2026-12-16 at commit 832a471, on the same machine, before a lookup read its candidates' relationships a hop at a time (commit be321b8). Each check read what it needed as it went.
 
 | Datastore | Load | Check, cold p50 / p99 | Check, cached p50 / p99 | Lookup p50 / p99 | First page p50 / p99 | Walk p50 / p99 |
 | :-- | --: | --: | --: | --: | --: | --: |
@@ -26,10 +54,6 @@ Measured 2026-12-16 at commit 832a471, on an Apple M1 Max with 10 CPUs and 32 GB
 | mongo | 24.7 s | 12.4 ms / 25.2 ms | 0.07 ms / 0.11 ms | 6324 ms / 43.5 s | 1339 ms / 2239 ms | 123 ms / 851 ms |
 | redis | 3990 ms | 5.2 ms / 11.0 ms | 0.07 ms / 0.12 ms | 2710 ms / 17.9 s | 577 ms / 937 ms | 62.9 ms / 456 ms |
 
-A lookup returned 8,561 documents on average, in 9 pages.
-
-The server's walk cache over the 20 lookups, and the slowest lookup taken apart: its first page walks and checks, and its later pages find the walk in the cache and only check.
-
 | Datastore | Walk cache hits / misses / evictions | Slowest lookup | Pages | First page | Later pages | Its walk |
 | :-- | --: | --: | --: | --: | --: | --: |
 | memory | 160 / 20 / 0 | 441 ms | 25 | 41.6 ms | 399 ms | 20.9 ms |
@@ -38,13 +62,11 @@ The server's walk cache over the 20 lookups, and the slowest lookup taken apart:
 | mongo | 160 / 20 / 0 | 43.5 s | 25 | 2239 ms | 41.3 s | 473 ms |
 | redis | 160 / 20 / 0 | 17.9 s | 25 | 936 ms | 16.9 s | 216 ms |
 
-**Compare**, the schema against one that no longer subtracts banned users, in memory with 10 workers: **4 min 8 s** for 6,002 subjects. Each side allows about 59.9 million accesses; 235 differ, in 9 groups. The Go runtime's peak memory was 2.8 GB. It measured 3 min 37 s and 2.2 GB at db6876b, but that is the machine, not the change: run back to back on the same day, db6876b's code took 4 min 25 s and this commit's 4 min 10 s, both at 2.7 GB.
-
-What's left of a lookup is one walk, and checking the candidates page by page. On the slowest user's later pages, a page of checks takes about 17 ms in memory, 150 ms on SQLite, 0.4 s on PostgreSQL, 0.7 s on Redis and 1.7 s on MongoDB. Reading a page's candidates in batches is the next step.
+The median lookup fell from 1508 ms to 596 ms on PostgreSQL, from 6324 ms to 463 ms on MongoDB and from 2710 ms to 860 ms on Redis, and the slowest from 9.6 s to 2.4 s, 43.5 s to 2.7 s and 17.9 s to 5.0 s. SQLite gained less, from 584 ms to 383 ms, since its round trips are in process. Checks and walks are unchanged by it.
 
 ### Before batched reads
 
-Measured 2026-12-15 at commit db6876b, on the same machine, before a check read each relation's subject, wildcard and subject sets in one round trip (commit 832a471). Counted in memory over 2,000 random checks of this dataset, that takes an allowed check from 76 round trips to 49, and a denied one from 117 to 72.
+Measured 2026-12-15 at commit db6876b, on the same machine, before a check read each relation's subject, wildcard and subject sets in one round trip (commit 832a471, in the table above this one). Counted in memory over 2,000 random checks of this dataset, that takes an allowed check from 76 round trips to 49, and a denied one from 117 to 72.
 
 | Datastore | Load | Check, cold p50 / p99 | Check, cached p50 / p99 | Lookup p50 / p99 | First page p50 / p99 | Walk p50 / p99 |
 | :-- | --: | --: | --: | --: | --: | --: |
@@ -74,6 +96,6 @@ Both runs measure the same 20 users. Each of the slowest user's 25 pages used to
 
 ## Reading them
 
-- A cached check costs the same on every datastore, about 0.1 ms, because the store isn't asked. A cold check costs what the store's round trips cost: from 0.2 ms in memory to 12 ms on MongoDB. A check reads each relation it visits in one round trip, about 49 for an allowed check and 72 for a denied one here, so on MongoDB each costs about 0.2 ms.
-- Lookups grow with what a user can see, not with the number of documents. The slowest of the 20 users here sees between 24,000 and 25,000 documents, which is 25 pages. The first page walks; the server keeps the walk, by revision, and later pages only check (see the server docs). On a store a check reaches over the network, checking candidates one at a time is most of a lookup.
+- A cached check costs the same on every datastore, about 0.1 ms, because the store isn't asked. A cold check costs what the store's round trips cost: from 0.2 ms in memory to 13 ms on MongoDB. A check reads each relation it visits in one round trip, about 49 for an allowed check and 72 for a denied one here, so on MongoDB each costs about 0.2 ms.
+- Lookups grow with what a user can see, not with the number of documents. The slowest of the 20 users here sees between 24,000 and 25,000 documents, which is 25 pages. The first page walks; the server keeps the walk, by revision, and later pages only check (see the server docs). A page's checks read what they need from a prefetch, a round trip or a few per hop rather than dozens per check, so on these stores the slowest lookup now takes 4 to 10 times as long as in memory, where it took 9 to 99 times.
 - Compare's time grows with the accesses it checks, about 120 million here, at roughly 14 µs of CPU each. Its answers are Check's own.

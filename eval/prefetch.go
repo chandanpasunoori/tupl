@@ -48,6 +48,9 @@ func (c *readCache) Query(ctx context.Context, f datastore.Filter, p datastore.P
 // QueryEach answers the filters it holds and reads the others from the
 // store together.
 func (c *readCache) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
+	if len(c.rows) == 0 {
+		return datastore.QueryEach(ctx, c.r, fs)
+	}
 	out := make([][]tuple.Relationship, len(fs))
 	var miss []int
 	var missed []datastore.Filter
