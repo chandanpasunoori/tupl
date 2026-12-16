@@ -70,8 +70,8 @@ func (s *Store) schemaAt(ctx context.Context, rev datastore.Revision) (datastore
 	return datastore.Revision(d.Rev), err
 }
 
-func (s *Store) anyLive(ctx context.Context, f datastore.Filter) (bool, error) {
-	q := append(match(f), bson.E{Key: "d", Value: int64(live)})
+func (s *Store) anyLive(ctx context.Context, f datastore.Filter, now time.Time) (bool, error) {
+	q := append(match(f), bson.E{Key: "d", Value: int64(live)}, unexpired(now))
 	err := s.rels.FindOne(ctx, q, options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
 	if errors.Is(err, mdb.ErrNoDocuments) {
 		return false, nil
@@ -79,9 +79,9 @@ func (s *Store) anyLive(ctx context.Context, f datastore.Filter) (bool, error) {
 	return err == nil, err
 }
 
-func (s *Store) checkConditions(ctx context.Context, list []datastore.Precondition, post bool) error {
+func (s *Store) checkConditions(ctx context.Context, list []datastore.Precondition, post bool, now time.Time) error {
 	for i, c := range list {
-		matched, err := s.anyLive(ctx, c.Filter)
+		matched, err := s.anyLive(ctx, c.Filter, now)
 		if err != nil {
 			return err
 		}
@@ -92,16 +92,19 @@ func (s *Store) checkConditions(ctx context.Context, list []datastore.Preconditi
 	return nil
 }
 
-func (s *Store) liveVersion(ctx context.Context, key string) (string, bool, error) {
+// liveVersion returns the id and expiration of key's live version, expired
+// or not.
+func (s *Store) liveVersion(ctx context.Context, key string) (string, tuple.Expiration, bool, error) {
 	var d struct {
 		ID string `bson:"_id"`
+		X  int64  `bson:"x,omitempty"`
 	}
 	err := s.rels.FindOne(ctx, bson.D{{Key: "_id", Value: keyRange(key)}, {Key: "d", Value: int64(live)}},
-		options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Decode(&d)
+		options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}, {Key: "x", Value: 1}})).Decode(&d)
 	if errors.Is(err, mdb.ErrNoDocuments) {
-		return "", false, nil
+		return "", 0, false, nil
 	}
-	return d.ID, err == nil, err
+	return d.ID, tuple.Expiration(d.X), err == nil, err
 }
 
 func (s *Store) markDeleted(ctx context.Context, ids []string, rev datastore.Revision) error {
@@ -132,9 +135,6 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 	if err := datastore.ValidateWrite(req); err != nil {
 		return 0, err
 	}
-	if err := datastore.NoExpirations(req, "mongo"); err != nil {
-		return 0, err
-	}
 	var rev datastore.Revision
 	err := s.txn(ctx, func(ctx context.Context, head, next datastore.Revision) error {
 		rev = head
@@ -147,26 +147,36 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 				return fmt.Errorf("%w: write expects the schema of revision %d, current is %d", datastore.ErrSchemaChanged, req.IfSchema, cur)
 			}
 		}
-		if err := s.checkConditions(ctx, req.Preconditions, false); err != nil {
+		now := req.At()
+		if err := s.checkConditions(ctx, req.Preconditions, false, now); err != nil {
 			return err
 		}
 		var inserts []any
 		var deletes []string
 		for _, u := range req.Updates {
 			k := u.Rel.String()
-			id, exists, err := s.liveVersion(ctx, k)
+			id, exp, stored, err := s.liveVersion(ctx, k)
 			if err != nil {
 				return err
 			}
+			// An expired version still stored is absent: Create and Touch
+			// replace it, and Delete removes it.
+			exists := stored && !exp.Expired(now)
 			switch {
 			case u.Op == datastore.Create && exists:
 				return fmt.Errorf("%w: %s", datastore.ErrAlreadyExists, k)
-			case u.Op != datastore.Delete && !exists:
+			case u.Op == datastore.Delete:
+				if stored {
+					deletes = append(deletes, id)
+				}
+			case exists && exp == u.Rel.Expiration:
+			default:
+				if stored {
+					deletes = append(deletes, id)
+				}
 				r := u.Rel
 				inserts = append(inserts, relDoc{ID: versionID(k, next), RT: r.Resource.Type, RI: r.Resource.ID, RL: r.Relation,
-					ST: r.Subject.Type, SI: r.Subject.ID, SR: r.Subject.Relation, C: int64(next), D: live})
-			case u.Op == datastore.Delete && exists:
-				deletes = append(deletes, id)
+					ST: r.Subject.Type, SI: r.Subject.ID, SR: r.Subject.Relation, C: int64(next), D: live, X: int64(r.Expiration)})
 			}
 		}
 		if len(inserts) > 0 {
@@ -177,7 +187,7 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 		if err := s.markDeleted(ctx, deletes, next); err != nil {
 			return err
 		}
-		if err := s.checkConditions(ctx, req.Postconditions, true); err != nil {
+		if err := s.checkConditions(ctx, req.Postconditions, true, now); err != nil {
 			return err
 		}
 		if len(inserts) == 0 && len(deletes) == 0 {
@@ -213,10 +223,11 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 	var res datastore.DeleteResult
 	err := s.txn(ctx, func(ctx context.Context, head, next datastore.Revision) error {
 		res = datastore.DeleteResult{Revision: head}
-		if err := s.checkConditions(ctx, req.Preconditions, false); err != nil {
+		now := req.At()
+		if err := s.checkConditions(ctx, req.Preconditions, false, now); err != nil {
 			return err
 		}
-		cur, err := s.rels.Find(ctx, append(match(req.Filter), bson.E{Key: "d", Value: int64(live)}),
+		cur, err := s.rels.Find(ctx, append(match(req.Filter), bson.E{Key: "d", Value: int64(live)}, unexpired(now)),
 			options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetProjection(bson.D{{Key: "_id", Value: 1}}))
 		if err != nil {
 			return err
@@ -239,7 +250,7 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 		if err := s.markDeleted(ctx, ids, next); err != nil {
 			return err
 		}
-		if err := s.checkConditions(ctx, req.Postconditions, true); err != nil {
+		if err := s.checkConditions(ctx, req.Postconditions, true, now); err != nil {
 			return err
 		}
 		if req.DryRun || len(ids) == 0 {
@@ -272,7 +283,7 @@ func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (dat
 		if cur != req.IfSchema {
 			return fmt.Errorf("%w: schema write expects revision %d, current is %d", datastore.ErrSchemaChanged, req.IfSchema, cur)
 		}
-		if err := s.checkConditions(ctx, req.Preconditions, false); err != nil {
+		if err := s.checkConditions(ctx, req.Preconditions, false, time.Now()); err != nil {
 			return err
 		}
 		if _, err := s.schemas.InsertOne(ctx, bson.D{{Key: "_id", Value: int64(next)}, {Key: "text", Value: req.Text}}); err != nil {

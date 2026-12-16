@@ -101,13 +101,22 @@ type relDoc struct {
 	SR string `bson:"sr"`
 	C  int64  `bson:"c"`
 	D  int64  `bson:"d"`
+	// X is the expiration in microseconds, absent for none.
+	X int64 `bson:"x,omitempty"`
 }
 
 func (d relDoc) rel() tuple.Relationship {
 	return tuple.Relationship{
 		Resource: tuple.Object{Type: d.RT, ID: d.RI}, Relation: d.RL,
-		Subject: tuple.Subject{Type: d.ST, ID: d.SI, Relation: d.SR},
+		Subject:    tuple.Subject{Type: d.ST, ID: d.SI, Relation: d.SR},
+		Expiration: tuple.Expiration(d.X),
 	}
+}
+
+// unexpired matches a version that hasn't expired at now: one without an
+// expiration, or with one after now. $not also matches a missing field.
+func unexpired(now time.Time) bson.E {
+	return bson.E{Key: "x", Value: bson.D{{Key: "$not", Value: bson.D{{Key: "$lte", Value: now.UnixMicro()}}}}}
 }
 
 func (d relDoc) key() string {
@@ -173,6 +182,9 @@ func (s *Store) setup(ctx context.Context) error {
 		idx("st", "si", "rt", "d"),
 		idx("c"),
 		idx("d"),
+		// The live versions that expire, by expiration, for the sweep.
+		{Keys: bson.D{{Key: "x", Value: 1}}, Options: options.Index().SetName("x_live").
+			SetPartialFilterExpression(bson.D{{Key: "x", Value: bson.D{{Key: "$gt", Value: 0}}}, {Key: "d", Value: int64(live)}})},
 	}); err != nil {
 		return fmt.Errorf("mongo: create indexes: %w", err)
 	}

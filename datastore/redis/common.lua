@@ -1,8 +1,11 @@
 -- Shared by every script. KEYS[1] is the store's prefix, such as "{tupl}:";
 -- the hash tag keeps every key of a store on one node.
 --
--- v:<key>                 the versions of a relationship: "created,deleted;..."
---                         where deleted 0 means live
+-- v:<key>                 the versions of a relationship:
+--                         "created,deleted[,expires];..." where deleted 0
+--                         means live, and expires, in microseconds, is left
+--                         out for none
+-- x                       live keys that expire, by expiration (zset)
 -- f:<type>:<id>#<rel>     relationship keys of one resource relation  (zset, lex)
 -- r:<type>:<id>           relationship keys of one subject           (zset, lex)
 -- t:<type>                relationship keys of one resource type     (zset, lex)
@@ -19,8 +22,11 @@ local function versions(key)
   local s = redis.call('GET', P .. 'v:' .. key)
   local out = {}
   if not s then return out end
-  for c, d in string.gmatch(s, '(%d+),(%d+)') do
-    out[#out + 1] = {tonumber(c), tonumber(d)}
+  -- The expiration stays a string: Lua and cjson print numbers with 14
+  -- significant digits, fewer than a microsecond time has.
+  for c, d, x in string.gmatch(s, '(%d+),(%d+),?(%d*)') do
+    if x == '' then x = '0' end
+    out[#out + 1] = {tonumber(c), tonumber(d), x}
   end
   return out
 end
@@ -31,15 +37,33 @@ local function setVersions(key, vs)
     return
   end
   local parts = {}
-  for i, v in ipairs(vs) do parts[i] = string.format('%d,%d', v[1], v[2]) end
+  for i, v in ipairs(vs) do
+    parts[i] = string.format('%d,%d', v[1], v[2])
+    if v[3] and v[3] ~= '0' then parts[i] = parts[i] .. ',' .. v[3] end
+  end
   redis.call('SET', P .. 'v:' .. key, table.concat(parts, ';'))
 end
 
-local function visible(vs, r)
+-- visibleAt returns the version visible at revision r, or nil.
+local function visibleAt(vs, r)
   for _, v in ipairs(vs) do
-    if v[1] <= r and (v[2] == 0 or r < v[2]) then return true end
+    if v[1] <= r and (v[2] == 0 or r < v[2]) then return v end
   end
-  return false
+  return nil
+end
+
+local function visible(vs, r) return visibleAt(vs, r) ~= nil end
+
+-- expired reports whether expiration x, a string of microseconds or '0' for
+-- none, has passed at now, a number of microseconds. Numbers this size are
+-- exact in a double.
+local function expired(x, now) return x ~= '0' and tonumber(x) <= now end
+
+-- entry is a key as the scripts return it: with its expiration after a tab
+-- when it has one.
+local function entry(k, x)
+  if x and x ~= '0' then return k .. '\t' .. x end
+  return k
 end
 
 local function isLive(vs)
@@ -146,12 +170,14 @@ local function exactKey(f)
   return nil
 end
 
--- anyLive reports whether a live relationship matches f, after the overlay
--- ov = {created = {keys}, deleted = {key = true}} when it is given.
-local function anyLive(f, ov)
+-- anyLive reports whether a live relationship, unexpired at now, matches f,
+-- after the overlay ov = {created = {keys}, deleted = {key = true}} when it
+-- is given.
+local function anyLive(f, ov, now)
   local function live(k)
     if ov and ov.deleted[k] then return false end
-    return isLive(versions(k)) and matches(f, k)
+    local vs = versions(k)
+    return isLive(vs) and not expired(vs[#vs][3], now) and matches(f, k)
   end
   local found = false
   local k = exactKey(f)
@@ -219,9 +245,9 @@ local function commit(rev, created, deleted, schema, testNow)
   redis.call('XADD', P .. 'changes', string.format('%d-1', rev), unpack(fields))
 end
 
-local function checkConditions(list, post, ov)
+local function checkConditions(list, post, ov, now)
   for i, c in ipairs(list or {}) do
-    if anyLive(c.f, ov) ~= (c.m == 1) then
+    if anyLive(c.f, ov, now) ~= (c.m == 1) then
       return {'condition', tostring(i - 1), post}
     end
   end

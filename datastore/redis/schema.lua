@@ -3,7 +3,7 @@ local req = cjson.decode(ARGV[1])
 local h = head()
 local cur = schemaAt(h)
 if cur ~= req.ifs then return {'schema', tostring(cur)} end
-local failed = checkConditions(req.pre, '0', nil)
+local failed = checkConditions(req.pre, '0', nil, tonumber(req.now))
 if failed then return failed end
 local rev = h + 1
 redis.call('ZADD', P .. 'schemas', rev, rev)

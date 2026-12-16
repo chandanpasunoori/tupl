@@ -29,9 +29,6 @@ type Backend struct {
 	// or server instance would open it. Tests that need it are skipped when it
 	// is nil.
 	Reopen func(t testing.TB, ds datastore.Datastore) datastore.Datastore
-	// NoExpiration skips the expiration tests, for a backend that doesn't
-	// store expirations yet and refuses them.
-	NoExpiration bool
 }
 
 // Run runs the suite.

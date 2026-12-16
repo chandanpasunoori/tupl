@@ -38,9 +38,6 @@ func full(t *testing.T, r datastore.Reader, f datastore.Filter) []string {
 }
 
 func testExpiration(t *testing.T, b Backend) {
-	if b.NoExpiration {
-		t.Skip("the backend doesn't store expirations yet")
-	}
 	base := time.Now().UTC().Truncate(time.Second)
 	e1 := base.Add(time.Hour + 123456*time.Microsecond)
 	e2 := base.Add(2 * time.Hour)

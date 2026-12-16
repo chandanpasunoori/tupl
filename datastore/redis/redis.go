@@ -276,24 +276,25 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 	if err := datastore.ValidateWrite(req); err != nil {
 		return 0, err
 	}
-	if err := datastore.NoExpirations(req, "redis"); err != nil {
-		return 0, err
-	}
 	if err := s.open(ctx); err != nil {
 		return 0, err
 	}
+	// Expirations and now go as strings of microseconds: cjson would print
+	// a number this long with fewer digits.
 	type update struct {
 		Op int    `json:"op"`
 		K  string `json:"k"`
+		X  string `json:"x"`
 	}
 	body := struct {
 		IfSchema uint64          `json:"ifs"`
 		Pre      []conditionJSON `json:"pre"`
 		Post     []conditionJSON `json:"post"`
+		Now      string          `json:"now"`
 		Updates  []update        `json:"ups"`
-	}{IfSchema: uint64(req.IfSchema), Pre: conditions(req.Preconditions), Post: conditions(req.Postconditions), Updates: []update{}}
+	}{IfSchema: uint64(req.IfSchema), Pre: conditions(req.Preconditions), Post: conditions(req.Postconditions), Now: micros(req.At()), Updates: []update{}}
 	for _, u := range req.Updates {
-		body.Updates = append(body.Updates, update{Op: int(u.Op), K: u.Rel.String()})
+		body.Updates = append(body.Updates, update{Op: int(u.Op), K: u.Rel.String(), X: strconv.FormatInt(int64(u.Rel.Expiration), 10)})
 	}
 	res, err := writeScript.Run(ctx, s.client, s.keys, jsonString(body), s.testNow()).Result()
 	if err != nil {
@@ -331,7 +332,8 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 		Dry     bool            `json:"dry"`
 		Pre     []conditionJSON `json:"pre"`
 		Post    []conditionJSON `json:"post"`
-	}{toJSON(req.Filter), req.Limit, req.AllowPartial, req.DryRun, conditions(req.Preconditions), conditions(req.Postconditions)}
+		Now     string          `json:"now"`
+	}{toJSON(req.Filter), req.Limit, req.AllowPartial, req.DryRun, conditions(req.Preconditions), conditions(req.Postconditions), micros(req.At())}
 	res, err := deleteScript.Run(ctx, s.client, s.keys, jsonString(body), s.testNow(), MaxDelete).Result()
 	if err != nil {
 		return datastore.DeleteResult{}, err
@@ -360,7 +362,8 @@ func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (dat
 		Text     string          `json:"text"`
 		IfSchema uint64          `json:"ifs"`
 		Pre      []conditionJSON `json:"pre"`
-	}{req.Text, uint64(req.IfSchema), conditions(req.Preconditions)}
+		Now      string          `json:"now"`
+	}{req.Text, uint64(req.IfSchema), conditions(req.Preconditions), micros(time.Now())}
 	res, err := schemaScript.Run(ctx, s.client, s.keys, jsonString(body), s.testNow()).Result()
 	if err != nil {
 		return 0, err
@@ -435,7 +438,7 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 			}
 			ended := res[2].(string) == "1"
 			for _, v := range res[4:] {
-				rel, err := tuple.Parse(v.(string))
+				rel, err := relOf(v.(string))
 				if err != nil {
 					fail(err)
 					return
@@ -568,6 +571,25 @@ func (s *Store) Watch(ctx context.Context, after datastore.Revision) iter.Seq2[d
 	}
 }
 
+// micros writes t as the scripts take it: microseconds, as a string.
+func micros(t time.Time) string { return strconv.FormatInt(t.UnixMicro(), 10) }
+
+// relOf parses a key as the scripts return it: with its expiration in
+// microseconds after a tab when it has one.
+func relOf(s string) (tuple.Relationship, error) {
+	k, x, ok := strings.Cut(s, "\t")
+	r, err := tuple.Parse(k)
+	if err != nil || !ok {
+		return r, err
+	}
+	n, err := strconv.ParseInt(x, 10, 64)
+	if err != nil || n <= 0 {
+		return tuple.Relationship{}, fmt.Errorf("redis: bad expiration %q on %s", x, k)
+	}
+	r.Expiration = tuple.Expiration(n)
+	return r, nil
+}
+
 // changeOf decodes a stream entry: [id, [field, value, ...]].
 func changeOf(e any) (datastore.Change, error) {
 	pair, ok := e.([]any)
@@ -590,7 +612,7 @@ func changeOf(e any) (datastore.Change, error) {
 				continue
 			}
 			for k := range strings.SplitSeq(value, "\n") {
-				r, err := tuple.Parse(k)
+				r, err := relOf(k)
 				if err != nil {
 					return datastore.Change{}, err
 				}

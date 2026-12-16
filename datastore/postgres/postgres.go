@@ -75,10 +75,13 @@ CREATE TABLE IF NOT EXISTS relationships (
 	subj_type TEXT   NOT NULL,
 	subj_id   TEXT   NOT NULL,
 	subj_rel  TEXT   NOT NULL,
+	expires   BIGINT NOT NULL DEFAULT 0,
 	created   BIGINT NOT NULL,
 	deleted   BIGINT NOT NULL,
 	PRIMARY KEY (key, created)
 );
+-- A store made before expirations has no expires column.
+ALTER TABLE relationships ADD COLUMN IF NOT EXISTS expires BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS rel_forward ON relationships (res_type, res_id, relation, subj_type, subj_rel, subj_id, deleted);
 CREATE INDEX IF NOT EXISTS rel_reverse ON relationships (subj_type, subj_id, res_type, deleted);
 CREATE INDEX IF NOT EXISTS rel_created ON relationships (created);
@@ -182,7 +185,7 @@ func createTables(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7461001)`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, tables); err != nil {
+	if _, err := tx.ExecContext(ctx, tables+sqlstore.ExpiresIndex); err != nil {
 		return fmt.Errorf("postgres: create tables: %w", err)
 	}
 	return tx.Commit()

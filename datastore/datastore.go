@@ -393,17 +393,6 @@ func ValidateWrite(req WriteRequest) error {
 	return ValidateConditions(req.Preconditions, req.Postconditions)
 }
 
-// NoExpirations refuses a write that sets an expiration, for a backend that
-// doesn't store them yet, so that none is dropped without a word.
-func NoExpirations(req WriteRequest, backend string) error {
-	for _, u := range req.Updates {
-		if u.Op != Delete && u.Rel.Expiration != 0 {
-			return invalid("%s: the %s datastore doesn't store expirations yet", u.Rel.Full(), backend)
-		}
-	}
-	return nil
-}
-
 // ValidateConditions checks condition filters.
 func ValidateConditions(lists ...[]Precondition) error {
 	for _, list := range lists {

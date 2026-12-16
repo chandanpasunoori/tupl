@@ -61,7 +61,16 @@ None of them runs as a system service. `make check` and `make test-all` start th
 
 ## Expirations
 
-The memory store keeps each version's expiration, and its writes, conditions and deletes treat an expired relationship as absent. SQLite, PostgreSQL, MongoDB and Redis refuse a relationship with an expiration for now, rather than drop it.
+Every backend keeps each version's expiration, in microseconds, and the conformance suite checks the same behaviour on all of them: an expired relationship is absent to Create, Touch, the conditions and delete-by-filter, Touch with a different expiration writes a new version, and a time with microseconds comes back exact.
+
+| Backend | Where the expiration lives | Index of the live ones that expire |
+| :-- | :-- | :-- |
+| memory | on each version | none; the sweep scans |
+| SQLite, PostgreSQL | an `expires` column, 0 for none; a store made before expirations gets it when opened | `rel_expires`, partial: `expires > 0` on live rows |
+| MongoDB | an `x` field, absent for none | `x_live`, partial: `x > 0` on live versions |
+| Redis | a third field of each version in `v:<key>` | the `x` sorted set, by expiration |
+
+Redis scripts keep expirations as strings, since Lua and cjson print numbers with 14 significant digits, fewer than a microsecond time has.
 
 ## Durability
 

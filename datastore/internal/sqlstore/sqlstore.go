@@ -253,12 +253,16 @@ func Where(f datastore.Filter) (string, []any) {
 	return strings.Join(conds, " AND "), args
 }
 
-const relColumns = "res_type, res_id, relation, subj_type, subj_id, subj_rel"
+const relColumns = "res_type, res_id, relation, subj_type, subj_id, subj_rel, expires"
+
+// ExpiresIndex indexes the live rows that expire, by expiration, for the
+// sweep. Backends create it after making sure the column exists.
+const ExpiresIndex = `CREATE INDEX IF NOT EXISTS rel_expires ON relationships (expires) WHERE expires > 0 AND deleted = 9223372036854775807`
 
 // scanRel scans the relationship columns followed by extra ones.
 func scanRel(rows *sql.Rows, extra ...any) (tuple.Relationship, error) {
 	var r tuple.Relationship
-	dst := slices.Concat([]any{&r.Resource.Type, &r.Resource.ID, &r.Relation, &r.Subject.Type, &r.Subject.ID, &r.Subject.Relation}, extra)
+	dst := slices.Concat([]any{&r.Resource.Type, &r.Resource.ID, &r.Relation, &r.Subject.Type, &r.Subject.ID, &r.Subject.Relation, (*int64)(&r.Expiration)}, extra)
 	err := rows.Scan(dst...)
 	return r, err
 }
@@ -281,7 +285,7 @@ func QuerySQL(f datastore.Filter, rev datastore.Revision, after string, limit in
 	}
 	inner += " ORDER BY key LIMIT ?"
 	args = append(args, limit)
-	return "SELECT h.rev, h.oldest, r.key, r.res_type, r.res_id, r.relation, r.subj_type, r.subj_id, r.subj_rel" +
+	return "SELECT h.rev, h.oldest, r.key, r.res_type, r.res_id, r.relation, r.subj_type, r.subj_id, r.subj_rel, r.expires" +
 		" FROM (SELECT rev, oldest FROM head) h LEFT JOIN (" + inner + ") r ON 1 = 1", args
 }
 
@@ -354,7 +358,8 @@ func (r *reader) batch(ctx context.Context, f datastore.Filter, after string, n 
 	for rows.Next() {
 		var head, oldest int64
 		var key, rt, rid, rel, st, sid, sr sql.NullString
-		if err := rows.Scan(&head, &oldest, &key, &rt, &rid, &rel, &st, &sid, &sr); err != nil {
+		var exp sql.NullInt64
+		if err := rows.Scan(&head, &oldest, &key, &rt, &rid, &rel, &st, &sid, &sr, &exp); err != nil {
 			return nil, nil, err
 		}
 		if !headRow {
@@ -366,7 +371,8 @@ func (r *reader) batch(ctx context.Context, f datastore.Filter, after string, n 
 		if key.Valid {
 			out = append(out, found{key.String, tuple.Relationship{
 				Resource: tuple.Object{Type: rt.String, ID: rid.String}, Relation: rel.String,
-				Subject: tuple.Subject{Type: st.String, ID: sid.String, Relation: sr.String},
+				Subject:    tuple.Subject{Type: st.String, ID: sid.String, Relation: sr.String},
+				Expiration: tuple.Expiration(exp.Int64),
 			}})
 		}
 	}
@@ -447,11 +453,15 @@ func (s *Store) headOf(ctx context.Context, tx *sql.Tx) (datastore.Revision, err
 	return datastore.Revision(head), err
 }
 
-func (s *Store) checkConditions(ctx context.Context, tx *sql.Tx, list []datastore.Precondition, post bool) error {
+// unexpired is the condition that a live row hasn't expired at a moment,
+// given in microseconds.
+const unexpired = " AND deleted = ? AND (expires = 0 OR expires > ?)"
+
+func (s *Store) checkConditions(ctx context.Context, tx *sql.Tx, list []datastore.Precondition, post bool, now time.Time) error {
 	for i, c := range list {
 		cond, args := Where(c.Filter)
 		var one int
-		err := s.row(ctx, tx, "SELECT 1 FROM relationships WHERE "+cond+" AND deleted = ? LIMIT 1", append(args, int64(Live))...).Scan(&one)
+		err := s.row(ctx, tx, "SELECT 1 FROM relationships WHERE "+cond+unexpired+" LIMIT 1", append(args, int64(Live), now.UnixMicro())...).Scan(&one)
 		matched := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -463,18 +473,20 @@ func (s *Store) checkConditions(ctx context.Context, tx *sql.Tx, list []datastor
 	return nil
 }
 
-func (s *Store) liveExists(ctx context.Context, tx *sql.Tx, key string) (bool, error) {
-	var one int
-	err := s.row(ctx, tx, `SELECT 1 FROM relationships WHERE key = ? AND deleted = ?`, key, int64(Live)).Scan(&one)
+// live reports whether key has a live row, expired or not, and its
+// expiration.
+func (s *Store) live(ctx context.Context, tx *sql.Tx, key string) (bool, tuple.Expiration, error) {
+	var exp int64
+	err := s.row(ctx, tx, `SELECT expires FROM relationships WHERE key = ? AND deleted = ?`, key, int64(Live)).Scan(&exp)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return false, 0, nil
 	}
-	return err == nil, err
+	return err == nil, tuple.Expiration(exp), err
 }
 
 func (s *Store) insert(ctx context.Context, tx *sql.Tx, r tuple.Relationship, rev datastore.Revision) error {
-	return s.exec(ctx, tx, `INSERT INTO relationships (key, `+relColumns+`, created, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.String(), r.Resource.Type, r.Resource.ID, r.Relation, r.Subject.Type, r.Subject.ID, r.Subject.Relation, int64(rev), int64(Live))
+	return s.exec(ctx, tx, `INSERT INTO relationships (key, `+relColumns+`, created, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.String(), r.Resource.Type, r.Resource.ID, r.Relation, r.Subject.Type, r.Subject.ID, r.Subject.Relation, int64(r.Expiration), int64(rev), int64(Live))
 }
 
 func (s *Store) markDeleted(ctx context.Context, tx *sql.Tx, key string, rev datastore.Revision) error {
@@ -538,9 +550,6 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 	if err := datastore.ValidateWrite(req); err != nil {
 		return 0, err
 	}
-	if err := datastore.NoExpirations(req, "SQL"); err != nil {
-		return 0, err
-	}
 	var rev datastore.Revision
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		head, err := s.headOf(ctx, tx)
@@ -557,33 +566,45 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 				return fmt.Errorf("%w: write expects the schema of revision %d, current is %d", datastore.ErrSchemaChanged, req.IfSchema, cur.Revision)
 			}
 		}
-		if err := s.checkConditions(ctx, tx, req.Preconditions, false); err != nil {
+		now := req.At()
+		if err := s.checkConditions(ctx, tx, req.Preconditions, false, now); err != nil {
 			return err
 		}
 		next := head + 1
 		changed := false
 		for _, u := range req.Updates {
 			k := u.Rel.String()
-			exists, err := s.liveExists(ctx, tx, k)
+			stored, exp, err := s.live(ctx, tx, k)
 			if err != nil {
 				return err
 			}
+			// An expired row still stored is absent: Create and Touch
+			// replace it, and Delete removes it.
+			exists := stored && !exp.Expired(now)
 			switch {
 			case u.Op == datastore.Create && exists:
 				return fmt.Errorf("%w: %s", datastore.ErrAlreadyExists, k)
-			case u.Op != datastore.Delete && !exists:
-				err = s.insert(ctx, tx, u.Rel, next)
-			case u.Op == datastore.Delete && exists:
+			case u.Op == datastore.Delete:
+				if !stored {
+					continue
+				}
 				err = s.markDeleted(ctx, tx, k, next)
-			default:
+			case exists && exp == u.Rel.Expiration:
 				continue
+			default:
+				if stored {
+					if err := s.markDeleted(ctx, tx, k, next); err != nil {
+						return err
+					}
+				}
+				err = s.insert(ctx, tx, u.Rel, next)
 			}
 			if err != nil {
 				return err
 			}
 			changed = true
 		}
-		if err := s.checkConditions(ctx, tx, req.Postconditions, true); err != nil {
+		if err := s.checkConditions(ctx, tx, req.Postconditions, true, now); err != nil {
 			return err
 		}
 		if !changed {
@@ -623,11 +644,12 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 			return err
 		}
 		res.Revision = head
-		if err := s.checkConditions(ctx, tx, req.Preconditions, false); err != nil {
+		now := req.At()
+		if err := s.checkConditions(ctx, tx, req.Preconditions, false, now); err != nil {
 			return err
 		}
 		cond, args := Where(req.Filter)
-		rows, err := s.rows(ctx, tx, "SELECT key FROM relationships WHERE "+cond+" AND deleted = ? ORDER BY key", append(args, int64(Live))...)
+		rows, err := s.rows(ctx, tx, "SELECT key FROM relationships WHERE "+cond+unexpired+" ORDER BY key", append(args, int64(Live), now.UnixMicro())...)
 		if err != nil {
 			return err
 		}
@@ -657,7 +679,7 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 				return err
 			}
 		}
-		if err := s.checkConditions(ctx, tx, req.Postconditions, true); err != nil {
+		if err := s.checkConditions(ctx, tx, req.Postconditions, true, now); err != nil {
 			return err
 		}
 		if req.DryRun || len(keys) == 0 {
@@ -694,7 +716,7 @@ func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (dat
 		if cur.Revision != req.IfSchema {
 			return fmt.Errorf("%w: schema write expects revision %d, current is %d", datastore.ErrSchemaChanged, req.IfSchema, cur.Revision)
 		}
-		if err := s.checkConditions(ctx, tx, req.Preconditions, false); err != nil {
+		if err := s.checkConditions(ctx, tx, req.Preconditions, false, time.Now()); err != nil {
 			return err
 		}
 		rev = head + 1

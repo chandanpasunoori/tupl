@@ -84,7 +84,7 @@ engine conditions unvalidated @@ write.go @@ . @@ if err := ValidateFilter(snap.
 engine condition-only writes skip the schema @@ write.go @@ . @@ needsSchema := len(req.Preconditions)+len(req.Postconditions) > 0 @@ needsSchema := false
 engine conditions may name permissions @@ write.go @@ . @@ if m != nil && m.Kind == schema.Permission && f.ResourceType != "" { @@ if false {
 
-sql ignores postconditions @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if err := s.checkConditions(ctx, tx, req.Postconditions, true); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if !changed { @@ if err := error(nil); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if !changed {
+sql ignores postconditions @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if err := s.checkConditions(ctx, tx, req.Postconditions, true, now); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if !changed { @@ if err := error(nil); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if !changed {
 sql deleted tuples stay visible @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ " AND created <= ? AND deleted > ?" @@ " AND created <= ? AND ? > -1"
 sql watch skips expired history @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if int64(after) < oldest || int64(after) > head { @@ if int64(after) > head {
 sql reads before history @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if int64(rev) > head || int64(rev) < oldest { @@ if int64(rev) > head {
@@ -162,7 +162,7 @@ mongo paging repeats the after row @@ datastore/mongo/mongo.go @@ ./datastore/mo
 mongo writers don't bump the head @@ datastore/mongo/write.go @@ ./datastore/mongo @@ bson.D{{Key: "$inc", Value: bson.D{{Key: "rev", Value: int64(1)}}}} @@ bson.D{{Key: "$set", Value: bson.D{{Key: "touched", Value: true}}}}
 mongo exact lookups skip _id @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ if sub := f.Subject; f.ResourceType != "" && @@ if sub := f.Subject; false && f.ResourceType != "" &&
 mongo compaction deletes before advancing oldest @@ datastore/mongo/write.go @@ ./datastore/mongo @@ res, err := s.meta.UpdateOne(ctx, bson.D{{Key: "_id", Value: "head"}, {Key: "oldest" @@ if _, err := s.rels.DeleteMany(ctx, bson.D{{Key: "d", Value: bson.D{{Key: "$lte", Value: m}}}}); err != nil {<NL><TAB><TAB>return err<NL><TAB>}<NL><TAB>time.Sleep(5 * time.Millisecond)<NL><TAB>res, err := s.meta.UpdateOne(ctx, bson.D{{Key: "_id", Value: "head"}, {Key: "oldest"
-mongo ignores postconditions @@ datastore/mongo/write.go @@ ./datastore/mongo @@ if err := s.checkConditions(ctx, req.Postconditions, true); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if len(inserts) == 0 @@ if err := error(nil); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if len(inserts) == 0
+mongo ignores postconditions @@ datastore/mongo/write.go @@ ./datastore/mongo @@ if err := s.checkConditions(ctx, req.Postconditions, true, now); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if len(inserts) == 0 @@ if err := error(nil); err != nil {<NL><TAB><TAB><TAB>return err<NL><TAB><TAB>}<NL><TAB><TAB>if len(inserts) == 0
 mongo deleted tuples stay visible @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ bson.E{Key: "d", Value: bson.D{{Key: "$gt", Value: int64(rev)}}}) @@ bson.E{Key: "d", Value: bson.D{{Key: "$gt", Value: int64(-1)}}})
 mongo watch misses deletions @@ datastore/mongo/write.go @@ ./datastore/mongo @@ if c := byRev[d.D]; c != nil { @@ if c := byRev[d.D]; c != nil && false {
 mongo watch never polls @@ datastore/mongo/write.go @@ ./datastore/mongo @@ case <-t.C:<NL><TAB><TAB><TAB>} @@ }
@@ -170,12 +170,12 @@ mongo store timeout looks like the caller's deadline @@ datastore/mongo/write.go
 
 redis revisions sort as text in the commit-time zset @@ datastore/redis/common.lua @@ ./datastore/redis @@ redis.call('ZADD', P .. 'revs', now(testNow), string.format('%020d', rev)) @@ redis.call('ZADD', P .. 'revs', now(testNow), rev)
 redis reads skip the range check @@ datastore/redis/redis.go @@ ./datastore/redis @@ head, oldest := rangeOf(res)<NL><TAB><TAB><TAB>if err := readable(r.rev, head, oldest); err != nil {<NL><TAB><TAB><TAB><TAB>fail(err) @@ head, oldest := rangeOf(res)<NL><TAB><TAB><TAB>if err := readable(r.rev, head, oldest); err != nil && false {<NL><TAB><TAB><TAB><TAB>fail(err)
-redis ignores postconditions @@ datastore/redis/write.lua @@ ./datastore/redis @@ failed = checkConditions(req.post, '1', {created = created, deleted = gone}) @@ failed = nil
+redis ignores postconditions @@ datastore/redis/write.lua @@ ./datastore/redis @@ failed = checkConditions(req.post, '1', {created = created, deleted = gone}, now) @@ failed = nil
 redis delete ignores its cap @@ datastore/redis/delete.lua @@ ./datastore/redis @@ if #keys > want then @@ if false then
 redis watch reports deletions as creations @@ datastore/redis/redis.go @@ ./datastore/redis @@ if name == "c" { @@ if true {
 redis watch repeats the last change @@ datastore/redis/changes.lua @@ ./datastore/redis @@ string.format('%d-2', after) @@ string.format('%d-0', after)
 redis scan repeats a key between chunks @@ datastore/redis/common.lua @@ ./datastore/redis @@ lo = '(' .. last<NL> @@ lo = '[' .. last<NL>
-redis create of an existing tuple succeeds @@ datastore/redis/write.lua @@ ./datastore/redis @@ if u.op == 1 and live then return {'exists', u.k} end @@ if false then return {'exists', u.k} end
+redis create of an existing tuple succeeds @@ datastore/redis/write.lua @@ ./datastore/redis @@ if u.op == 1 and exists then return {'exists', u.k} end @@ if false then return {'exists', u.k} end
 redis schema CAS ignored @@ datastore/redis/schema.lua @@ ./datastore/redis @@ if cur ~= req.ifs then return {'schema', tostring(cur)} end @@ if false then return {'schema', tostring(cur)} end
 redis compaction never drops old versions @@ datastore/redis/compact.lua @@ ./datastore/redis @@ if v[2] == 0 or v[2] > o then @@ if true then
 mongo reads at local read concern @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ relsSnap: db.Collection("relationships", options.Collection().SetReadConcern(readconcern.Snapshot())), @@ relsSnap: db.Collection("relationships", options.Collection().SetReadConcern(readconcern.Local())),
@@ -664,3 +664,24 @@ cpp client sends a legacy decision that was never set @@ sdk/cpp/src/tupl.cpp @@
 cpp compared_with sets nothing @@ sdk/cpp/src/tupl.cpp @@ cpp @@     c.legacy_allowed = allowed; @@     (void)allowed;
 zig client drops the legacy decision @@ sdk/zig/src/tupl.zig @@ zig @@ const legacy: c.tupl_legacy = if (r.legacy_allowed) |allowed| (if (allowed) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED) else c.TUPL_LEGACY_NONE; @@ const legacy: c.tupl_legacy = c.TUPL_LEGACY_NONE;
 zig client sends a legacy decision that was never set @@ sdk/zig/src/tupl.zig @@ zig @@ const legacy: c.tupl_legacy = if (r.legacy_allowed) |allowed| (if (allowed) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED) else c.TUPL_LEGACY_NONE; @@ const legacy: c.tupl_legacy = if (r.legacy_allowed orelse false) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED;
+sql conditions see expired relationships @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ const unexpired = " AND deleted = ? AND (expires = 0 OR expires > ?)" @@ const unexpired = " AND deleted = ? AND (expires = 0 OR expires > ? OR 1 = 1)"
+sql create fails on an expired relationship @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ exists := stored && !exp.Expired(now) @@ exists := stored
+sql touch ignores a new expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ case exists && exp == u.Rel.Expiration: @@ case exists:
+sql reads drop the expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ Expiration: tuple.Expiration(exp.Int64), @@ Expiration: 0,
+sql writes drop the expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ int64(r.Expiration), int64(rev), int64(Live)) @@ 0, int64(rev), int64(Live))
+sql replace leaves the old version live @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ if stored {<NL><TAB><TAB><TAB><TAB><TAB>if err := s.markDeleted(ctx, tx, k, next); err != nil { @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>if err := s.markDeleted(ctx, tx, k, next); err != nil {
+sqlite doesn't add the expires column @@ datastore/sqlite/sqlite.go @@ ./datastore/sqlite @@ if has == 0 { @@ if false && has == 0 {
+postgres doesn't add the expires column @@ datastore/postgres/postgres.go @@ ./datastore/postgres @@ ALTER TABLE relationships ADD COLUMN IF NOT EXISTS expires BIGINT NOT NULL DEFAULT 0; @@ SELECT 1;
+mongo conditions see expired relationships @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ {Key: "$lte", Value: now.UnixMicro()} @@ {Key: "$lte", Value: int64(0) * now.UnixMicro()}
+mongo create fails on an expired relationship @@ datastore/mongo/write.go @@ ./datastore/mongo @@ exists := stored && !exp.Expired(now) @@ exists := stored
+mongo touch ignores a new expiration @@ datastore/mongo/write.go @@ ./datastore/mongo @@ case exists && exp == u.Rel.Expiration: @@ case exists:
+mongo writes drop the expiration @@ datastore/mongo/write.go @@ ./datastore/mongo @@ X: int64(r.Expiration)}) @@ X: 0})
+mongo reads drop the expiration @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ Expiration: tuple.Expiration(d.X), @@ Expiration: 0,
+redis versions drop the expiration @@ datastore/redis/common.lua @@ ./datastore/redis @@ if v[3] and v[3] ~= '0' then parts[i] = parts[i] .. ',' .. v[3] end @@ if false then parts[i] = parts[i] .. ',' .. v[3] end
+redis conditions see expired relationships @@ datastore/redis/common.lua @@ ./datastore/redis @@ return isLive(vs) and not expired(vs[#vs][3], now) and matches(f, k) @@ return isLive(vs) and matches(f, k)
+redis create fails on an expired relationship @@ datastore/redis/write.lua @@ ./datastore/redis @@ local exists = stored and not expired(x, now) @@ local exists = stored
+redis touch ignores a new expiration @@ datastore/redis/write.lua @@ ./datastore/redis @@ if u.op == 2 or not (exists and x == u.x) then @@ if u.op == 2 or not exists then
+redis delete counts expired relationships @@ datastore/redis/delete.lua @@ ./datastore/redis @@ return isLive(vs) and not expired(vs[#vs][3], now) @@ return isLive(vs)
+redis reads drop the expiration @@ datastore/redis/query.lua @@ ./datastore/redis @@ if v then found[#found + 1] = entry(key, v[3]) end @@ if v then found[#found + 1] = key end
+redis go drops the expiration @@ datastore/redis/redis.go @@ ./datastore/redis @@ X: strconv.FormatInt(int64(u.Rel.Expiration), 10) @@ X: "0"
+redis stream drops expirations @@ datastore/redis/write.lua @@ ./datastore/redis @@ for i, k in ipairs(created) do created[i] = entry(k, newX[k]) end @@ for i, k in ipairs(created) do created[i] = k end

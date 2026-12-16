@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS relationships (
 	subj_type TEXT    NOT NULL,
 	subj_id   TEXT    NOT NULL,
 	subj_rel  TEXT    NOT NULL,
+	expires   INTEGER NOT NULL DEFAULT 0,
 	created   INTEGER NOT NULL,
 	deleted   INTEGER NOT NULL,
 	PRIMARY KEY (key, created)
@@ -141,6 +142,19 @@ func createTables(ctx context.Context, w *sql.DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, tables); err != nil {
+		return fmt.Errorf("sqlite: create tables: %w", err)
+	}
+	// A store made before expirations has no expires column: add it.
+	var has int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('relationships') WHERE name = 'expires'`).Scan(&has); err != nil {
+		return fmt.Errorf("sqlite: create tables: %w", err)
+	}
+	if has == 0 {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE relationships ADD COLUMN expires INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("sqlite: add the expires column: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, sqlstore.ExpiresIndex); err != nil {
 		return fmt.Errorf("sqlite: create tables: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('id', ?) ON CONFLICT DO NOTHING`, rand.Text()); err != nil {
