@@ -1,0 +1,83 @@
+# Runs the gate, make check, on every push to main and when started by
+# hand: formatting, vet, lint, the planted-bug list, the API's breaking
+# check, generated code, every Go package under the race detector against
+# all five datastores, every SDK with the shared conformance cases, and the
+# website in headless Chrome.
+#
+# The gate is written for macOS: Homebrew's paths (LLVM for the C SDK's
+# fuzzer, JDK 21), the leaks tool for the C, C++ and Zig SDKs, and Chrome
+# where macOS keeps it. So it runs on a macOS runner with the same tools from
+# Homebrew, and the databases run as throwaway local processes, as on a
+# developer's machine: no Docker. Actions are pinned to the commits of their
+# releases.
+#
+# This workflow was written without a run on GitHub yet: the first one may
+# need a tool or a path adjusted.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Apple silicon, so Homebrew lives in /opt/homebrew, where the Makefiles
+    # look.
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      # Package caches between runs: Cargo, Maven, uv and npm. Go's are kept
+      # by setup-go.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            sdk/rust/target
+            ~/.m2/repository
+            ~/Library/Caches/uv
+            ~/.npm
+          key: packages-${{ runner.os }}-${{ hashFiles('sdk/rust/Cargo.lock', 'sdk/java/pom.xml', 'sdk/python/uv.lock', 'sdk/ts/package-lock.json', 'site/package-lock.json') }}
+          restore-keys: packages-${{ runner.os }}-
+
+      - name: Tools
+        run: |
+          brew tap mongodb/brew
+          brew install postgresql@18 mongodb/brew/mongodb-community mongosh valkey \
+            zig llvm openjdk@21 maven uv bun deno buf golangci-lint python@3.12 python@3.15
+          echo "$(brew --prefix postgresql@18)/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+
+      - name: Versions
+        run: |
+          go version; node --version; bun --version; deno --version | head -1
+          python3.12 --version; python3.15 --version; uv --version
+          cargo --version; mvn --version | head -1; zig version
+          postgres --version; mongod --version | head -1; valkey-server --version
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
+
+      - name: Gate
+        run: make check

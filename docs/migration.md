@@ -60,10 +60,14 @@ A record is one decision of the old system, a line each:
 
 ```
 document:readme#view@user:alice allow
+document:plan#view@user:cy allow {"user_ip": "10.1.2.3"}
 {"resource": "document:readme", "permission": "view", "subject": "user:alice", "allowed": false}
+{"resource": "document:plan", "permission": "view", "subject": "user:cy", "allowed": true, "context": {"user_ip": "10.1.2.3"}}
 ```
 
-The file is read as it streams, and a bad line stops the replay with its line number: a decision other than `allow` or `deny`, a wildcard subject, or a JSON field that isn't one of those four. The report groups the records where tupl decides otherwise, the ones that widen access first, by resource type, permission and cause (see [causes](#causes)), with a few examples of each.
+A record may carry a context, a JSON object after the decision or a `context` field, for the [caveats'](schema.md#caveats) parameters the old system's request had. tupl's answer counts as allowed only when it is: a conditional one, resting on a caveat the context doesn't decide, counts as a denial.
+
+The file is read as it streams, and a bad line stops the replay with its line number: a decision other than `allow` or `deny`, a wildcard subject, something after the decision that isn't a JSON object, or a JSON field that isn't one of those five. The report groups the records where tupl decides otherwise, the ones that widen access first, by resource type, permission and cause (see [causes](#causes)), with a few examples of each.
 
 Two checks make sure the report means something. Each fails the replay with exit status 2:
 
@@ -123,6 +127,7 @@ A snapshot keeps every relationship as stored, expired or not, and the run's mom
 Shadow mode, replay and compare word causes the same way:
 
 - When access is allowed: `via` and the path that grants it, its relationships with the ids left out, such as `via document#parent@folder > folder#viewer@group#member > group#member@user`.
+- When it is conditional: `conditional (missing: user_ip)`, the caveat parameters the record's context lacked.
 - When it is denied, the first that fits: `unknown_subject` (no relationship names the subject, which usually means it was never imported), `unknown_resource`, `excluded document#banned`, `intersection document#approved`, or `no_grant`.
 - For a listing: `listed` and `not listed`.
 

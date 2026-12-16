@@ -164,6 +164,52 @@ document:readme#viewer@user:alice[expiration:2026-12-31T00:00:00Z]
 
 A check's result is cached only until the earliest expiration it read, including one on the subtracted side of an exclusion, such as a ban: once the ban ends, so does the cached denial.
 
+## Caveats
+
+A caveat is a condition a relationship holds under, decided at check time from the request: an office network, business hours, a trial's quota. Declare it with typed parameters and a [CEL](https://cel.dev) expression, then allow it on a subject type with `with`:
+
+```zed
+caveat on_network(user_ip ipaddress, allowed_cidr string) {
+	user_ip.in_cidr(allowed_cidr)
+}
+
+definition user {}
+
+definition document {
+	relation owner: user
+	relation viewer: user | user with on_network
+	permission view = owner + viewer
+}
+```
+
+Write the relationship with the caveat's name, and optionally a JSON object of parameters stored with it:
+
+```
+document:plan#viewer@user:cy[on_network:{"allowed_cidr":"10.0.0.0/8"}]
+```
+
+A check gives the rest as its context: `tupl check document:plan view user:cy --context '{"user_ip": "10.1.2.3"}'`, `CheckRequest.With(...)` in Go, `context` in the API. The answer is one of three:
+
+- **allowed**, when the caveat holds;
+- **denied**, when it doesn't;
+- **conditional**, when the context lacks a parameter the caveat needs. The answer names them (`missing_context`), and isn't an allow: SDKs' plain checks return false for it, and their decide calls tell it apart.
+
+How they combine:
+
+- **The stored context wins.** Where a relationship stores a parameter and the request gives it too, the stored value counts, so a request can't widen what was written.
+- **Strong three-valued logic.** A union with one branch allowed is allowed, and an intersection with one part denied is denied, whatever the conditional parts would say. Otherwise a conditional part makes the whole conditional; an exclusion whose subtracted side is conditional is conditional.
+- **A caveat that fails to evaluate**, such as a division by zero, is unknown like a conditional one, and combines the same way, so an allowed branch elsewhere still allows. An answer that rests on it is an error, never an allow. Of two failures, the one reported doesn't depend on the order they were met in.
+- **Lookups list only what is allowed**, never what is conditional.
+- **Strict types**, as with expirations: `user with on_network` accepts only relationships under that caveat, and `user` only those under none. `with on_network and expiration` takes both.
+- **A context is shared**: one request's context serves every caveat the check meets, so a parameter one caveat doesn't have is ignored, not an error. A stored context, though, must fit its caveat: a name it doesn't have, or a value of the wrong type, is refused at write.
+- **Not cached.** A check that read a caveated relationship isn't kept in the server's check cache, since another context could answer differently. One that read none is cached as before, whatever its context.
+
+Parameter types: `int`, `uint`, `double`, `bool`, `string`, `bytes` (base64), `duration` (`"1h30m"`), `timestamp` (RFC 3339), `ipaddress` (a string, with `in_cidr`), `list<T>`, `map<T>` (string keys) and `any`. The expression must return a bool. Limits: an expression of at most 4 KiB, 1000 nodes and 32 levels of nesting, a cost of at most 100,000 per evaluation, and a context of at most 4 KiB as JSON, stored or sent. A context sent through the API carries numbers as doubles, so an integer past 2^53 can't come through exactly; send it as a string.
+
+A schema change that changes a caveat's parameters is refused when a stored context no longer fits them, as any change that strands relationships is.
+
+The browser playground's engine leaves CEL out, to stay small; a schema with a caveat loads the engine with CEL, about four times the size, when it is first needed.
+
 ## Validation files
 
 `tupl validate file.yaml` runs a SpiceDB-style validation file:
@@ -187,6 +233,20 @@ assertions:
 
 `schemaFile: path` may replace `schema`. Errors point at lines of the YAML file. A failed assertion prints its explanation. The command exits non-zero on any failure.
 
+With [caveats](#caveats), an assertion may end in ` with {...}`, the check's context as a JSON object, and `assertCaveated` lists checks that must come out conditional:
+
+```yaml
+assertions:
+  assertTrue:
+    - 'document:plan#view@user:cy with {"user_ip": "10.1.2.3"}'
+  assertFalse:
+    - 'document:plan#view@user:cy with {"user_ip": "172.16.0.1"}'
+  assertCaveated:
+    - document:plan#view@user:cy
+```
+
+In the `validation` section, a subject that has the permission only under a caveat the checks leave undecided is marked `[...]`, as in SpiceDB: `[user:cy[...]] is <document:plan#viewer>`.
+
 `now: 2026-06-05T00:00:00Z` sets the moment the assertions and expected relations judge [expirations](#expiring-relationships) at, so a file answers the same whenever it runs; without it, they judge at the time it runs. The relationships load as written, so an expiration long past is fine in a file.
 
 The `validation` section lists, for a resource and permission, every subject expected to have it, and the stored relations through which each one does:
@@ -207,11 +267,9 @@ tupl walks the expansion of the permission, expanding every subject set it meets
 
 Each of these gives a "not supported yet" error, not a generic parse failure:
 
-- caveats (`caveat`, `with name`), and caveat context in assertions;
 - arrow functions (`.any()`, `.all()`);
 - nested arrows (`a->b->c`);
-- composable schemas (`import`, `partial`);
-- caveated subjects (`[user:tom[...]]`) in expected relations.
+- composable schemas (`import`, `partial`).
 
 ## Differences from SpiceDB
 
@@ -234,6 +292,13 @@ Each of these gives a "not supported yet" error, not a generic parse failure:
 | Delete of a missing relationship | no-op | no-op | unverified |
 | Create of an existing relationship | error | error (AlreadyExists) | unverified |
 | `with expiration` | the type accepts only expiring relationships; list the plain type too to accept both | the same, as the code reads (`required_expiration` on the allowed relation) | unverified: the code, not the docs |
+| `with caveat` | the type accepts only relationships under that caveat; list the plain type too to accept both | the same | unverified |
+| Caveat context: stored and request both set a parameter | the stored value wins | the same | unverified |
+| Combining conditional answers | strong three-valued logic per operator | builds a caveat expression and evaluates it whole, so `a - a` can come out denied where tupl says conditional | unverified |
+| A caveat that fails to evaluate | unknown: an allowed branch elsewhere still allows; an answer resting on it is an error | an error for the request | unverified |
+| Request context with a parameter the caveat lacks | ignored | ignored | unverified |
+| Lookups and conditional answers | left out | returned, marked conditional | unverified |
+| Caveat parameter types | the scalar types above, `list<T>`, `map<T>`, `any`, `ipaddress` | the same set | unverified |
 | Create over an expired relationship not yet cleaned up | succeeds, replacing it | error | verified (docs) |
 | A write with an expiration in the past | refused | unverified | unverified |
 | Whose clock expires relationships | the tupl server's, once per request | the datastore's | verified (docs) |

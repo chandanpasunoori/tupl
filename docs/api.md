@@ -10,7 +10,8 @@ The examples are Connect JSON: field names are lowerCamelCase, enums are their n
 | :-- | :-- | :-- |
 | ObjectRef | `type`, `id` | an object, such as `document:readme` |
 | SubjectRef | `type`, `id`, `relation` | an object (`user:alice`), every object of a type (`id` `*`), or the holders of a relation on an object (`group:eng#member`) |
-| Relationship | `resource` (ObjectRef), `relation`, `subject` (SubjectRef), `expiresAt` | the subject has the relation on the resource, until `expiresAt` when it is set: an RFC 3339 time in JSON, kept to the microsecond. See [expiring relationships](schema.md#expiring-relationships) |
+| Relationship | `resource` (ObjectRef), `relation`, `subject` (SubjectRef), `expiresAt`, `caveat` (ContextualizedCaveat) | the subject has the relation on the resource, until `expiresAt` when it is set: an RFC 3339 time in JSON, kept to the microsecond; and under `caveat` when it is set. See [expiring relationships](schema.md#expiring-relationships) and [caveats](schema.md#caveats) |
+| ContextualizedCaveat | `name`, `context` | a caveat of the schema, and a JSON object of its parameters stored with the relationship. Where a request's context sets the same parameter, this one wins |
 | RelationshipFilter | `all`, `resourceType`, `resourceId`, `relation`, `subject` (SubjectFilter) | an empty field matches anything, but a filter must set `all`, `resourceType` or `subject` |
 | SubjectFilter | `type`, `id`, `relation`, `nonWildcard` | an empty `id` matches any id, including `*`, and `*` matches only the wildcard. A `relation` left out matches any; `""` matches subjects without one |
 | Condition | `filter` (RelationshipFilter), `must` | `must` is `MUST_MATCH` or `MUST_NOT_MATCH` |
@@ -32,15 +33,17 @@ Whether a subject has a permission or a relation on an object. Scope `check`, or
 | `subject` | SubjectRef; not a wildcard, but it may be a subject set |
 | `explain` | also return why |
 | `legacyAllowed` | another system's decision for the same question, to compare with; see [comparing with another system](server.md#comparing-with-another-system). It changes nothing in the reply |
+| `context` | a JSON object of [caveats'](schema.md#caveats) parameters, at most 4 KiB as JSON; more is `invalid_argument`. A relationship's stored context wins where both set a parameter |
 
 | Reply | |
 | :-- | :-- |
-| `result` | `RESULT_HAS_PERMISSION` or `RESULT_NO_PERMISSION`. `RESULT_CONDITIONAL` is reserved for caveats, which aren't supported yet |
+| `result` | `RESULT_HAS_PERMISSION`, `RESULT_NO_PERMISSION`, or `RESULT_CONDITIONAL`: a caveat the context doesn't decide stands in the way |
 | `allowed` | true exactly when `result` is `RESULT_HAS_PERMISSION` |
+| `missingContext` | for `RESULT_CONDITIONAL`, the parameters the context lacks, sorted |
 | `checkedAt` | the revision the check read at |
 | `explanation` | with `explain`: a tree of how each path was decided |
 
-Treat anything but `RESULT_HAS_PERMISSION` as a denial, including a missing field, a value your client doesn't know, and any error.
+Treat anything but `RESULT_HAS_PERMISSION` as a denial, including `RESULT_CONDITIONAL`, a missing field, a value your client doesn't know, and any error.
 
 ```
 POST /tupl.v1.PermissionsService/Check
@@ -49,7 +52,7 @@ POST /tupl.v1.PermissionsService/Check
 {"result":"RESULT_HAS_PERMISSION","allowed":true,"checkedAt":"..."}
 ```
 
-An explanation node has a `kind`, `allowed`, the `object` and `relation` it is about, the `expr` it evaluated, a `relationship` for a stored relationship or wildcard, a `note`, its `children`, and `more`, the number of children it leaves out. The kinds are permission, relation, union, intersection, exclusion, arrow, nil, relationship, wildcard, self, cycle and fixpoint. Explanations are cut to a size; see [limits](server.md#limits).
+An explanation node has a `kind`, `allowed`, `conditional` (when it is neither allowed nor denied, as it rests on a caveat the context leaves undecided, or one that failed), the `object` and `relation` it is about, the `expr` it evaluated, a `relationship` for a stored relationship or wildcard, a `note`, its `children`, and `more`, the number of children it leaves out. The kinds are permission, relation, union, intersection, exclusion, arrow, nil, relationship, wildcard, self, cycle and fixpoint. Explanations are cut to a size; see [limits](server.md#limits).
 
 ### BulkCheck
 
@@ -58,11 +61,11 @@ Several checks at one revision. Scope `check`.
 | Request | |
 | :-- | :-- |
 | `consistency` | Consistency |
-| `items` | each a `resource`, `permission`, `subject` and optional `legacyAllowed`, as in Check; at most `max_bulk_check_items` (1000) |
+| `items` | each a `resource`, `permission`, `subject` and optional `legacyAllowed` and `context`, as in Check; at most `max_bulk_check_items` (1000) |
 
 | Reply | |
 | :-- | :-- |
-| `results` | one per item, in order: `result`, `allowed`, and `error` (`code`, `message`, `reason`) when that item failed. A failed item is a denial; the others still answer |
+| `results` | one per item, in order: `result`, `allowed`, `missingContext`, and `error` (`code`, `message`, `reason`) when that item failed. A failed item is a denial; the others still answer |
 | `checkedAt` | the revision every item read at |
 
 ```
@@ -97,6 +100,7 @@ The ids of the objects of a type on which a subject has a permission, in pages. 
 | `subject` | SubjectRef |
 | `limit` | the page size, at most `max_page_size` (1000); 0 asks for that maximum |
 | `cursor` | the previous page's `nextCursor`, with the request otherwise the same |
+| `context` | caveats' parameters, as in Check. Only what is allowed comes back, not what a caveat leaves conditional |
 
 | Reply | |
 | :-- | :-- |
@@ -119,7 +123,7 @@ The ids of the subjects of a type that have a permission on an object, in pages.
 
 | Request | |
 | :-- | :-- |
-| `consistency`, `limit`, `cursor` | as in LookupResources |
+| `consistency`, `limit`, `cursor`, `context` | as in LookupResources |
 | `resource` | ObjectRef |
 | `permission` | a permission or a relation |
 | `subjectType` | the type of subject to list |
@@ -203,7 +207,7 @@ Scope `admin`.
 | :-- | :-- |
 | `writtenAt` | empty for a dry run |
 | `warnings` | the type checker's warnings |
-| `orphans` | each kind of stored relationship the change strands: a `reason`, a `filter` that selects them, their `count`, and a `sample` |
+| `orphans` | each kind of stored relationship the change strands: a `reason`, a `filter` that selects them, their `count`, and a `sample`. The `filter` is left out when no filter can select them alone: when they differ from relationships the change leaves allowed only in their expiration or caveat, such as `user with on_network` dropped while `user` stays |
 
 A schema with errors is `invalid_argument`. A change that would orphan relationships, without `force`, is `failed_precondition`, reason `orphans`, and writes nothing.
 

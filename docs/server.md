@@ -55,7 +55,7 @@ Every read takes a `consistency`, and every reply names the revision it read at 
 
 A token newer than the store's head is refused with `failed_precondition`, because it is forged or from another store. A token from another store is refused with `invalid_argument`. A revision outside the store's history is refused with `failed_precondition`.
 
-Writes on one instance reach the others through the change feed. A minimize_latency read on another instance lags a write by at most `max_staleness` plus the datastore's poll interval, and usually by the poll interval alone (tens of milliseconds for SQLite). Check results are cached by revision. A result at a revision never changes, so nothing is purged on writes: reads move to the new revision once a committed write arrives on the feed.
+Writes on one instance reach the others through the change feed. A minimize_latency read on another instance lags a write by at most `max_staleness` plus the datastore's poll interval, and usually by the poll interval alone (tens of milliseconds for SQLite). Check results are cached by revision. A result at a revision never changes, so nothing is purged on writes: reads move to the new revision once a committed write arrives on the feed. A check that read a relationship under a [caveat](schema.md#caveats) isn't cached, since another context could answer it differently; one that read none is cached whatever its context.
 
 ## API keys
 

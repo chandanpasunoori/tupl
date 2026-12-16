@@ -109,4 +109,4 @@ If access control already lives somewhere else, you can run tupl beside it befor
 - **Authentication.** tupl trusts the subject you name. Your application decides who the user is.
 - **Ids.** Ids are case-sensitive ASCII, so normalise emails and similar ids in your application.
 - **Acting on the answer.** tupl decides; your application enforces.
-- **Conditions.** Caveats, which decide at check time from request context, aren't supported yet. See what's [not supported yet](schema.md#not-supported-yet).
+- **The request's facts.** A relationship can hold under a [caveat](schema.md#caveats), a condition decided at check time, such as coming from the office network. tupl can't see the request: your application sends what a caveat needs as the check's context. A check without it answers conditional, which is not an allow.

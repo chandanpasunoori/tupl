@@ -40,7 +40,7 @@ The conformance cases run against both, so they behave the same. Key scopes and 
 
 ## Rules every SDK follows
 
-**Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. `RESULT_UNSPECIFIED`, `RESULT_CONDITIONAL`, a value the SDK doesn't know, a missing result and any error are all denials. The `allowed` field of the reply is never read. Every SDK's tests serve the same table of such replies, `sdk/conformance/deny.json`, from a fake server, and none may be allowed. In C, C++ and Zig a string stops at a NUL, so `"RESULT_HAS_PERMISSION\u0000x"` would read as allowed and `"doc\u0000x"` as the resource `doc`: there a reply holding a NUL, as a byte or as `\u0000`, is refused as `internal`. The other SDKs keep the NUL, and their exact compare denies.
+**Deny unless explicit.** A check is allowed only when the server answers `RESULT_HAS_PERMISSION`. `RESULT_UNSPECIFIED`, `RESULT_CONDITIONAL`, a value the SDK doesn't know, a missing result and any error are all denials. Each SDK's decide call tells a conditional answer apart, with the [caveat](schema.md#caveats) parameters it lacks, but never as an allow. The `allowed` field of the reply is never read. Every SDK's tests serve the same table of such replies, `sdk/conformance/deny.json`, from a fake server, and none may be allowed. In C, C++ and Zig a string stops at a NUL, so `"RESULT_HAS_PERMISSION\u0000x"` would read as allowed and `"doc\u0000x"` as the resource `doc`: there a reply holding a NUL, as a byte or as `\u0000`, is refused as `internal`. The other SDKs keep the NUL, and their exact compare denies.
 
 **Retries.**
 - Reads (checks, explain, reads, lookups, expand, schema reads) are retried on unavailable and aborted.

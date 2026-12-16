@@ -6,7 +6,7 @@ The tupl column is checked against this repository. The other two columns were w
 
 ## In short
 
-- **Choose SpiceDB or OpenFGA** if you need something tupl doesn't have yet: conditions evaluated at check time, or years of production use behind you.
+- **Choose SpiceDB or OpenFGA** if you need years of production use behind you.
 - **Consider tupl** if you want access control embedded in a Go process with the same interface as a remote server, on a datastore you already run, with an explanation for every check. It is built for applications with a few thousand users and plenty of traffic.
 
 ## Side by side
@@ -16,7 +16,7 @@ The tupl column is checked against this repository. The other two columns were w
 | License | Apache-2.0 | Apache-2.0 | Apache-2.0 | others unverified |
 | Written in | Go | Go | Go | others unverified |
 | Schema | SpiceDB's language; many SpiceDB schemas load unchanged, and the differences are listed | its schema language | its own modeling language, as a DSL or JSON | others unverified |
-| Conditions at check time | not yet | caveats, in CEL | conditions, in CEL | others unverified |
+| Conditions at check time | caveats, in CEL, with SpiceDB's syntax | caveats, in CEL | conditions, in CEL | others unverified |
 | Expiring relationships | yes, swept from storage after a grace | yes | through a condition on the time | others unverified |
 | Datastores | memory, SQLite, PostgreSQL, MongoDB, Redis | memory, PostgreSQL, CockroachDB, Spanner, MySQL | memory, PostgreSQL, MySQL, SQLite | others unverified |
 | Consistency per request | the newest revision seen, at least as fresh as a token, an exact snapshot, or the head | the same four modes | a choice between lower latency and higher consistency | others unverified |
@@ -34,8 +34,8 @@ These are checked in this repository. Whether the other projects have something 
 - **Schema changes** that would strand stored relationships are refused unless forced, and `tupl schema diff` shows what would be stranded.
 - **The type checker warns** when a permission mixes operators without parentheses, because the precedence isn't what most people expect.
 - **Deny unless explicit** in every SDK: a check is allowed only when the server's result is exactly `RESULT_HAS_PERMISSION`, and a shared table of replies that must be denied runs in every SDK's tests.
+- **A caveat that fails to evaluate is an unknown, not an abort**: a union with an allowed branch elsewhere still allows, and the answer doesn't depend on the order the evaluator met things in. A property test checks three-valued answers against a reference.
 
 ## What tupl doesn't have yet
 
-- Caveats: conditions evaluated at check time.
 - Production use, and a tested container image: the Dockerfile and compose files are written but haven't run.

@@ -149,6 +149,10 @@ PY
       tail -n 5 "$work/mutant.log"
       failed+=("$name (didn't build)")
     fi
+    # make compares times in whole seconds (Apple's 3.81): a source restored
+    # in the second its planted object was built would look no newer, and the
+    # next mutant would link the planted object. Wait a second first.
+    sleep 1
     cp "$work/orig/$file" "$work/src/$file"
     continue
   fi
@@ -177,6 +181,10 @@ PY
       tail -n 5 "$work/mutant.log"
       failed+=("$name (didn't build)")
     fi
+    # make compares times in whole seconds (Apple's 3.81): a source restored
+    # in the second its planted object was built would look no newer, and the
+    # next mutant would link the planted object. Wait a second first.
+    sleep 1
     cp "$work/orig/$file" "$work/src/$file"
     continue
   fi

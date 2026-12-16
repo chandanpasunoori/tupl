@@ -8,7 +8,7 @@ Website, docs and a playground in the browser: [chandanpasunoori.github.io/tupl]
 
 You describe your types, relations and permissions in a schema, store relationships such as "alice is an editor of the readme", and ask questions such as "can alice edit the readme?".
 
-Status: done are the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API and the Go client, one interface over both; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); the `tupl` CLI, locally and against a server; SDKs for TypeScript, Python, Rust, Java, C, C++ and Zig; the website, with a playground that runs the engine in the browser and in the `tupl` binary; migration tools (shadow mode, replay, exhaustive compare and a guarded import); expiring relationships, on every datastore and in every SDK; and benchmarks at the target size. Caveats come next.
+Status: done are the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API and the Go client, one interface over both; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); the `tupl` CLI, locally and against a server; SDKs for TypeScript, Python, Rust, Java, C, C++ and Zig; the website, with a playground that runs the engine in the browser and in the `tupl` binary; migration tools (shadow mode, replay, exhaustive compare and a guarded import); expiring relationships and caveats (conditions in CEL, with SpiceDB's syntax), on every datastore and in every SDK; and benchmarks at the target size.
 
 ## Quick start
 
@@ -100,7 +100,8 @@ tupl schema write s.zed                # refuses to orphan relationships; --dry-
 tupl schema diff s.zed                 # what would change, and what would be orphaned
 tupl rel write document:readme#viewer@user:alice
 tupl rel import relationships.txt      # one relationship per line, in batches
-tupl check document:readme view user:alice --explain   # exit 0 allowed, 1 denied
+tupl check document:readme view user:alice --explain   # exit 0 allowed, 1 denied or conditional
+tupl check document:plan view user:cy --context '{"user_ip": "10.1.2.3"}'   # parameters for caveats
 tupl lookup resources document view user:alice
 tupl lookup subjects document:readme view user
 tupl expand document:readme view
