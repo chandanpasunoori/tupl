@@ -43,9 +43,12 @@ func (es Errors) Error() string {
 // Comment lists hold each comment's source text. An empty string stands for a
 // blank line, so formatting keeps paragraph breaks.
 type File struct {
-	Definitions []*Definition
-	EndComments []string
-	warnings    Errors
+	// UseExpiration is set by "use expiration" at the top, which a relation
+	// needs before it can allow "type with expiration".
+	UseExpiration bool
+	Definitions   []*Definition
+	EndComments   []string
+	warnings      Errors
 }
 
 // Definition is an object type and its relations and permissions.
@@ -84,22 +87,30 @@ type Member struct {
 	Trailing []string
 }
 
-// TypeRef is one allowed subject type: user, user:* or team#member.
+// TypeRef is one allowed subject type: user, user:* or team#member, each
+// optionally "with expiration".
 type TypeRef struct {
 	Type     string
 	Relation string
 	Wildcard bool
-	Pos      Pos
+	// Expiration means the type is allowed only on relationships that
+	// expire, and the plain type only on those that don't.
+	Expiration bool
+	Pos        Pos
 }
 
 func (t *TypeRef) String() string {
+	s := t.Type
 	switch {
 	case t.Wildcard:
-		return t.Type + ":*"
+		s += ":*"
 	case t.Relation != "":
-		return t.Type + "#" + t.Relation
+		s += "#" + t.Relation
 	}
-	return t.Type
+	if t.Expiration {
+		s += " with expiration"
+	}
+	return s
 }
 
 // Expr is a permission expression: *Union, *Intersect, *Exclude, *Ref, *Arrow

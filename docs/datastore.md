@@ -59,6 +59,10 @@ Every backend's exact-relationship lookup must hit its primary key: the Postgres
 
 None of them runs as a system service. `make check` and `make test-all` start them and set `TUPL_TEST_POSTGRES`, `TUPL_TEST_MONGO` and `TUPL_TEST_REDIS`. A backend's tests skip only when its variable is unset, and fail when it is set but the server doesn't answer. `scripts/mutants.sh` starts them too, so no mutant survives by skipping.
 
+## Expirations
+
+The memory store keeps each version's expiration, and its writes, conditions and deletes treat an expired relationship as absent. SQLite, PostgreSQL, MongoDB and Redis refuse a relationship with an expiration for now, rather than drop it.
+
 ## Durability
 
 - **memory**: none; the data lives in the process.

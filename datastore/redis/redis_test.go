@@ -97,6 +97,7 @@ func TestConformance(t *testing.T) {
 		return []Option{WithPrefix(h.prefix), WithClock(h.c.Now), WithRetention(time.Minute), WithPollInterval(50 * time.Millisecond)}
 	}
 	conformance.Run(t, conformance.Backend{
+		NoExpiration: true, // until this backend stores expirations
 		Open: func(t testing.TB) datastore.Datastore {
 			url, prefix := freshPrefix(t)
 			h := handle{url: url, prefix: prefix, c: &clock{now: time.Unix(1_000_000, 0)}}

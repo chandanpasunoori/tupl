@@ -49,15 +49,26 @@ func (s *Schema) Member(typ, name string) *Member {
 // Text returns the schema in canonical form.
 func (s *Schema) Text() string { return Format(s.File) }
 
-// Allows reports whether relation m accepts sub as a subject. A wildcard
-// subject is accepted only where m lists type:*, and a subject set only where m
-// lists type#relation.
+// Allows reports whether relation m accepts sub as a subject, with or
+// without an expiration. A wildcard subject is accepted only where m lists
+// type:*, and a subject set only where m lists type#relation.
 func (m *Member) Allows(sub tuple.Subject) bool {
+	return m.allows(sub, false) || m.allows(sub, true)
+}
+
+// AllowsRelationship reports whether relation m accepts a relationship with
+// subject sub that expires or not: an expiring one needs a type listed "with
+// expiration", and one that never expires needs the plain type.
+func (m *Member) AllowsRelationship(sub tuple.Subject, expires bool) bool {
+	return m.allows(sub, expires)
+}
+
+func (m *Member) allows(sub tuple.Subject, expires bool) bool {
 	if m.Kind != Relation {
 		return false
 	}
 	for _, t := range m.Types {
-		if t.Type != sub.Type {
+		if t.Type != sub.Type || t.Expiration != expires {
 			continue
 		}
 		switch {
@@ -144,6 +155,9 @@ func (c *checker) relation(d *Definition, m *Member) {
 			continue
 		}
 		seen[t.String()] = true
+		if t.Expiration && !c.s.File.UseExpiration {
+			c.errorf(t.Pos, "%s in relation %s#%s needs \"use expiration\" at the top of the schema", t, d.Name, m.Name)
+		}
 		target := c.s.defs[t.Type]
 		if target == nil {
 			c.errorf(t.Pos, "unknown type %q in relation %s#%s", t.Type, d.Name, m.Name)

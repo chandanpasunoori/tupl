@@ -34,6 +34,9 @@ func (z *Engine) Write(ctx context.Context, ops ...WriteOp) (Token, error) {
 }
 
 func (z *Engine) write(ctx context.Context, req datastore.WriteRequest) (Revision, error) {
+	if req.Now.IsZero() {
+		req.Now = NowOf(ctx)
+	}
 	needsSchema := len(req.Preconditions)+len(req.Postconditions) > 0
 	for _, u := range req.Updates {
 		needsSchema = needsSchema || u.Op != datastore.Delete
@@ -86,6 +89,12 @@ func ValidateRelationship(s *schema.Schema, r Relationship) error {
 	}
 	if m.Kind == schema.Permission {
 		return datastore.Invalid("%s: %s#%s is a permission; only relations can be written", r, r.Resource.Type, r.Relation)
+	}
+	if m.Allows(r.Subject) && !m.AllowsRelationship(r.Subject, r.Expiration != 0) {
+		if r.Expiration != 0 {
+			return datastore.Invalid("%s: relation %s#%s doesn't allow %s with an expiration (it allows %s)", r.Full(), r.Resource.Type, r.Relation, r.Subject.Type, allowedTypes(m))
+		}
+		return datastore.Invalid("%s: relation %s#%s allows %s only with an expiration (it allows %s)", r, r.Resource.Type, r.Relation, r.Subject.Type, allowedTypes(m))
 	}
 	if !m.Allows(r.Subject) {
 		what := "subject type " + r.Subject.Type
@@ -159,11 +168,15 @@ func allowedTypes(m *schema.Member) string {
 // datastore.DeleteRequest. The filter isn't checked against the schema, so
 // relationships stranded by a forced schema change can still be removed.
 func (z *Engine) DeleteMatching(ctx context.Context, req datastore.DeleteRequest) (datastore.DeleteResult, error) {
+	if req.Now.IsZero() {
+		req.Now = NowOf(ctx)
+	}
 	return z.ds.Delete(ctx, req)
 }
 
-// Read yields the relationships that match f, in key order. Like
-// DeleteMatching, it doesn't check f against the schema.
+// Read yields the relationships that match f, in key order, leaving out
+// those that have expired. Like DeleteMatching, it doesn't check f against
+// the schema.
 func (z *Engine) Read(ctx context.Context, f Filter) iter.Seq2[Relationship, error] {
 	return func(yield func(Relationship, error) bool) {
 		rev, err := z.revision(ctx)
@@ -171,7 +184,7 @@ func (z *Engine) Read(ctx context.Context, f Filter) iter.Seq2[Relationship, err
 			yield(Relationship{}, err)
 			return
 		}
-		for r, err := range z.ds.At(rev).Query(ctx, f, datastore.Page{}) {
+		for r, err := range datastore.Live(z.ds.At(rev), NowOf(ctx)).Query(ctx, f, datastore.Page{}) {
 			if !yield(r, err) || err != nil {
 				return
 			}

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"github.com/chandanpasunoori/tupl"
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/eval"
@@ -28,11 +30,34 @@ func subjectOut(s tuple.Subject) *tuplv1.SubjectRef {
 }
 
 func relIn(r *tuplv1.Relationship) tuple.Relationship {
-	return tuple.Relationship{Resource: objectIn(r.GetResource()), Relation: r.GetRelation(), Subject: subjectIn(r.GetSubject())}
+	out := tuple.Relationship{Resource: objectIn(r.GetResource()), Relation: r.GetRelation(), Subject: subjectIn(r.GetSubject())}
+	if ts := r.GetExpiresAt(); ts != nil {
+		out.Expiration = tuple.ExpiresAt(ts.AsTime())
+	}
+	return out
+}
+
+// expiresAtIn checks a written relationship's expires_at: one that relIn
+// would turn into "never", or change, is refused.
+func expiresAtIn(r *tuplv1.Relationship) error {
+	ts := r.GetExpiresAt()
+	switch {
+	case ts == nil:
+		return nil
+	case !ts.IsValid() || ts.GetSeconds() < 0 || (ts.GetSeconds() == 0 && ts.GetNanos() < 1000):
+		return datastore.Invalid("expires_at %v is out of range: it must be after 1970 and before the year 10000", ts.AsTime())
+	case ts.GetNanos()%1000 != 0:
+		return datastore.Invalid("expires_at %v has nanoseconds: it is kept to the microsecond", ts.AsTime())
+	}
+	return nil
 }
 
 func relOut(r tuple.Relationship) *tuplv1.Relationship {
-	return &tuplv1.Relationship{Resource: objectOut(r.Resource), Relation: r.Relation, Subject: subjectOut(r.Subject)}
+	out := &tuplv1.Relationship{Resource: objectOut(r.Resource), Relation: r.Relation, Subject: subjectOut(r.Subject)}
+	if r.Expiration != 0 {
+		out.ExpiresAt = timestamppb.New(r.Expiration.Time())
+	}
+	return out
 }
 
 func relsOut(rs []tuple.Relationship) []*tuplv1.Relationship {

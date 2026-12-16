@@ -193,7 +193,19 @@ func (p *parser) file() (*File, error) {
 		case p.isKeyword("caveat"):
 			return nil, errAt(t, "caveats are not supported yet")
 		case p.isKeyword("use"):
-			return nil, errAt(t, "\"use\" directives (such as use expiration) are not supported yet")
+			p.next()
+			n := p.cur()
+			if n.kind != tIdent || n.text != "expiration" {
+				return nil, errAt(n, "expected \"expiration\" after \"use\", found %s: use expiration is the only directive", describe(n))
+			}
+			if len(f.Definitions) > 0 {
+				return nil, errAt(t, "\"use expiration\" must come before the first definition")
+			}
+			if f.UseExpiration {
+				return nil, errAt(t, "\"use expiration\" is given twice")
+			}
+			p.next()
+			f.UseExpiration = true
 		case p.isKeyword("import"), p.isKeyword("partial"):
 			return nil, errAt(t, "%q is not supported yet", t.text)
 		default:
@@ -321,10 +333,15 @@ func (p *parser) typeRef() (*TypeRef, error) {
 	}
 	if p.isKeyword("with") {
 		w := p.next()
-		if n := p.cur(); n.kind == tIdent && n.text == "expiration" {
-			return nil, errAt(w, "relationship expiration (with expiration) is not supported yet")
+		n := p.cur()
+		if n.kind != tIdent || n.text != "expiration" {
+			return nil, errAt(w, "caveats (with ...) are not supported yet")
 		}
-		return nil, errAt(w, "caveats (with ...) are not supported yet")
+		p.next()
+		if p.isKeyword("and") || (p.cur().kind == tIdent && p.cur().text == "and") {
+			return nil, errAt(p.cur(), "caveats (with expiration and ...) are not supported yet")
+		}
+		ref.Expiration = true
 	}
 	return ref, nil
 }

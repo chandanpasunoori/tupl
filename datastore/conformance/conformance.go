@@ -29,6 +29,9 @@ type Backend struct {
 	// or server instance would open it. Tests that need it are skipped when it
 	// is nil.
 	Reopen func(t testing.TB, ds datastore.Datastore) datastore.Datastore
+	// NoExpiration skips the expiration tests, for a backend that doesn't
+	// store expirations yet and refuses them.
+	NoExpiration bool
 }
 
 // Run runs the suite.
@@ -67,6 +70,7 @@ func Run(t *testing.T, b Backend) {
 		{"SharedRevisionOrder", testSharedRevisionOrder},
 		{"SharedWatch", testSharedWatch},
 		{"Durable", testDurable},
+		{"Expiration", testExpiration},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, b) })

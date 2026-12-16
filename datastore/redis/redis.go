@@ -276,6 +276,9 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 	if err := datastore.ValidateWrite(req); err != nil {
 		return 0, err
 	}
+	if err := datastore.NoExpirations(req, "redis"); err != nil {
+		return 0, err
+	}
 	if err := s.open(ctx); err != nil {
 		return 0, err
 	}

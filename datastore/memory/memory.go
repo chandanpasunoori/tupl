@@ -51,13 +51,19 @@ type Store struct {
 	closed     bool
 }
 
+// entry is one relationship key: rel without an expiration, and its
+// versions, each with the expiration it had.
 type entry struct {
 	rel      tuple.Relationship
 	versions []interval
 }
 
-// interval is a span of revisions [from, to) in which a relationship exists.
-type interval struct{ from, to datastore.Revision }
+// interval is a span of revisions [from, to) in which a relationship exists,
+// with the expiration it has then.
+type interval struct {
+	from, to datastore.Revision
+	exp      tuple.Expiration
+}
 
 type deadInterval struct {
 	key string
@@ -88,17 +94,36 @@ func New(opts ...Option) *Store {
 
 var _ datastore.Datastore = (*Store)(nil)
 
-func (e *entry) visible(r datastore.Revision) bool {
+// at returns the version visible at r.
+func (e *entry) at(r datastore.Revision) (interval, bool) {
 	for _, v := range e.versions {
 		if v.from <= r && r < v.to {
-			return true
+			return v, true
 		}
 	}
-	return false
+	return interval{}, false
+}
+
+func (e *entry) visible(r datastore.Revision) bool {
+	_, ok := e.at(r)
+	return ok
 }
 
 func (e *entry) live() bool {
 	return len(e.versions) > 0 && e.versions[len(e.versions)-1].to == live
+}
+
+// current returns the live relationship, with its expiration. Only for a
+// live entry.
+func (e *entry) current() tuple.Relationship {
+	r := e.rel
+	r.Expiration = e.versions[len(e.versions)-1].exp
+	return r
+}
+
+// unexpired reports whether the entry is live and hasn't expired at now.
+func (e *entry) unexpired(now time.Time) bool {
+	return e.live() && !e.versions[len(e.versions)-1].exp.Expired(now)
 }
 
 // Head returns the latest revision.
@@ -161,7 +186,10 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 		}
 		rels := make([]tuple.Relationship, len(keys))
 		for i, k := range keys {
-			rels[i] = r.s.entries[k].rel
+			e := r.s.entries[k]
+			v, _ := e.at(r.rev)
+			rels[i] = e.rel
+			rels[i].Expiration = v.exp
 		}
 		r.s.mu.RUnlock()
 		for _, rel := range rels {
@@ -256,9 +284,10 @@ type overlay struct {
 	deleted map[string]bool
 }
 
-// anyMatch reports whether a live relationship, after applying ov, matches f.
-func (s *Store) anyMatch(f datastore.Filter, ov *overlay) bool {
-	keep := func(e *entry) bool { return e.live() && (ov == nil || !ov.deleted[e.rel.String()]) }
+// anyMatch reports whether a live relationship, unexpired at now, matches f
+// after applying ov.
+func (s *Store) anyMatch(f datastore.Filter, ov *overlay, now time.Time) bool {
+	keep := func(e *entry) bool { return e.unexpired(now) && (ov == nil || !ov.deleted[e.rel.String()]) }
 	if len(s.matching(f, keep, "")) > 0 {
 		return true
 	}
@@ -270,9 +299,9 @@ func (s *Store) anyMatch(f datastore.Filter, ov *overlay) bool {
 	return false
 }
 
-func (s *Store) checkConditions(list []datastore.Precondition, post bool, ov *overlay) error {
+func (s *Store) checkConditions(list []datastore.Precondition, post bool, ov *overlay, now time.Time) error {
 	for i, c := range list {
-		matched := s.anyMatch(c.Filter, ov)
+		matched := s.anyMatch(c.Filter, ov, now)
 		if matched != (c.Must == datastore.Match) {
 			return &datastore.ConditionError{Post: post, Index: i, Condition: c}
 		}
@@ -306,33 +335,41 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 	if req.IfSchema != 0 && req.IfSchema != s.schemaRev() {
 		return 0, fmt.Errorf("%w: write expects the schema of revision %d, current is %d", datastore.ErrSchemaChanged, req.IfSchema, s.schemaRev())
 	}
-	if err := s.checkConditions(req.Preconditions, false, nil); err != nil {
+	now := req.At()
+	if err := s.checkConditions(req.Preconditions, false, nil, now); err != nil {
 		return 0, err
 	}
 	ov := &overlay{deleted: map[string]bool{}}
 	var deleted []tuple.Relationship
+	// An expired relationship still stored is absent: Touch and Create
+	// replace it, and Delete removes it.
+	replace := func(e *entry, k string) {
+		if e != nil && e.live() {
+			ov.deleted[k] = true
+			deleted = append(deleted, e.current())
+		}
+	}
 	for _, u := range req.Updates {
 		k := u.Rel.String()
 		e := s.entries[k]
-		exists := e != nil && e.live()
+		exists := e != nil && e.unexpired(now)
 		switch u.Op {
 		case datastore.Touch:
-			if !exists {
+			if !exists || e.current().Expiration != u.Rel.Expiration {
+				replace(e, k)
 				ov.created = append(ov.created, u.Rel)
 			}
 		case datastore.Create:
 			if exists {
 				return 0, fmt.Errorf("%w: %s", datastore.ErrAlreadyExists, k)
 			}
+			replace(e, k)
 			ov.created = append(ov.created, u.Rel)
 		case datastore.Delete:
-			if exists {
-				ov.deleted[k] = true
-				deleted = append(deleted, u.Rel)
-			}
+			replace(e, k)
 		}
 	}
-	if err := s.checkConditions(req.Postconditions, true, ov); err != nil {
+	if err := s.checkConditions(req.Postconditions, true, ov, now); err != nil {
 		return 0, err
 	}
 	if len(ov.created) == 0 && len(deleted) == 0 {
@@ -359,10 +396,11 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 		return datastore.DeleteResult{}, err
 	}
 	defer s.mu.Unlock()
-	if err := s.checkConditions(req.Preconditions, false, nil); err != nil {
+	now := req.At()
+	if err := s.checkConditions(req.Preconditions, false, nil, now); err != nil {
 		return datastore.DeleteResult{}, err
 	}
-	keys := s.matching(req.Filter, (*entry).live, "")
+	keys := s.matching(req.Filter, func(e *entry) bool { return e.unexpired(now) }, "")
 	more := false
 	if req.Limit > 0 && len(keys) > req.Limit {
 		if !req.AllowPartial {
@@ -374,9 +412,9 @@ func (s *Store) Delete(ctx context.Context, req datastore.DeleteRequest) (datast
 	rels := make([]tuple.Relationship, len(keys))
 	for i, k := range keys {
 		ov.deleted[k] = true
-		rels[i] = s.entries[k].rel
+		rels[i] = s.entries[k].current()
 	}
-	if err := s.checkConditions(req.Postconditions, true, ov); err != nil {
+	if err := s.checkConditions(req.Postconditions, true, ov, now); err != nil {
 		return datastore.DeleteResult{}, err
 	}
 	res := datastore.DeleteResult{Revision: s.head, Count: len(keys), More: more}
@@ -399,7 +437,7 @@ func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (dat
 	if cur := s.schemaRev(); req.IfSchema != cur {
 		return 0, fmt.Errorf("%w: schema write expects revision %d, current is %d", datastore.ErrSchemaChanged, req.IfSchema, cur)
 	}
-	if err := s.checkConditions(req.Preconditions, false, nil); err != nil {
+	if err := s.checkConditions(req.Preconditions, false, nil, time.Now()); err != nil {
 		return 0, err
 	}
 	text := req.Text
@@ -409,21 +447,25 @@ func (s *Store) WriteSchema(ctx context.Context, req datastore.SchemaWrite) (dat
 // commit applies a change as the next revision. The write lock must be held.
 func (s *Store) commit(created, deleted []tuple.Relationship, schema *string) datastore.Revision {
 	rev := s.head + 1
-	for _, r := range created {
-		k := r.String()
-		e := s.entries[k]
-		if e == nil {
-			e = &entry{rel: r}
-			s.entries[k] = e
-			s.index(k, r)
-		}
-		e.versions = append(e.versions, interval{from: rev, to: live})
-	}
+	// Deletes first: a key replaced in this revision, to change its
+	// expiration, closes its old version before the new one opens.
 	for _, r := range deleted {
 		k := r.String()
 		e := s.entries[k]
 		e.versions[len(e.versions)-1].to = rev
 		s.dead = append(s.dead, deadInterval{key: k, to: rev})
+	}
+	for _, r := range created {
+		k := r.String()
+		e := s.entries[k]
+		if e == nil {
+			key := r
+			key.Expiration = 0
+			e = &entry{rel: key}
+			s.entries[k] = e
+			s.index(k, key)
+		}
+		e.versions = append(e.versions, interval{from: rev, to: live, exp: r.Expiration})
 	}
 	if schema != nil {
 		s.schemas = append(s.schemas, datastore.StoredSchema{Text: *schema, Revision: rev})

@@ -78,6 +78,10 @@ Two questions go the other way:
 
 Both return pages, and every page reads the same revision.
 
+## Expiring relationships
+
+A relationship can carry an expiration, such as access for the length of a contract or a ban for a week. Until then it counts like any other, and from then on it counts as absent everywhere, without a write. The schema says which subject types may expire (`user with expiration`). See [expiring relationships](schema.md#expiring-relationships).
+
 ## Revisions and consistency
 
 Every write makes a new **revision** of the store, and every read happens at one revision. A reply names it with an opaque token: `writtenAt` for a write, `checkedAt` or `readAt` for a read.
@@ -105,4 +109,4 @@ If access control already lives somewhere else, you can run tupl beside it befor
 - **Authentication.** tupl trusts the subject you name. Your application decides who the user is.
 - **Ids.** Ids are case-sensitive ASCII, so normalise emails and similar ids in your application.
 - **Acting on the answer.** tupl decides; your application enforces.
-- **Conditions and expiry.** Caveats, which decide at check time from request context, and relationships that expire aren't supported yet. See what's [not supported yet](schema.md#not-supported-yet).
+- **Conditions.** Caveats, which decide at check time from request context, aren't supported yet. See what's [not supported yet](schema.md#not-supported-yet).

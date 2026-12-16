@@ -9,6 +9,9 @@ import (
 // use a different operator get parentheses, so precedence is always explicit.
 func Format(f *File) string {
 	var b strings.Builder
+	if f.UseExpiration {
+		b.WriteString("use expiration\n\n")
+	}
 	for i, d := range f.Definitions {
 		if i > 0 {
 			b.WriteString("\n")

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"iter"
 	"strings"
+	"time"
 
 	"github.com/chandanpasunoori/tupl/tuple"
 )
@@ -129,6 +130,20 @@ type WriteRequest struct {
 	// IfSchema, when non-zero, makes the write fail with ErrSchemaChanged
 	// unless the current schema was written at this revision.
 	IfSchema Revision
+	// Now is the moment the write happens at: a stored relationship that
+	// has expired by then counts as absent, for Create, Touch and the
+	// conditions. Zero means the time the write starts.
+	Now time.Time
+}
+
+// At returns req.Now, or the current time when it is zero.
+func (req WriteRequest) At() time.Time { return orNow(req.Now) }
+
+func orNow(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Now()
+	}
+	return t
 }
 
 // DeleteRequest deletes the relationships that match Filter, in key order.
@@ -143,7 +158,13 @@ type DeleteRequest struct {
 	DryRun         bool
 	Preconditions  []Precondition
 	Postconditions []Precondition
+	// Now is as in WriteRequest: relationships expired by then neither
+	// match nor count.
+	Now time.Time
 }
+
+// At returns req.Now, or the current time when it is zero.
+func (req DeleteRequest) At() time.Time { return orNow(req.Now) }
 
 // DeleteResult reports a delete. Revision is the head when nothing was
 // deleted.
@@ -352,6 +373,7 @@ func (e *ConditionError) Unwrap() error { return ErrPrecondition }
 // no relationship twice, valid condition filters.
 func ValidateWrite(req WriteRequest) error {
 	seen := make(map[string]bool, len(req.Updates))
+	now := req.At()
 	for _, u := range req.Updates {
 		if u.Op != Touch && u.Op != Create && u.Op != Delete {
 			return invalid("unknown operation %d", int(u.Op))
@@ -364,8 +386,22 @@ func ValidateWrite(req WriteRequest) error {
 			return invalid("relationship %s appears more than once in the request", k)
 		}
 		seen[k] = true
+		if u.Op != Delete && u.Rel.Expiration.Expired(now) {
+			return invalid("%s: its expiration has already passed", u.Rel.Full())
+		}
 	}
 	return ValidateConditions(req.Preconditions, req.Postconditions)
+}
+
+// NoExpirations refuses a write that sets an expiration, for a backend that
+// doesn't store them yet, so that none is dropped without a word.
+func NoExpirations(req WriteRequest, backend string) error {
+	for _, u := range req.Updates {
+		if u.Op != Delete && u.Rel.Expiration != 0 {
+			return invalid("%s: the %s datastore doesn't store expirations yet", u.Rel.Full(), backend)
+		}
+	}
+	return nil
 }
 
 // ValidateConditions checks condition filters.

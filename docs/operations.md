@@ -43,6 +43,8 @@ Instances share one datastore; the memory store can't be shared. Each instance k
 
 A read with the default consistency may lag a write made on another instance by the store's poll interval, and by at most `max_staleness` (5 seconds by default) plus that interval. When a read must see a write, pass the write's token as `atLeastAsFresh`, which works on any instance. See [consistency](server.md#consistency).
 
+Each instance judges [expirations](schema.md#expiring-relationships) by its own clock. So for a moment around an expiration, two instances can answer differently, by as much as their clocks differ. Keep the clocks in step with NTP.
+
 ## History and tokens
 
 Every store keeps superseded revisions readable for one hour, and `tupl serve` doesn't change that yet. A token older than that is refused with `failed_precondition`, reason `revision_unavailable`. A Watch that starts from it ends with an error. A client holding a token that old drops it and reads again, as one that caches anything must after a Watch error.

@@ -132,6 +132,37 @@ A schema write is refused if it would strand stored relationships:
 
 The error lists each kind with a count and a few examples. With Force the schema is written anyway and the result lists the same. The stranded relationships stay stored and grant nothing. DryRun reports what a write would do without writing.
 
+## Expiring relationships
+
+A relationship can stop counting at a set time: a trial, a contractor's access, a temporary ban. Allow it in the schema with `use expiration` at the top and `with expiration` on the subject types that may expire:
+
+```
+use expiration
+
+definition user {}
+
+definition document {
+	relation viewer: user | user with expiration
+	relation banned: user with expiration
+	permission view = viewer - banned
+}
+```
+
+Then write the relationship with its expiration, an RFC 3339 time:
+
+```
+document:readme#viewer@user:alice[expiration:2026-12-31T00:00:00Z]
+```
+
+- **Strict types.** `user with expiration` accepts only relationships that expire, and `user` only those that don't. List both to accept both. A schema change that drops `with expiration` strands the expiring relationships, as any change of allowed types does. This follows SpiceDB's code, which keeps the trait as the relation's `required_expiration`, although its documentation doesn't say so.
+- **One expiration per relationship.** It isn't part of the key: touching a relationship with another expiration, or none, replaces it.
+- **Expired means absent everywhere.** From its expiration on, a relationship doesn't count in checks, lookups or Expand. Reads and exports leave it out, and write conditions don't see it. Create succeeds over it, where SpiceDB returns an error until it is cleaned up.
+- **A write refuses an expiration that has already passed**, so an import of old data fails loudly instead of disappearing.
+- **The time is the server's.** Each request is judged at one moment, taken when it arrives. That includes a read at an older revision: its relationships expire by the current time, not by the revision's.
+- **To the microsecond.** Expirations are kept in microseconds, in UTC.
+
+A check's result is cached only until the earliest expiration it read, including one on the subtracted side of an exclusion, such as a ban: once the ban ends, so does the cached denial.
+
 ## Validation files
 
 `tupl validate file.yaml` runs a SpiceDB-style validation file:
@@ -174,7 +205,6 @@ tupl walks the expansion of the permission, expanding every subject set it meets
 Each of these gives a "not supported yet" error, not a generic parse failure:
 
 - caveats (`caveat`, `with name`), and caveat context in assertions;
-- relationship expiration (`use expiration`, `with expiration`);
 - arrow functions (`.any()`, `.all()`);
 - nested arrows (`a->b->c`);
 - composable schemas (`import`, `partial`);
@@ -200,6 +230,10 @@ Each of these gives a "not supported yet" error, not a generic parse failure:
 | Same relationship twice in one write, under any operations | error | error | verified |
 | Delete of a missing relationship | no-op | no-op | unverified |
 | Create of an existing relationship | error | error (AlreadyExists) | unverified |
+| `with expiration` | the type accepts only expiring relationships; list the plain type too to accept both | the same, as the code reads (`required_expiration` on the allowed relation) | unverified: the code, not the docs |
+| Create over an expired relationship not yet cleaned up | succeeds, replacing it | error | verified (docs) |
+| A write with an expiration in the past | refused | unverified | unverified |
+| Whose clock expires relationships | the tupl server's, once per request | the datastore's | verified (docs) |
 | Ids | adds `@ . : ~ %` to SpiceDB's set | `[a-zA-Z0-9/_\|\-=+]` | unverified |
 | Relationships the schema doesn't allow | ignored by Check | refused at write; unverified whether stored ones are read | unverified |
 | Schema change that strands relationships | refused unless forced; force keeps them stored and inert | refused, with no force option | unverified |

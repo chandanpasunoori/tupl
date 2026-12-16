@@ -50,7 +50,7 @@ func (e *Evaluator) LookupResources(ctx context.Context, typ, permission string,
 func (e *Evaluator) candidates(ctx context.Context, typ, permission string, sub tuple.Subject) ([]string, error) {
 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission}
 	if c := e.opts.Walks; c != nil {
-		if ids, ok := c.get(k); ok {
+		if ids, ok := c.get(k, e.opts.Now); ok {
 			return ids, nil
 		}
 	}
@@ -65,7 +65,7 @@ func (e *Evaluator) candidates(ctx context.Context, typ, permission string, sub 
 	}
 	slices.Sort(ids)
 	if c := e.opts.Walks; c != nil {
-		c.put(k, ids)
+		c.put(k, ids, e.opts.Now)
 	}
 	return ids, nil
 }

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"iter"
 	"sync"
+	"time"
 
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/eval"
@@ -195,10 +196,32 @@ func (s *Snapshot) SchemaRevision() Revision { return s.loaded.rev }
 // Reader returns the datastore reader at the snapshot.
 func (s *Snapshot) Reader() datastore.Reader { return s.reader }
 
-// Evaluator returns a new evaluator at the snapshot, with the engine's limits.
-// Use one per request.
-func (s *Snapshot) Evaluator() *eval.Evaluator {
-	return eval.New(s.loaded.schema, s.reader, s.z.opts)
+// Evaluator returns a new evaluator at the snapshot, with the engine's limits,
+// that judges expirations at the time it is made. Use one per request.
+func (s *Snapshot) Evaluator() *eval.Evaluator { return s.EvaluatorAt(time.Time{}) }
+
+// EvaluatorAt is Evaluator judging expirations at now, such as the moment a
+// request arrived; the zero time means the time it is made.
+func (s *Snapshot) EvaluatorAt(now time.Time) *eval.Evaluator {
+	opts := s.z.opts
+	opts.Now = now
+	return eval.New(s.loaded.schema, s.reader, opts)
+}
+
+type nowKey struct{}
+
+// WithNow returns a context in which the engine judges expirations at now
+// instead of the time each call runs: one request, one moment.
+func WithNow(ctx context.Context, now time.Time) context.Context {
+	return context.WithValue(ctx, nowKey{}, now)
+}
+
+// NowOf returns the moment WithNow set in ctx, or the current time.
+func NowOf(ctx context.Context) time.Time {
+	if t, ok := ctx.Value(nowKey{}).(time.Time); ok {
+		return t
+	}
+	return time.Now()
 }
 
 func (z *Engine) schemaOf(ctx context.Context, r datastore.Reader) (*loadedSchema, error) {
@@ -236,7 +259,7 @@ func (z *Engine) evaluator(ctx context.Context) (*eval.Evaluator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return snap.Evaluator(), nil
+	return snap.EvaluatorAt(NowOf(ctx)), nil
 }
 
 // ReadSchema returns the text of the schema and the token of the revision it

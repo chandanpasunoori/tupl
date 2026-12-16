@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/tuple"
@@ -138,23 +139,23 @@ func TestWalkCacheEviction(t *testing.T) {
 	}
 	ids := []string{"a", "b"}
 	c := NewWalkCache(0)
-	c.put(key("x"), ids)
+	c.put(key("x"), ids, t0)
 	one := c.used
 	if one != 0 {
 		t.Fatalf("a zero budget kept %d bytes", one)
 	}
 	probe := NewWalkCache(1 << 20)
-	probe.put(key("x"), ids)
+	probe.put(key("x"), ids, t0)
 	size := probe.Stats().Bytes
 	c = NewWalkCache(2 * size)
-	c.put(key("x"), ids)
-	c.put(key("y"), ids)
-	c.get(key("x")) // x is now the most recently used
-	c.put(key("z"), ids)
-	if _, ok := c.get(key("y")); ok {
+	c.put(key("x"), ids, t0)
+	c.put(key("y"), ids, t0)
+	c.get(key("x"), t0) // x is now the most recently used
+	c.put(key("z"), ids, t0)
+	if _, ok := c.get(key("y"), t0); ok {
 		t.Fatal("y, the least recently used, was kept")
 	}
-	if _, ok := c.get(key("x")); !ok {
+	if _, ok := c.get(key("x"), t0); !ok {
 		t.Fatal("x, used since, was dropped")
 	}
 	if s := c.Stats(); s.Evictions != 1 || s.Entries != 2 || s.Bytes != 2*size {
@@ -164,8 +165,8 @@ func TestWalkCacheEviction(t *testing.T) {
 	for i := range big {
 		big[i] = strings.Repeat("x", 10)
 	}
-	c.put(key("big"), big)
-	if _, ok := c.get(key("big")); ok || c.Stats().Entries != 2 {
+	c.put(key("big"), big, t0)
+	if _, ok := c.get(key("big"), t0); ok || c.Stats().Entries != 2 {
 		t.Fatalf("an entry over the budget was kept: %+v", c.Stats())
 	}
 }
@@ -179,7 +180,7 @@ func TestWalkCacheAccounting(t *testing.T) {
 	}
 	sizeOf := func(k walkKey, ids []string) int64 {
 		probe := NewWalkCache(1 << 30)
-		probe.put(k, ids)
+		probe.put(k, ids, t0)
 		return probe.Stats().Bytes
 	}
 	small := []string{"a"}
@@ -195,22 +196,32 @@ func TestWalkCacheAccounting(t *testing.T) {
 	}
 	c := NewWalkCache(3 * s)
 	for _, id := range []string{"u1", "u2", "u3"} {
-		c.put(key(id), small)
+		c.put(key(id), small, t0)
 	}
-	c.put(key("u4"), big)
+	c.put(key("u4"), big, t0)
 	if st := c.Stats(); st.Bytes > 3*s || st.Entries != 2 || st.Evictions != 2 {
 		t.Fatalf("after a put that needs two evictions: %+v, want at most %d bytes, 2 entries and 2 evictions", st, 3*s)
 	}
-	if _, ok := c.get(key("u4")); !ok {
+	if _, ok := c.get(key("u4"), t0); !ok {
 		t.Fatal("the big entry wasn't kept")
 	}
 
 	// Two lookups that miss at once both put the same walk.
 	c = NewWalkCache(1 << 20)
-	c.put(key("u1"), small)
-	c.put(key("u1"), small)
+	c.put(key("u1"), small, t0)
+	c.put(key("u1"), small, t0)
 	if st := c.Stats(); st.Entries != 1 || st.Bytes != s {
 		t.Fatalf("a key put twice: %+v, want 1 entry of %d bytes", st, s)
+	}
+	// An older walk replaces the one kept, and still counts once.
+	c = NewWalkCache(1 << 20)
+	c.put(key("u1"), small, t0.Add(time.Hour))
+	c.put(key("u1"), small, t0)
+	if _, ok := c.get(key("u1"), t0); !ok {
+		t.Fatal("the older walk, put second, wasn't kept")
+	}
+	if st := c.Stats(); st.Entries != 1 || st.Bytes != s {
+		t.Fatalf("an older walk put over a newer one: %+v, want 1 entry of %d bytes", st, s)
 	}
 
 	// A floor on honest accounting, not the exact formula: every id costs
@@ -224,3 +235,6 @@ func TestWalkCacheAccounting(t *testing.T) {
 		t.Fatalf("%d ids of %d bytes count %d bytes, under %d", n, l, got, n*(l+16))
 	}
 }
+
+// t0 is the moment the walk cache tests compute at.
+var t0 = time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)

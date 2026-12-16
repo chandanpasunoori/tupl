@@ -185,10 +185,7 @@ func (s *solver) define(n node) (formula, error) {
 		}
 		or.kids = append(or.kids, constant(found))
 	}
-	for _, t := range m.Types {
-		if t.Relation == "" {
-			continue
-		}
+	for _, t := range subjectSets(m) {
 		subs, err := c.subjects(n, &datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
 		if err != nil {
 			return formula{}, err

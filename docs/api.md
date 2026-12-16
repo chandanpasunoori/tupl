@@ -10,7 +10,7 @@ The examples are Connect JSON: field names are lowerCamelCase, enums are their n
 | :-- | :-- | :-- |
 | ObjectRef | `type`, `id` | an object, such as `document:readme` |
 | SubjectRef | `type`, `id`, `relation` | an object (`user:alice`), every object of a type (`id` `*`), or the holders of a relation on an object (`group:eng#member`) |
-| Relationship | `resource` (ObjectRef), `relation`, `subject` (SubjectRef) | the subject has the relation on the resource |
+| Relationship | `resource` (ObjectRef), `relation`, `subject` (SubjectRef), `expiresAt` | the subject has the relation on the resource, until `expiresAt` when it is set: an RFC 3339 time in JSON, kept to the microsecond. See [expiring relationships](schema.md#expiring-relationships) |
 | RelationshipFilter | `all`, `resourceType`, `resourceId`, `relation`, `subject` (SubjectFilter) | an empty field matches anything, but a filter must set `all`, `resourceType` or `subject` |
 | SubjectFilter | `type`, `id`, `relation`, `nonWildcard` | an empty `id` matches any id, including `*`, and `*` matches only the wildcard. A `relation` left out matches any; `""` matches subjects without one |
 | Condition | `filter` (RelationshipFilter), `must` | `must` is `MUST_MATCH` or `MUST_NOT_MATCH` |
@@ -138,6 +138,8 @@ An atomic write: every update and condition holds, or nothing is written. Scope 
 | `preconditions` | Conditions checked against the state before the write |
 | `postconditions` | Conditions checked against the state the write produces, for invariants such as "a document keeps an owner" |
 
+An expired relationship counts as absent: `OP_CREATE` succeeds over it, and conditions don't see it. `OP_TOUCH` with a different `expiresAt`, or none, replaces the stored one. A relationship whose `expiresAt` has already passed is refused with `invalid_argument`.
+
 The reply's `writtenAt` is the revision written. Use it as `atLeastAsFresh` to read your own write. A failed condition is `failed_precondition`, reason `precondition`. Updates and conditions together are limited to `max_write_updates` (1000). Every relationship must be allowed by the schema.
 
 ```
@@ -171,7 +173,7 @@ The stored relationships that match a filter, in pages. Scope `read`.
 | `consistency`, `limit`, `cursor` | as in LookupResources |
 | `filter` | RelationshipFilter |
 
-The reply has `relationships`, `nextCursor` and `readAt`.
+The reply has `relationships`, `nextCursor` and `readAt`. Relationships that have expired are left out, and the rest carry their `expiresAt`.
 
 ### ImportRelationships
 
@@ -179,7 +181,7 @@ One batch of an import: every relationship is touched, so a batch sent twice end
 
 ### ExportRelationships
 
-Every stored relationship at one revision, as a stream. Scope `read`. The request is a `consistency`. Each message has up to `max_page_size` `relationships`, in key order, and the same `readAt`.
+Every stored relationship at one revision, as a stream, leaving out those that have expired. Scope `read`. The request is a `consistency`. Each message has up to `max_page_size` `relationships`, in key order, with their `expiresAt`, and the same `readAt`.
 
 ## SchemaService
 

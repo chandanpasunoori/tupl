@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/schema"
@@ -62,6 +63,10 @@ type Options struct {
 	// Walks, if set, keeps lookups' walks between their pages. It must
 	// belong to the store the evaluator reads.
 	Walks *WalkCache
+	// Now is the moment the request is answered at: a relationship that
+	// has expired by then counts as absent. The zero time means the time
+	// New is called. One request uses one now throughout.
+	Now time.Time
 }
 
 const (
@@ -83,7 +88,7 @@ var (
 // per request: it memoises results, and isn't safe for concurrent use.
 type Evaluator struct {
 	schema *schema.Schema
-	reader datastore.Reader
+	reader *datastore.Unexpired
 	opts   Options
 	memo   map[memoKey]memoVal
 	stats  Stats
@@ -127,8 +132,19 @@ func New(s *schema.Schema, r datastore.Reader, opts Options) *Evaluator {
 	if opts.MaxWork <= 0 {
 		opts.MaxWork = DefaultMaxWork
 	}
-	return &Evaluator{schema: s, reader: r, opts: opts, memo: map[memoKey]memoVal{}}
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
+	return &Evaluator{schema: s, reader: datastore.Live(r, opts.Now), opts: opts, memo: map[memoKey]memoVal{}}
 }
+
+// Now returns the moment the evaluator answers at.
+func (e *Evaluator) Now() time.Time { return e.opts.Now }
+
+// Until returns how long the answers given so far hold: until the earliest
+// expiration still to come among every relationship read for them. Zero
+// means they hold for good at this revision.
+func (e *Evaluator) Until() tuple.Expiration { return e.reader.Next() }
 
 // Check answers one request. On any error the result is Denied.
 func (e *Evaluator) Check(ctx context.Context, req Request) (Result, error) {

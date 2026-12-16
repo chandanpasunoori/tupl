@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -21,7 +22,10 @@ func (s *Server) withRequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := rand.Text()[:16]
 		w.Header().Set(RequestIDHeader, id)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+		// The request's moment, for every expiration it judges: one request,
+		// one now, taken when it arrives.
+		ctx := tupl.WithNow(context.WithValue(r.Context(), requestIDKey{}, id), time.Now())
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 func mustParse(t *testing.T, src string) *File {
@@ -223,8 +225,6 @@ func TestFormatExprShort(t *testing.T) {
 func TestNotSupportedYet(t *testing.T) {
 	cases := []struct{ src, want string }{
 		{"caveat ip_allowed(ip ipaddress) { ip.in_cidr('1.0.0.0/8') }", "1:1: caveats are not supported yet"},
-		{"use expiration\ndefinition user {}", "1:1: \"use\" directives (such as use expiration) are not supported yet"},
-		{"definition doc { relation v: user with expiration }", "1:35: relationship expiration (with expiration) is not supported yet"},
 		{"definition doc { relation v: user with ip_allowed }", "1:35: caveats (with ...) are not supported yet"},
 		{"definition doc { relation v: user:* with ip_allowed }", "1:37: caveats (with ...) are not supported yet"},
 		{"definition doc { relation v: team#member with ip_allowed and expiration }", "1:42: caveats (with ...) are not supported yet"},
@@ -427,4 +427,58 @@ func FuzzParseFormat(f *testing.F) {
 			_, _ = Check(f)
 		}
 	})
+}
+
+func TestExpirationSyntax(t *testing.T) {
+	src := "use expiration\ndefinition user {}\ndefinition team { relation member: user }\n" +
+		"definition doc { relation v: user | user with expiration | user:* with expiration | team#member with expiration }"
+	s, err := Load(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := s.Text()
+	if !strings.HasPrefix(text, "use expiration\n\ndefinition user {}") ||
+		!strings.Contains(text, "relation v: user | user with expiration | user:* with expiration | team#member with expiration") {
+		t.Fatalf("formatted:\n%s", text)
+	}
+	if again, err := Load(text); err != nil || again.Text() != text {
+		t.Fatalf("the formatted schema doesn't load to itself: %v\n%s", err, text)
+	}
+	v := s.Member("doc", "v")
+	for _, c := range []struct {
+		sub     string
+		expires bool
+		want    bool
+	}{
+		{"user:a", false, true},
+		{"user:a", true, true},
+		{"user:*", true, true},
+		{"user:*", false, false},
+		{"team:x#member", true, true},
+		{"team:x#member", false, false},
+	} {
+		sub, err := tuple.ParseSubject(c.sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := v.AllowsRelationship(sub, c.expires); got != c.want {
+			t.Errorf("AllowsRelationship(%s, expires %v) = %v, want %v", c.sub, c.expires, got, c.want)
+		}
+		if !v.Allows(sub) {
+			t.Errorf("Allows(%s) = false: it is allowed one way or the other", c.sub)
+		}
+	}
+
+	for _, c := range []struct{ src, want string }{
+		{"definition user {}\ndefinition doc { relation v: user with expiration }", `user with expiration in relation doc#v needs "use expiration" at the top of the schema`},
+		{"use expiration\nuse expiration\ndefinition user {}", `"use expiration" is given twice`},
+		{"definition user {}\nuse expiration", `"use expiration" must come before the first definition`},
+		{"use caveats\ndefinition user {}", `expected "expiration" after "use"`},
+		{"use expiration\ndefinition user {}\ndefinition doc { relation v: user with expiration | user with expiration }", "user with expiration is listed twice"},
+		{"use expiration\ndefinition user {}\ndefinition doc { relation v: user with expiration and ip }", "caveats (with expiration and ...) are not supported yet"},
+	} {
+		if _, err := Load(c.src); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: got %v, want an error containing %q", c.src, err, c.want)
+		}
+	}
 }

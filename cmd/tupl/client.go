@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	zclient "github.com/chandanpasunoori/tupl/client"
 	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
@@ -149,17 +150,26 @@ func relPB(s string) (*tuplv1.Relationship, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tuplv1.Relationship{
+	out := &tuplv1.Relationship{
 		Resource: &tuplv1.ObjectRef{Type: r.Resource.Type, Id: r.Resource.ID}, Relation: r.Relation,
 		Subject: &tuplv1.SubjectRef{Type: r.Subject.Type, Id: r.Subject.ID, Relation: r.Subject.Relation},
-	}, nil
+	}
+	if r.Expiration != 0 {
+		out.ExpiresAt = timestamppb.New(r.Expiration.Time())
+	}
+	return out, nil
 }
 
+// relString writes r as Parse reads it, with its expiration.
 func relString(r *tuplv1.Relationship) string {
-	return tuple.Relationship{
+	out := tuple.Relationship{
 		Resource: tuple.Object{Type: r.GetResource().GetType(), ID: r.GetResource().GetId()}, Relation: r.GetRelation(),
 		Subject: tuple.Subject{Type: r.GetSubject().GetType(), ID: r.GetSubject().GetId(), Relation: r.GetSubject().GetRelation()},
-	}.String()
+	}
+	if ts := r.GetExpiresAt(); ts != nil {
+		out.Expiration = tuple.ExpiresAt(ts.AsTime())
+	}
+	return out.Full()
 }
 
 // filterPB parses type[:id][#relation] and an optional subject of the same form.
@@ -676,7 +686,7 @@ func (c *client) importOrder(ctx context.Context, lines []string) ([]string, err
 	ordered, _ := migrate.ImportOrder(s, rels)
 	out := make([]string, len(ordered))
 	for i, r := range ordered {
-		out[i] = r.String()
+		out[i] = r.Full()
 	}
 	return out, nil
 }

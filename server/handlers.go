@@ -60,9 +60,9 @@ func (p *permissions) Check(ctx context.Context, req *connect.Request[tuplv1.Che
 
 // check answers one request at rev, from the cache when it can.
 func (s *Server) check(ctx context.Context, rev datastore.Revision, er eval.Request, explain bool) (allowed bool, exp *eval.Explanation, cached bool, err error) {
-	key := er.String()
+	key, now := er.String(), tupl.NowOf(ctx)
 	if !explain {
-		if a, ok := s.cache.get(rev, key); ok {
+		if a, ok := s.cache.get(rev, key, now); ok {
 			s.metrics.cacheRequests.WithLabelValues("hit").Inc()
 			return a, nil, true, nil
 		}
@@ -72,7 +72,7 @@ func (s *Server) check(ctx context.Context, rev datastore.Revision, er eval.Requ
 	if err != nil {
 		return false, nil, false, err
 	}
-	ev := snap.Evaluator()
+	ev := snap.EvaluatorAt(now)
 	var res eval.Result
 	if explain {
 		res, exp, err = ev.Explain(ctx, er)
@@ -84,7 +84,7 @@ func (s *Server) check(ctx context.Context, rev datastore.Revision, er eval.Requ
 	}
 	allowed = res == eval.Allowed
 	if !explain {
-		s.cache.put(rev, key, allowed)
+		s.cache.put(rev, key, allowed, now, ev.Until())
 	}
 	return allowed, exp, false, nil
 }
@@ -146,7 +146,7 @@ func (s *Server) explainForLog(ctx context.Context, rev datastore.Revision, er e
 	if err != nil {
 		return "", ""
 	}
-	ev := snap.Evaluator()
+	ev := snap.EvaluatorAt(tupl.NowOf(ctx))
 	var exp *eval.Explanation
 	if withCause {
 		_, cause, exp, err = ev.Cause(ctx, er)
@@ -202,7 +202,7 @@ func (p *permissions) Expand(ctx context.Context, req *connect.Request[tuplv1.Ex
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	tree, err := snap.Evaluator().Expand(ctx, objectIn(m.GetResource()), m.GetRelation())
+	tree, err := snap.EvaluatorAt(tupl.NowOf(ctx)).Expand(ctx, objectIn(m.GetResource()), m.GetRelation())
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
@@ -234,7 +234,7 @@ func (p *permissions) LookupResources(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	ids, next, err := snap.Evaluator().LookupResources(ctx, m.GetResourceType(), m.GetPermission(), subjectIn(m.GetSubject()), after, limit)
+	ids, next, err := snap.EvaluatorAt(tupl.NowOf(ctx)).LookupResources(ctx, m.GetResourceType(), m.GetPermission(), subjectIn(m.GetSubject()), after, limit)
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
@@ -255,7 +255,7 @@ func (p *permissions) LookupSubjects(ctx context.Context, req *connect.Request[t
 	if err != nil {
 		return nil, s.toConnect(ctx, err)
 	}
-	ev := snap.Evaluator()
+	ev := snap.EvaluatorAt(tupl.NowOf(ctx))
 	res := objectIn(m.GetResource())
 	ids, next, err := ev.LookupSubjects(ctx, res, m.GetPermission(), m.GetSubjectType(), after, limit)
 	if err != nil {
@@ -282,6 +282,9 @@ func (h *relationships) WriteRelationships(ctx context.Context, req *connect.Req
 	}
 	var ops []tupl.WriteOp
 	for i, u := range m.GetUpdates() {
+		if err := expiresAtIn(u.GetRelationship()); err != nil {
+			return nil, s.toConnect(ctx, fmt.Errorf("update %d: %w", i, err))
+		}
 		r := relIn(u.GetRelationship())
 		switch u.GetOp() {
 		case tuplv1.Update_OP_TOUCH:
@@ -367,7 +370,7 @@ func (h *relationships) ReadRelationships(ctx context.Context, req *connect.Requ
 	}
 	resp := &tuplv1.ReadRelationshipsResponse{ReadAt: s.tokens.encode(rev)}
 	var last string
-	for r, err := range s.cfg.Datastore.At(rev).Query(ctx, filterIn(m.GetFilter()), datastore.Page{After: after, Limit: limit + 1}) {
+	for r, err := range datastore.Live(s.cfg.Datastore.At(rev), tupl.NowOf(ctx)).Query(ctx, filterIn(m.GetFilter()), datastore.Page{After: after, Limit: limit + 1}) {
 		if err != nil {
 			return nil, s.toConnect(ctx, err)
 		}
@@ -388,6 +391,9 @@ func (h *relationships) ImportRelationships(ctx context.Context, req *connect.Re
 	}
 	rels := make([]tuple.Relationship, len(m.GetRelationships()))
 	for i, r := range m.GetRelationships() {
+		if err := expiresAtIn(r); err != nil {
+			return nil, s.toConnect(ctx, fmt.Errorf("relationship %d: %w", i, err))
+		}
 		rels[i] = relIn(r)
 	}
 	tok, err := s.engine.Write(ctx, tupl.Touch(rels...))
@@ -405,7 +411,7 @@ func (h *relationships) ExportRelationships(ctx context.Context, req *connect.Re
 	}
 	token := s.tokens.encode(rev)
 	batch := &tuplv1.ExportRelationshipsResponse{ReadAt: token}
-	for r, err := range s.cfg.Datastore.At(rev).Query(ctx, datastore.Filter{All: true}, datastore.Page{}) {
+	for r, err := range datastore.Live(s.cfg.Datastore.At(rev), tupl.NowOf(ctx)).Query(ctx, datastore.Filter{All: true}, datastore.Page{}) {
 		if err != nil {
 			return s.toConnect(ctx, err)
 		}

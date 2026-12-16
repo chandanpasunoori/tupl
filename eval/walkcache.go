@@ -3,6 +3,7 @@ package eval
 import (
 	"container/list"
 	"sync"
+	"time"
 
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/tuple"
@@ -34,10 +35,15 @@ type walkKey struct {
 	perm string
 }
 
+// walkEntry is a walk and the now it was made at. Expirations only take
+// relationships away, so a walk holds every candidate of any later moment at
+// the same revision: it serves requests from then on, and never an older
+// one, which might need a relationship that expired in between.
 type walkEntry struct {
 	key  walkKey
 	ids  []string
 	size int64
+	from time.Time
 }
 
 // WalkCacheStats are a cache's counts since it was made, and what it holds.
@@ -59,11 +65,11 @@ func (c *WalkCache) Stats() WalkCacheStats {
 	return WalkCacheStats{Hits: c.hits, Misses: c.misses, Evictions: c.evictions, Bytes: c.used, Entries: len(c.entries)}
 }
 
-func (c *WalkCache) get(k walkKey) ([]string, bool) {
+func (c *WalkCache) get(k walkKey, now time.Time) ([]string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, ok := c.entries[k]
-	if !ok {
+	if !ok || now.Before(el.Value.(*walkEntry).from) {
 		c.misses++
 		return nil, false
 	}
@@ -72,10 +78,11 @@ func (c *WalkCache) get(k walkKey) ([]string, bool) {
 	return el.Value.(*walkEntry).ids, true
 }
 
-// put keeps ids for k, dropping the least recently used entries to make
-// room. ids must not change after. An entry bigger than the whole budget
-// isn't kept.
-func (c *WalkCache) put(k walkKey, ids []string) {
+// put keeps ids for k, walked at now, dropping the least recently used
+// entries to make room. ids must not change after. An entry bigger than the
+// whole budget isn't kept. A walk made earlier than the one kept replaces it,
+// since it serves more requests.
+func (c *WalkCache) put(k walkKey, ids []string, now time.Time) {
 	size := int64(96 + len(k.sub.Type) + len(k.sub.ID) + len(k.sub.Relation) + len(k.typ) + len(k.perm))
 	for _, id := range ids {
 		size += int64(16 + len(id))
@@ -86,8 +93,14 @@ func (c *WalkCache) put(k walkKey, ids []string) {
 		return
 	}
 	if el, ok := c.entries[k]; ok {
-		c.order.MoveToFront(el)
-		return
+		e := el.Value.(*walkEntry)
+		if !now.Before(e.from) {
+			c.order.MoveToFront(el)
+			return
+		}
+		c.order.Remove(el)
+		delete(c.entries, k)
+		c.used -= e.size
 	}
 	for c.used+size > c.budget {
 		last := c.order.Back()
@@ -97,6 +110,6 @@ func (c *WalkCache) put(k walkKey, ids []string) {
 		c.used -= e.size
 		c.evictions++
 	}
-	c.entries[k] = c.order.PushFront(&walkEntry{key: k, ids: ids, size: size})
+	c.entries[k] = c.order.PushFront(&walkEntry{key: k, ids: ids, size: size, from: now})
 	c.used += size
 }

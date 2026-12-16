@@ -9,10 +9,10 @@ format drops comments @@ schema/format.go @@ ./schema @@ b.WriteString(indent + 
 format drops parentheses @@ schema/format.go @@ ./schema @@ writeOperand(b, e.Sub, isBinary(e.Sub)) @@ writeOperand(b, e.Sub, false)
 arrow over wildcard allowed @@ schema/check.go @@ ./schema @@ c.errorf(a.Pos, "%s->%s walks relation %q, which allows the wildcard @@ c.warnf(a.Pos, "%s->%s walks relation %q, which allows the wildcard
 
-memory ignores postconditions @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov); err != nil {<NL><TAB><TAB>return 0, err @@ error(nil); err != nil {<NL><TAB><TAB>return 0, err
-memory postconditions see the old state @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov); err != nil {<NL><TAB><TAB>return 0 @@ s.checkConditions(req.Postconditions, true, nil); err != nil {<NL><TAB><TAB>return 0
-memory delete ignores postconditions @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov); err != nil {<NL><TAB><TAB>return datastore.DeleteResult{} @@ error(nil); err != nil {<NL><TAB><TAB>return datastore.DeleteResult{}
-memory touch of an existing tuple is a change @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists {<NL><TAB><TAB><TAB><TAB>ov.created @@ if true {<NL><TAB><TAB><TAB><TAB>ov.created
+memory ignores postconditions @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov, now); err != nil {<NL><TAB><TAB>return 0, err @@ error(nil); err != nil {<NL><TAB><TAB>return 0, err
+memory postconditions see the old state @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov, now); err != nil {<NL><TAB><TAB>return 0 @@ s.checkConditions(req.Postconditions, true, nil, now); err != nil {<NL><TAB><TAB>return 0
+memory delete ignores postconditions @@ datastore/memory/memory.go @@ ./datastore/memory @@ s.checkConditions(req.Postconditions, true, ov, now); err != nil {<NL><TAB><TAB>return datastore.DeleteResult{} @@ error(nil); err != nil {<NL><TAB><TAB>return datastore.DeleteResult{}
+memory touch of an existing tuple is a change @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists || e.current().Expiration != u.Rel.Expiration { @@ if true {
 memory create of an existing tuple succeeds @@ datastore/memory/memory.go @@ ./datastore/memory @@ if exists {<NL><TAB><TAB><TAB><TAB>return 0, fmt.Errorf @@ if exists && false {<NL><TAB><TAB><TAB><TAB>return 0, fmt.Errorf
 memory deleted tuples stay visible @@ datastore/memory/memory.go @@ ./datastore/memory @@ if v.from <= r && r < v.to { @@ if v.from <= r {
 memory watch skips expired history @@ datastore/memory/memory.go @@ ./datastore/memory @@ if after < s.oldest || after > s.head { @@ if after > s.head {
@@ -31,7 +31,7 @@ duplicate updates allowed @@ datastore/datastore.go @@ ./datastore/memory @@ if 
 
 eval exclusion evaluated as union @@ eval/check.go @@ ./eval @@ if !base.ok {<NL><TAB><TAB><TAB>return base, exp, nil<NL><TAB><TAB>} @@ if !base.ok {<NL><TAB><TAB><TAB>return c.expr(n, e.Sub)<NL><TAB><TAB>}<NL><TAB><TAB>if true {<NL><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB>}
 eval exclusion ignored @@ eval/check.go @@ ./eval @@ case sub.ok:<NL><TAB><TAB><TAB>return no, exp, nil @@ case sub.ok:<NL><TAB><TAB><TAB>return yes, exp, nil
-eval intersection evaluated as union @@ eval/check.go @@ ./eval @@ if !o.ok {<NL><TAB><TAB><TAB><TAB>if exp != nil {<NL><TAB><TAB><TAB><TAB><TAB>exp.Allowed = false @@ if o.ok {<NL><TAB><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>if false {<NL><TAB><TAB><TAB><TAB>if exp != nil {<NL><TAB><TAB><TAB><TAB><TAB>exp.Allowed = false
+eval intersection evaluated as union @@ eval/check.go @@ ./eval @@ if !o.ok {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed @@ if o.ok {<NL><TAB><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>if false {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed
 eval wildcard ignores the schema @@ eval/check.go @@ ./eval @@ if m.Allows(wild) { @@ if true {
 eval direct match ignores the schema @@ eval/check.go @@ ./eval @@ if m.Allows(c.sub) { @@ if true {
 eval wildcard matches subject sets @@ eval/check.go @@ ./eval @@ if c.sub.Relation == "" {<NL><TAB><TAB>wild @@ if true {<NL><TAB><TAB>wild
@@ -42,7 +42,7 @@ eval memo ignores the subject @@ eval/check.go @@ ./eval @@ key := memoKey{n, c.
 eval cycle counts as true @@ eval/check.go @@ ./eval @@ return outcome{ok: false, dep: d} @@ return outcome{ok: true, dep: d}
 eval provisional results memoised @@ eval/check.go @@ ./eval @@ if out.dep == certain {<NL><TAB><TAB>c.e.memo @@ if true {<NL><TAB><TAB>c.e.memo
 eval guesses instead of solving @@ eval/check.go @@ ./eval @@ case sub.dep != certain:<NL><TAB><TAB><TAB>return no, nil, errNeedSolve @@ case false:<NL><TAB><TAB><TAB>return no, nil, errNeedSolve
-eval datastore error ignored @@ eval/check.go @@ ./eval @@ for _, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return false, err @@ for _, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return false, nil
+eval datastore error ignored @@ eval/check.go @@ ./eval @@ for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return false, err @@ for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return true, nil
 eval no depth limit @@ eval/check.go @@ ./eval @@ if depth > c.e.opts.MaxDepth { @@ if false {
 eval wildcard subject accepted @@ eval/eval.go @@ ./eval @@ if req.Subject.IsWildcard() { @@ if false {
 eval explain shows a tuple that isn't there @@ eval/check.go @@ ./eval @@ exp.add(&Explanation{Kind: kind, Tuple: tupleString(n, s), Allowed: true}) @@ exp.add(&Explanation{Kind: kind, Tuple: tupleString(n, tuple.Subject{Type: "user", ID: "ghost"}), Allowed: true})
@@ -77,9 +77,9 @@ cli validate exits 0 on failures @@ cmd/tupl/main.go @@ ./cmd/tupl @@ fmt.Fprint
 cli fmt check never fails @@ cmd/tupl/main.go @@ ./cmd/tupl @@ fmt.Fprintln(stdout, path)<NL><TAB><TAB><TAB><TAB>status = 1 @@ fmt.Fprintln(stdout, path)
 cli strict ignored @@ cmd/tupl/main.go @@ ./cmd/tupl @@ if *strict && len(s.Warnings) > 0 { @@ if false && *strict {
 engine validates only touches @@ write.go @@ . @@ if u.Op == datastore.Delete {<NL><TAB><TAB><TAB><TAB>continue @@ if u.Op != datastore.Touch {<NL><TAB><TAB><TAB><TAB>continue
-engine check fails open @@ tupl.go @@ . @@ return err == nil && res == eval.Allowed, err @@ return res == eval.Allowed || err != nil, err
-engine explain fails open @@ tupl.go @@ . @@ return err == nil && res == eval.Allowed, exp, err @@ return res == eval.Allowed || err != nil, exp, err
-engine check all ignores item errors @@ tupl.go @@ . @@ if o.Err != nil {<NL><TAB><TAB><TAB>return nil, o.Err @@ if false {<NL><TAB><TAB><TAB>return nil, o.Err
+engine check fails open @@ tupl.go @@ . @@ ok := err == nil && res == eval.Allowed<NL><TAB>z.compared(ctx, ev, c, ok, err)<NL><TAB>return ok, err @@ ok := res == eval.Allowed || err != nil<NL><TAB>z.compared(ctx, ev, c, ok, err)<NL><TAB>return ok, err
+engine explain fails open @@ tupl.go @@ . @@ ok := err == nil && res == eval.Allowed<NL><TAB>z.compared(ctx, ev, c, ok, err)<NL><TAB>return ok, exp, err @@ ok := res == eval.Allowed || err != nil<NL><TAB>z.compared(ctx, ev, c, ok, err)<NL><TAB>return ok, exp, err
+engine check all ignores item errors @@ tupl.go @@ . @@ if first != nil {<NL><TAB><TAB>return nil, first @@ if false {<NL><TAB><TAB>return nil, first
 engine conditions unvalidated @@ write.go @@ . @@ if err := ValidateFilter(snap.Schema(), c.Filter); err != nil { @@ if err := error(nil); err != nil && c.Filter.All {
 engine condition-only writes skip the schema @@ write.go @@ . @@ needsSchema := len(req.Preconditions)+len(req.Postconditions) > 0 @@ needsSchema := false
 engine conditions may name permissions @@ write.go @@ . @@ if m != nil && m.Kind == schema.Permission && f.ResourceType != "" { @@ if false {
@@ -123,7 +123,7 @@ server exact snapshot skips the history check @@ server/feed.go @@ ./server @@ i
 server ignores staleness @@ server/feed.go @@ ./server @@ seen, fresh := f.seen, !f.freshAt.IsZero() && f.now().Sub(f.freshAt) <= f.maxStale @@ seen, fresh := f.seen, true
 server feed never advances @@ server/feed.go @@ ./server @@ f.advance(c.Revision, false) @@ _ = c
 server feed failure keeps the cache @@ server/feed.go @@ ./server @@ f.reset()<NL> @@ _ = f.reset<NL>
-server cache outlives its revision @@ server/handlers.go @@ ./server @@ s.cache.put(rev, key, allowed) @@ s.cache.put(rev+1, key, allowed)
+server cache outlives its revision @@ server/handlers.go @@ ./server @@ s.cache.put(rev, key, allowed, now, ev.Until()) @@ s.cache.put(rev+1, key, allowed, now, ev.Until())
 server decision log skips denials @@ server/decisions.go @@ ./server @@ rate := d.denied @@ rate := 0.0
 server ignores the bulk limit @@ server/handlers.go @@ ./server @@ if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit { @@ if n, limit := len(m.GetItems()), s.cfg.Limits.MaxBulkCheckItems; n > limit && false {
 server bulk item failure hides the store error @@ server/handlers.go @@ ./server @@ if ce.Code() == connect.CodeUnavailable || @@ if false ||
@@ -135,9 +135,6 @@ sql empty batch skips the range check @@ datastore/internal/sqlstore/sqlstore.go
 sql batch order not restored @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ slices.SortFunc(out, func(a, b found) int { return strings.Compare(a.key, b.key) }) @@ slices.SortFunc(out, func(a, b found) int { return strings.Compare(b.key, a.key) })
 sql schema read skips the range check @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if err := readable(r.rev, head, oldest); err != nil {<NL><TAB><TAB>return datastore.StoredSchema{}, err @@ if err := error(nil); err != nil {<NL><TAB><TAB>return datastore.StoredSchema{}, err
 
-lookup misses the subject's own object @@ eval/lookup.go @@ ./eval @@ if sub.Type == typ && sub.Relation != "" && sub.ID > after { @@ if false {
-lookup resources repeats the cursor's object @@ eval/lookup.go @@ ./eval @@ start = typ + ":" + after + "#\x7f" @@ start = typ + ":" + after
-lookup resources lists an object twice @@ eval/lookup.go @@ ./eval @@ if id == last {<NL><TAB><TAB><TAB>continue @@ if _ = last; false {<NL><TAB><TAB><TAB>continue
 lookup subjects ignores the cursor @@ eval/lookup.go @@ ./eval @@ if id <= after { @@ if false {
 lookup subjects ignores objects that are only resources @@ eval/lookup.go @@ ./eval @@ e.reader.Query(ctx, datastore.Filter{ResourceType: typ}, datastore.Page{}) { @@ e.reader.Query(ctx, datastore.Filter{ResourceType: "zz"}, datastore.Page{}) {
 lookup everyone else uses a mentioned subject @@ eval/lookup.go @@ ./eval @@ id := "tupl-unseen-" + rand.Text() @@ id := "u1" + rand.Text()[:0]
@@ -572,7 +569,7 @@ snapshot from a server drops a relationship @@ migrate/source.go @@ ./migrate @@
 stripped control keeps the relationships @@ migrate/source.go @@ ./migrate @@ return Snapshot(ctx, s.Name+", stripped", schema.Format(f), slicePairs(nil)) @@ return Snapshot(ctx, s.Name+", stripped", schema.Format(f), slicePairs(s.rels))
 compare controls against B itself @@ migrate/compare.go @@ ./migrate @@ 	ctrl, err := strip(b, ctx) @@ 	ctrl, err := b, error(nil)
 compare ignores a failed control @@ migrate/compare.go @@ ./migrate @@ 	case ctrlRep.Differ != rep.Control.Expected || onlyA != rep.Control.Expected || onlyB != 0 || ctrlErrors != 0: @@ 	case false:
-compare passes when A allows nothing @@ migrate/compare.go @@ ./migrate @@ 	case rep.Control.Expected == 0: @@ 	case false:
+compare passes when A allows nothing @@ migrate/compare.go @@ ./migrate @@ case rep.Control.Expected == 0 && !o.allowEmpty: @@ case false:
 compare forgets the unseen subjects @@ migrate/compare.go @@ ./migrate @@ 		set[tuple.Subject{Type: typ, ID: id}] = true @@ 		_ = id
 compare drops what only B allows @@ migrate/compare.go @@ ./migrate @@ 			g.add(OnlyB, k.obj.Type @@ 			_ = g.add<NL><TAB><TAB><TAB>g.add(OnlyA, k.obj.Type
 records take any decision @@ migrate/records.go @@ ./migrate @@ 	case "deny": @@ 	case "deny", "maybe", "perhaps":
@@ -617,8 +614,30 @@ walk cache key leaves out the type @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{
 walk cache key leaves out the permission @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission} @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ}
 walk cache never refreshes an entry @@ eval/walkcache.go @@ ./eval @@ 	c.hits++<NL><TAB>c.order.MoveToFront(el) @@ 	c.hits++
 walk cache evicts at most one entry per put @@ eval/walkcache.go @@ ./eval @@ for c.used+size > c.budget { @@ if c.used+size > c.budget {
-walk cache stores a key twice @@ eval/walkcache.go @@ ./eval @@ c.order.MoveToFront(el)<NL><TAB><TAB>return<NL><TAB>} @@ c.order.MoveToFront(el)<NL><TAB>}
+walk cache keeps the entry an older walk replaces @@ eval/walkcache.go @@ ./eval @@ c.order.Remove(el)<NL><TAB><TAB>delete(c.entries, k)<NL><TAB><TAB>c.used -= e.size @@ _ = el
 walk cache counts only id bytes @@ eval/walkcache.go @@ ./eval @@ size += int64(16 + len(id)) @@ size += int64(len(id))
 lookup page repeats the cursor's id @@ eval/lookup.go @@ ./eval @@ 		from++ @@ 		from += 0
 server never uses its walk cache @@ server/server.go @@ ./server @@ 		opts = append(opts, tupl.WithWalkCache(walks)) @@ 		_ = walks
 serve ignores TUPL_WALK_CACHE_BYTES @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ 			cfg.WalkCacheBytes, err = strconv.ParseInt(v, 10, 64) @@ 			_, err = strconv.ParseInt(v, 10, 64)
+expiry reader keeps expired relationships @@ datastore/expiry.go @@ ./datastore ./eval @@ if r.Expiration.Expired(u.now) { @@ if false {
+expiry reader forgets expirations @@ datastore/expiry.go @@ ./datastore ./eval ./server @@ u.note(r.Expiration) @@ _ = r.Expiration
+expiry reader stops a page short @@ datastore/expiry.go @@ ./datastore @@ if p.Limit <= 0 || left == 0 || read < asked { @@ if true {
+check cache serves a request older than its result @@ server/cache.go @@ ./server @@ return !now.Before(e.from) && ( @@ return (
+check cache ignores the expiration bound @@ server/cache.go @@ ./server @@ (e.until == 0 || now.UnixMicro() < int64(e.until)) @@ true
+check cache replaces a newer result @@ server/cache.go @@ ./server @@ if ce := e.Value.(*cacheEntry); !from.Before(ce.from) { @@ if ce := e.Value.(*cacheEntry); true {
+server caches without the expiration bound @@ server/handlers.go @@ ./server @@ s.cache.put(rev, key, allowed, now, ev.Until()) @@ s.cache.put(rev, key, allowed, now, 0)
+walk cache serves a request older than its walk @@ eval/walkcache.go @@ ./eval @@ if !ok || now.Before(el.Value.(*walkEntry).from) { @@ if !ok {
+eval counts an expiring relationship under a plain type @@ eval/check.go @@ ./eval @@ return m != nil && m.AllowsRelationship(r.Subject, r.Expiration != 0) @@ return m != nil && m.Allows(r.Subject)
+write accepts an expiration that has passed @@ datastore/datastore.go @@ ./datastore/memory ./server ./cmd/tupl @@ if u.Op != Delete && u.Rel.Expiration.Expired(now) { @@ if u.Op != Delete && u.Rel.Expiration.Expired(now) && false {
+write ignores the expiration trait @@ write.go @@ ./server @@ if m.Allows(r.Subject) && !m.AllowsRelationship(r.Subject, r.Expiration != 0) { @@ if false {
+memory touch ignores a new expiration @@ datastore/memory/memory.go @@ ./datastore/memory @@ if !exists || e.current().Expiration != u.Rel.Expiration { @@ if !exists {
+memory create fails on an expired relationship @@ datastore/memory/memory.go @@ ./datastore/memory @@ exists := e != nil && e.unexpired(now) @@ exists := e != nil && e.live()
+memory conditions see expired relationships @@ datastore/memory/memory.go @@ ./datastore/memory @@ keep := func(e *entry) bool { return e.unexpired(now) && (ov == nil @@ keep := func(e *entry) bool { return e.live() && (ov == nil
+memory delete counts expired relationships @@ datastore/memory/memory.go @@ ./datastore/memory @@ keys := s.matching(req.Filter, func(e *entry) bool { return e.unexpired(now) }, "") @@ keys := s.matching(req.Filter, func(e *entry) bool { return e.live() }, "")
+memory reads drop the expiration @@ datastore/memory/memory.go @@ ./datastore/memory @@ rels[i].Expiration = v.exp @@ _ = v.exp
+memory replace closes the new version @@ datastore/memory/memory.go @@ ./datastore/memory @@ e.versions = append(e.versions, interval{from: rev, to: live, exp: r.Expiration}) @@ e.versions = append(e.versions, interval{from: rev, to: rev, exp: r.Expiration})
+parse drops the expiration @@ tuple/tuple.go @@ ./tuple @@ Subject: sub, Expiration: exp} @@ Subject: sub}
+schema ignores the expiration trait @@ schema/check.go @@ ./schema ./eval @@ if t.Type != sub.Type || t.Expiration != expires { @@ if t.Type != sub.Type {
+server reads show expired relationships @@ server/handlers.go @@ ./server @@ datastore.Live(s.cfg.Datastore.At(rev), tupl.NowOf(ctx)).Query(ctx, filterIn(m.GetFilter()) @@ s.cfg.Datastore.At(rev).Query(ctx, filterIn(m.GetFilter())
+server drops written expirations @@ server/convert.go @@ ./server @@ out.Expiration = tuple.ExpiresAt(ts.AsTime()) @@ _ = ts
+cli export drops expirations @@ cmd/tupl/client.go @@ ./cmd/tupl @@ return out.Full() @@ return out.String()

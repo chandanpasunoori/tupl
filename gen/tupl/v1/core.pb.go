@@ -9,6 +9,7 @@ package tuplv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -185,12 +186,17 @@ func (x *SubjectRef) GetRelation() string {
 	return ""
 }
 
-// Subject has relation on resource.
+// Subject has relation on resource, until expires_at when it is set.
 type Relationship struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Resource      *ObjectRef             `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
-	Relation      string                 `protobuf:"bytes,2,opt,name=relation,proto3" json:"relation,omitempty"`
-	Subject       *SubjectRef            `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Resource *ObjectRef             `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
+	Relation string                 `protobuf:"bytes,2,opt,name=relation,proto3" json:"relation,omitempty"`
+	Subject  *SubjectRef            `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	// When the relationship stops counting, kept to the microsecond. From
+	// then on it is absent everywhere, as if deleted. Only relations that list
+	// the subject's type "with expiration" accept it, and a write refuses one
+	// that has already passed.
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -242,6 +248,13 @@ func (x *Relationship) GetRelation() string {
 func (x *Relationship) GetSubject() *SubjectRef {
 	if x != nil {
 		return x.Subject
+	}
+	return nil
+}
+
+func (x *Relationship) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
 	}
 	return nil
 }
@@ -572,7 +585,7 @@ var File_tupl_v1_core_proto protoreflect.FileDescriptor
 
 const file_tupl_v1_core_proto_rawDesc = "" +
 	"\n" +
-	"\x12tupl/v1/core.proto\x12\atupl.v1\"/\n" +
+	"\x12tupl/v1/core.proto\x12\atupl.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"/\n" +
 	"\tObjectRef\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"L\n" +
@@ -580,11 +593,13 @@ const file_tupl_v1_core_proto_rawDesc = "" +
 	"SubjectRef\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1a\n" +
-	"\brelation\x18\x03 \x01(\tR\brelation\"\x89\x01\n" +
+	"\brelation\x18\x03 \x01(\tR\brelation\"\xc4\x01\n" +
 	"\fRelationship\x12.\n" +
 	"\bresource\x18\x01 \x01(\v2\x12.tupl.v1.ObjectRefR\bresource\x12\x1a\n" +
 	"\brelation\x18\x02 \x01(\tR\brelation\x12-\n" +
-	"\asubject\x18\x03 \x01(\v2\x13.tupl.v1.SubjectRefR\asubject\"\x84\x01\n" +
+	"\asubject\x18\x03 \x01(\v2\x13.tupl.v1.SubjectRefR\asubject\x129\n" +
+	"\n" +
+	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\x84\x01\n" +
 	"\rSubjectFilter\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1f\n" +
@@ -628,26 +643,28 @@ func file_tupl_v1_core_proto_rawDescGZIP() []byte {
 var file_tupl_v1_core_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_tupl_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_tupl_v1_core_proto_goTypes = []any{
-	(Condition_Must)(0),        // 0: tupl.v1.Condition.Must
-	(*ObjectRef)(nil),          // 1: tupl.v1.ObjectRef
-	(*SubjectRef)(nil),         // 2: tupl.v1.SubjectRef
-	(*Relationship)(nil),       // 3: tupl.v1.Relationship
-	(*SubjectFilter)(nil),      // 4: tupl.v1.SubjectFilter
-	(*RelationshipFilter)(nil), // 5: tupl.v1.RelationshipFilter
-	(*Condition)(nil),          // 6: tupl.v1.Condition
-	(*Consistency)(nil),        // 7: tupl.v1.Consistency
+	(Condition_Must)(0),           // 0: tupl.v1.Condition.Must
+	(*ObjectRef)(nil),             // 1: tupl.v1.ObjectRef
+	(*SubjectRef)(nil),            // 2: tupl.v1.SubjectRef
+	(*Relationship)(nil),          // 3: tupl.v1.Relationship
+	(*SubjectFilter)(nil),         // 4: tupl.v1.SubjectFilter
+	(*RelationshipFilter)(nil),    // 5: tupl.v1.RelationshipFilter
+	(*Condition)(nil),             // 6: tupl.v1.Condition
+	(*Consistency)(nil),           // 7: tupl.v1.Consistency
+	(*timestamppb.Timestamp)(nil), // 8: google.protobuf.Timestamp
 }
 var file_tupl_v1_core_proto_depIdxs = []int32{
 	1, // 0: tupl.v1.Relationship.resource:type_name -> tupl.v1.ObjectRef
 	2, // 1: tupl.v1.Relationship.subject:type_name -> tupl.v1.SubjectRef
-	4, // 2: tupl.v1.RelationshipFilter.subject:type_name -> tupl.v1.SubjectFilter
-	5, // 3: tupl.v1.Condition.filter:type_name -> tupl.v1.RelationshipFilter
-	0, // 4: tupl.v1.Condition.must:type_name -> tupl.v1.Condition.Must
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	8, // 2: tupl.v1.Relationship.expires_at:type_name -> google.protobuf.Timestamp
+	4, // 3: tupl.v1.RelationshipFilter.subject:type_name -> tupl.v1.SubjectFilter
+	5, // 4: tupl.v1.Condition.filter:type_name -> tupl.v1.RelationshipFilter
+	0, // 5: tupl.v1.Condition.must:type_name -> tupl.v1.Condition.Must
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_tupl_v1_core_proto_init() }

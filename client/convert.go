@@ -1,6 +1,8 @@
 package client
 
 import (
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"github.com/chandanpasunoori/tupl"
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/eval"
@@ -35,11 +37,19 @@ func subjectIn(s *tuplv1.SubjectRef) tuple.Subject {
 }
 
 func relationshipPB(r tuple.Relationship) *tuplv1.Relationship {
-	return &tuplv1.Relationship{Resource: objectPB(r.Resource), Relation: r.Relation, Subject: subjectPB(r.Subject)}
+	out := &tuplv1.Relationship{Resource: objectPB(r.Resource), Relation: r.Relation, Subject: subjectPB(r.Subject)}
+	if r.Expiration != 0 {
+		out.ExpiresAt = timestamppb.New(r.Expiration.Time())
+	}
+	return out
 }
 
 func relationshipIn(r *tuplv1.Relationship) tuple.Relationship {
-	return tuple.Relationship{Resource: objectIn(r.GetResource()), Relation: r.GetRelation(), Subject: subjectIn(r.GetSubject())}
+	out := tuple.Relationship{Resource: objectIn(r.GetResource()), Relation: r.GetRelation(), Subject: subjectIn(r.GetSubject())}
+	if ts := r.GetExpiresAt(); ts != nil {
+		out.Expiration = tuple.ExpiresAt(ts.AsTime())
+	}
+	return out
 }
 
 func filterPB(f datastore.Filter) *tuplv1.RelationshipFilter {

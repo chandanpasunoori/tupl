@@ -4,6 +4,8 @@ package tupl.v1;
 
 option go_package = "github.com/chandanpasunoori/tupl/gen/tupl/v1;tuplv1";
 
+import "google/protobuf/timestamp.proto";
+
 // An object, such as document:readme.
 message ObjectRef {
   string type = 1;
@@ -18,11 +20,16 @@ message SubjectRef {
   string relation = 3;
 }
 
-// Subject has relation on resource.
+// Subject has relation on resource, until expires_at when it is set.
 message Relationship {
   ObjectRef resource = 1;
   string relation = 2;
   SubjectRef subject = 3;
+  // When the relationship stops counting, kept to the microsecond. From
+  // then on it is absent everywhere, as if deleted. Only relations that list
+  // the subject's type "with expiration" accept it, and a write refuses one
+  // that has already passed.
+  google.protobuf.Timestamp expires_at = 4;
 }
 
 // Selects subjects. An empty id matches any id including "*"; id "*" matches

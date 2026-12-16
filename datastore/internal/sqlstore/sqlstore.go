@@ -538,6 +538,9 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 	if err := datastore.ValidateWrite(req); err != nil {
 		return 0, err
 	}
+	if err := datastore.NoExpirations(req, "SQL"); err != nil {
+		return 0, err
+	}
 	var rev datastore.Revision
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		head, err := s.headOf(ctx, tx)

@@ -132,6 +132,9 @@ func (s *Store) Write(ctx context.Context, req datastore.WriteRequest) (datastor
 	if err := datastore.ValidateWrite(req); err != nil {
 		return 0, err
 	}
+	if err := datastore.NoExpirations(req, "mongo"); err != nil {
+		return 0, err
+	}
 	var rev datastore.Revision
 	err := s.txn(ctx, func(ctx context.Context, head, next datastore.Revision) error {
 		rev = head

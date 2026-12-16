@@ -146,10 +146,7 @@ func (c *check) relation(n node, m *schema.Member) (outcome, *Explanation, error
 		}
 	}
 	out := no
-	for _, t := range m.Types {
-		if t.Relation == "" {
-			continue
-		}
+	for _, t := range subjectSets(m) {
 		subs, err := c.subjects(n, &datastore.SubjectFilter{Type: t.Type, Relation: new(t.Relation)})
 		if err != nil {
 			return no, nil, err
@@ -315,22 +312,25 @@ func (c *check) leaf(n node, kind Kind, allowed bool, note string) *Explanation 
 	return &Explanation{Object: n.obj, Relation: n.rel, Kind: kind, Allowed: allowed, Note: note}
 }
 
-// exists reports whether n has the relationship with exactly subject s.
+// exists reports whether n has the relationship with exactly subject s, in
+// a form n's relation allows: expiring only where it lists the type "with
+// expiration". An expired relationship isn't there at all.
 func (c *check) exists(n node, s tuple.Subject) (bool, error) {
 	f := datastore.Filter{
 		ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel,
 		Subject: &datastore.SubjectFilter{Type: s.Type, ID: s.ID, Relation: new(s.Relation)},
 	}
-	for _, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {
+	for r, err := range c.e.reader.Query(c.ctx, f, datastore.Page{Limit: 1}) {
 		if err != nil {
 			return false, err
 		}
-		return true, nil
+		return c.allowed(n, r), nil
 	}
 	return false, nil
 }
 
-// subjects returns the subjects of n's relationships, in key order.
+// subjects returns the subjects of n's relationships that its relation
+// allows, in key order.
 func (c *check) subjects(n node, sf *datastore.SubjectFilter) ([]tuple.Subject, error) {
 	f := datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel, Subject: sf}
 	var out []tuple.Subject
@@ -338,7 +338,30 @@ func (c *check) subjects(n node, sf *datastore.SubjectFilter) ([]tuple.Subject, 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, r.Subject)
+		if c.allowed(n, r) {
+			out = append(out, r.Subject)
+		}
 	}
 	return out, nil
+}
+
+// allowed reports whether n's relation allows r as stored: its subject, and
+// whether it expires.
+func (c *check) allowed(n node, r tuple.Relationship) bool {
+	m := c.e.schema.Member(n.obj.Type, n.rel)
+	return m != nil && m.AllowsRelationship(r.Subject, r.Expiration != 0)
+}
+
+// subjectSets returns the subject sets m lists, each once: a relation may
+// list team#member both plain and "with expiration".
+func subjectSets(m *schema.Member) []*schema.TypeRef {
+	var out []*schema.TypeRef
+	seen := map[string]bool{}
+	for _, t := range m.Types {
+		if k := t.Type + "#" + t.Relation; t.Relation != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
