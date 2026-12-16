@@ -24,18 +24,23 @@ func main() {
 		"assertions":     call(func(a []string) any { return s.Assertions(a[0]) }),
 		"format":         call(func(a []string) any { return playground.Format(a[0]) }),
 		"importYAML":     call(func(a []string) any { return playground.ImportYAML(a[0]) }),
-		"exportYAML":     call(func(a []string) any { return playground.ExportYAML(a[0], a[1], a[2]) }),
+		"exportYAML":     call(func(a []string) any { return playground.ExportYAML(a[0], a[1], a[2], a[3]) }),
+		"setNow": call(func(a []string) any {
+			return struct {
+				Error string `json:"error,omitempty"`
+			}{s.SetNow(a[0])}
+		}),
 	}
 	js.Global().Set("tupl", js.ValueOf(api))
 	select {}
 }
 
-// call wraps f for JavaScript: up to three string arguments (missing or
+// call wraps f for JavaScript: up to four string arguments (missing or
 // non-string ones are ""), and the result as JSON.
 func call(f func(args []string) any) js.Func {
 	return js.FuncOf(func(_ js.Value, args []js.Value) any {
-		a := make([]string, 3)
-		for i := range min(len(args), 3) {
+		a := make([]string, 4)
+		for i := range min(len(args), 4) {
 			if args[i].Type() == js.TypeString {
 				a[i] = args[i].String()
 			}

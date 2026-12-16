@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chandanpasunoori/tupl"
 	"github.com/chandanpasunoori/tupl/client"
@@ -142,11 +143,12 @@ func TestReadRecords(t *testing.T) {
 }
 
 func TestReplay(t *testing.T) {
-	rep, err := Replay(context.Background(), snapshot(t, "fixture", v1), ReadRecords(strings.NewReader(records)), ReplayOptions{Name: "records.txt"})
+	rep, err := Replay(context.Background(), snapshot(t, "fixture", v1), ReadRecords(strings.NewReader(records)), ReplayOptions{Name: "records.txt", Now: testNow})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `replayed 11 records of records.txt against fixture: 4 agree, 6 differ, 1 errors
+expirations judged at 2026-12-15T12:00:00Z
 tupl allows, the records deny: 1
        1  document view  via document#parent@folder > folder#parent@folder > folder#viewer@group#member > group#member@user
           e.g. line 1: user:carol document:q3
@@ -257,11 +259,12 @@ func TestCompareSchemaChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := Compare(ctx, a, b, CompareOptions{})
+	rep, err := Compare(ctx, a, b, CompareOptions{Now: testNow})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `compared v1 (A) with v2 (B) over 9 subjects: A allows 8, B allows 13; 7 agree, 7 differ, 0 errors
+expirations judged at 2026-12-15T12:00:00Z
 B allows, A denies: 6
        5  document view  via document#public@user:*; denied: no_grant
           e.g. user:carol document:pub
@@ -287,7 +290,7 @@ func TestCompareSameSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := Compare(ctx, a, b, CompareOptions{})
+	rep, err := Compare(ctx, a, b, CompareOptions{Now: testNow})
 	if err != nil || rep.Differ != 0 || rep.Agree != 8 || len(rep.Groups) != 0 {
 		t.Fatalf("got %v:\n%s", err, text(t, rep))
 	}
@@ -310,7 +313,7 @@ document:solo#view@user:dan
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := Compare(ctx, a, same, CompareOptions{})
+	rep, err := Compare(ctx, a, same, CompareOptions{Now: testNow})
 	if err != nil || rep.Differ != 0 || rep.Agree != 8 {
 		t.Fatalf("got %v:\n%s", err, text(t, rep))
 	}
@@ -320,11 +323,12 @@ document:solo#view@user:dan
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err = Compare(ctx, a, b, CompareOptions{})
+	rep, err = Compare(ctx, a, b, CompareOptions{Now: testNow})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `compared v1 (A) with other (B) over 9 subjects: A allows 8, B allows 8; 7 agree, 2 differ, 0 errors
+expirations judged at 2026-12-15T12:00:00Z
 B allows, A denies: 1
        1  document view  listed; denied: no_grant
           e.g. user:erin document:solo
@@ -343,7 +347,7 @@ func TestCompareControlCatchesABrokenStrip(t *testing.T) {
 	defer func(f func(*Source, context.Context) (*Source, error)) { strip = f }(strip)
 	strip = func(s *Source, _ context.Context) (*Source, error) { return s, nil }
 	a := snapshot(t, "v1", v1)
-	rep, err := Compare(context.Background(), a, a, CompareOptions{})
+	rep, err := Compare(context.Background(), a, a, CompareOptions{Now: testNow})
 	if !errors.Is(err, ErrControl) || rep == nil || rep.Control.Found != 0 || rep.Control.Expected != 8 {
 		t.Fatalf("got %v, with %+v", err, rep)
 	}
@@ -375,7 +379,7 @@ func TestCompareWorkers(t *testing.T) {
 		}
 		var reports []string
 		for _, n := range []int{1, 8} {
-			rep, err := Compare(ctx, a, b, CompareOptions{Workers: n, Examples: 1000})
+			rep, err := Compare(ctx, a, b, CompareOptions{Workers: n, Examples: 1000, Now: testNow})
 			if errors.Is(err, ErrControl) && rep.AllowedA == 0 {
 				break
 			}
@@ -407,7 +411,7 @@ func TestCompareNeedsAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Compare(ctx, empty, snapshot(t, "v1", v1), CompareOptions{})
+	_, err = Compare(ctx, empty, snapshot(t, "v1", v1), CompareOptions{Now: testNow})
 	if !errors.Is(err, ErrControl) || !strings.Contains(err.Error(), "A allows nothing") {
 		t.Fatalf("got %v", err)
 	}
@@ -464,7 +468,7 @@ func TestCompareMatchesBruteForce(t *testing.T) {
 				}
 			}
 		}
-		rep, err := Compare(ctx, a, a, CompareOptions{})
+		rep, err := Compare(ctx, a, a, CompareOptions{Now: testNow})
 		if allowed == 0 {
 			if !errors.Is(err, ErrControl) {
 				t.Fatalf("seed %d: nothing is allowed, but the control passed: %v", seed, err)
@@ -479,7 +483,7 @@ func TestCompareMatchesBruteForce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rep, err = Compare(ctx, a, stripped, CompareOptions{})
+		rep, err = Compare(ctx, a, stripped, CompareOptions{Now: testNow})
 		if err != nil || rep.Differ != allowed || rep.AllowedB != 0 {
 			t.Fatalf("seed %d: against itself stripped: %v\n%s", seed, err, text(t, rep))
 		}
@@ -504,7 +508,7 @@ document:x#share@user:ann
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := Compare(ctx, a, b, CompareOptions{})
+	rep, err := Compare(ctx, a, b, CompareOptions{Now: testNow})
 	if err != nil || rep.AllowedA != 8 || rep.AllowedB != 3 || rep.Agree != 3 || rep.Differ != 5 ||
 		strings.Join(rep.OnlyInB, " ") != "document#share" || len(rep.OnlyInA) != 0 || rep.Control.Expected != 8 {
 		t.Fatalf("all pairs: %v\n%s", err, text(t, rep))
@@ -529,7 +533,7 @@ func TestCompareSubjectTypeOnOneSide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := Compare(ctx, snapshot(t, "v1", v1), b, CompareOptions{})
+	rep, err := Compare(ctx, snapshot(t, "v1", v1), b, CompareOptions{Now: testNow})
 	if err != nil || rep.Errors != 0 || rep.AllowedA != 8 || rep.AllowedB != 8 || rep.Differ != 16 || count(rep, OnlyA) != 8 || count(rep, OnlyB) != 8 {
 		t.Fatalf("%v\n%s", err, text(t, rep))
 	}
@@ -563,7 +567,7 @@ func TestPlanImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := []tuple.Relationship{tuple.MustParse("folder:root#viewer@user:zed"), tuple.MustParse("document:solo#viewer@user:dan")}
-	p, err := PlanImport(ctx, snapshot(t, "v1", v1), "import.txt", file, legacy, CompareOptions{})
+	p, err := PlanImport(ctx, snapshot(t, "v1", v1), "import.txt", file, legacy, CompareOptions{Now: testNow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +602,7 @@ widens beyond legacy.txt: 1
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := PlanImport(ctx, stored, "import.txt", file, legacy, CompareOptions{})
+	again, err := PlanImport(ctx, stored, "import.txt", file, legacy, CompareOptions{Now: testNow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,12 +621,12 @@ widens beyond legacy.txt: 1
 			out = append(out, tuple.MustParse(s))
 		}
 		return out
-	}(), legacy, CompareOptions{})
+	}(), legacy, CompareOptions{Now: testNow})
 	if err != nil || first.New != len(fixture) || count(first.Change, OnlyA) != 8 || first.Widening() != 0 {
 		t.Fatalf("first backfill: %v, %+v", err, first)
 	}
 	// A relationship the schema doesn't allow fails the plan.
-	if _, err := PlanImport(ctx, empty, "bad.txt", []tuple.Relationship{tuple.MustParse("document:x#viewer@folder:f")}, nil, CompareOptions{}); err == nil || !strings.Contains(err.Error(), "bad.txt") {
+	if _, err := PlanImport(ctx, empty, "bad.txt", []tuple.Relationship{tuple.MustParse("document:x#viewer@folder:f")}, nil, CompareOptions{Now: testNow}); err == nil || !strings.Contains(err.Error(), "bad.txt") {
 		t.Fatalf("a bad relationship: %v", err)
 	}
 }
@@ -632,11 +636,11 @@ widens beyond legacy.txt: 1
 func TestPlanImportRepeatedLine(t *testing.T) {
 	ctx := context.Background()
 	zed := tuple.MustParse("folder:root#viewer@user:zed")
-	once, err := PlanImport(ctx, snapshot(t, "v1", v1), "once.txt", []tuple.Relationship{zed}, nil, CompareOptions{})
+	once, err := PlanImport(ctx, snapshot(t, "v1", v1), "once.txt", []tuple.Relationship{zed}, nil, CompareOptions{Now: testNow})
 	if err != nil {
 		t.Fatal(err)
 	}
-	twice, err := PlanImport(ctx, snapshot(t, "v1", v1), "once.txt", []tuple.Relationship{zed, zed}, nil, CompareOptions{})
+	twice, err := PlanImport(ctx, snapshot(t, "v1", v1), "once.txt", []tuple.Relationship{zed, zed}, nil, CompareOptions{Now: testNow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +681,7 @@ definition doc {
 		t.Fatal(err)
 	}
 	file := []tuple.Relationship{tuple.MustParse("doc:x#everyone@user:a"), tuple.MustParse("doc:x#member@doc:x#outside")}
-	p, err := PlanImport(ctx, before, "odd.txt", file, legacy, CompareOptions{})
+	p, err := PlanImport(ctx, before, "odd.txt", file, legacy, CompareOptions{Now: testNow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -805,5 +809,59 @@ definition c {
 	}
 	if want := "a:x#banned@user:z b:x#banned@user:z c:x#banned@user:z c:x#blocked@user:k"; strings.Join(got, " ") != want {
 		t.Fatalf("first: %s\nwant:  %s", strings.Join(got, " "), want)
+	}
+}
+
+// testNow is the moment the tests' reports judge expirations at, so that
+// two runs give the same report.
+var testNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+// Compare and replay judge expirations at their now, and a snapshot keeps
+// an expiration long past, so a past now still sees it.
+func TestNow(t *testing.T) {
+	ctx := context.Background()
+	const s = "use expiration\ndefinition user {}\ndefinition doc {\n  relation viewer: user | user with expiration\n  permission view = viewer\n}\n"
+	load := func(name string, lines ...string) *Source {
+		t.Helper()
+		src, err := Snapshot(ctx, name, s, func(yield func(tuple.Relationship, error) bool) {
+			for _, l := range lines {
+				if !yield(tuple.MustParse(l), nil) {
+					return
+				}
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+	// ann's access ended in 2020 on A, and never ends on B; bob's never
+	// ends on either, so A always allows something, as the control needs.
+	a := load("A", "doc:d#viewer@user:ann[expiration:2020-01-01T00:00:00Z]", "doc:d#viewer@user:bob")
+	b := load("B", "doc:d#viewer@user:ann", "doc:d#viewer@user:bob")
+	for _, c := range []struct {
+		now    time.Time
+		differ int
+	}{
+		{time.Date(2019, 12, 31, 23, 59, 59, 0, time.UTC), 0},
+		{time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), 1},
+	} {
+		rep, err := Compare(ctx, a, b, CompareOptions{Now: c.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Differ != c.differ || !rep.Now.Equal(c.now) {
+			t.Errorf("compare at %v: %d differ, now %v; want %d", c.now, rep.Differ, rep.Now, c.differ)
+		}
+		if got := text(t, rep); !strings.Contains(got, "expirations judged at "+c.now.Format(time.RFC3339Nano)+"\n") {
+			t.Errorf("compare at %v: no now line in\n%s", c.now, got)
+		}
+		r, err := Replay(ctx, a, ReadRecords(strings.NewReader("doc:d#view@user:ann allow\n")), ReplayOptions{Now: c.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Differ != c.differ {
+			t.Errorf("replay at %v: %d differ, want %d", c.now, r.Differ, c.differ)
+		}
 	}
 }

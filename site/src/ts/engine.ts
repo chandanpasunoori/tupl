@@ -27,10 +27,10 @@ export interface Expanded { tree?: Node; error?: string }
 export interface Found { items: string[]; error?: string }
 export interface Assertion { line: number; text: string; want: boolean; got: boolean; pass: boolean; error?: string }
 export interface Formatted { text?: string; problems?: Problem[] }
-export interface Imported { schema: string; relationships: string; assertions: string; error?: string }
+export interface Imported { schema: string; relationships: string; assertions: string; now: string; error?: string }
 export interface Sample {
   name: string; title: string; schema: string; relationships: string; assertions: string;
-  resource: string; permission: string; subject: string;
+  resource: string; permission: string; subject: string; now?: string;
 }
 
 type Raw = Record<string, (...args: string[]) => string>;
@@ -49,7 +49,9 @@ export class Engine {
   assertions(text: string): Assertion[] { return this.call("assertions", text); }
   format(schema: string): Formatted { return this.call("format", schema); }
   importYAML(text: string): Imported { return this.call("importYAML", text); }
-  exportYAML(schema: string, relationships: string, assertions: string): string { return this.call("exportYAML", schema, relationships, assertions); }
+  exportYAML(schema: string, relationships: string, assertions: string, now: string): string { return this.call("exportYAML", schema, relationships, assertions, now); }
+  /** Sets the moment checks judge expirations at; empty for the time of each check. */
+  setNow(now: string): { error?: string } { return this.call("setNow", now); }
 }
 
 // loadEngine fetches and starts the engine. Hosts that don't label .wasm

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chandanpasunoori/tupl"
 	"github.com/chandanpasunoori/tupl/eval"
 	"github.com/chandanpasunoori/tupl/tuple"
 )
@@ -38,6 +39,9 @@ type CompareOptions struct {
 	// Workers is how many subjects are compared at once. Default
 	// GOMAXPROCS. The report is the same whatever it is.
 	Workers int
+	// Now is the moment both sides are judged at, for expirations.
+	// Default: when the comparison starts.
+	Now time.Time
 	// allowEmpty accepts an A that allows nothing, for an import's plan:
 	// a store before its first backfill does. The control must still
 	// find exactly what A allows.
@@ -73,7 +77,11 @@ func Compare(ctx context.Context, a, b *Source, o CompareOptions) (*Report, erro
 	if o.Examples == 0 {
 		o.Examples = 3
 	}
-	rep := &Report{Kind: "compare", A: a.Name, B: b.Name}
+	if o.Now.IsZero() {
+		o.Now = time.Now()
+	}
+	ctx = tupl.WithNow(ctx, o.Now)
+	rep := &Report{Kind: "compare", A: a.Name, B: b.Name, Now: o.Now.UTC()}
 	scope := map[pair]bool{}
 	inB := map[pair]bool{}
 	for _, p := range b.permissions() {

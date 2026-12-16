@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	zclient "github.com/chandanpasunoori/tupl/client"
 	"github.com/chandanpasunoori/tupl/migrate"
@@ -46,7 +48,21 @@ Flags:
   --permission T#P    compare only this type#permission; repeat for more
   --quiet             compare: no progress lines on stderr
   -j N                compare: subjects compared at once (default: the number of CPUs)
+  --now TIME          judge expirations at this RFC 3339 time (default: when the run starts);
+                      a replay with --now needs --cross-check 0, since the server judges at its own time
 `
+
+// parseNow reads --now: empty for when the run starts.
+func parseNow(v string) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("--now %q: want an RFC 3339 time such as 2026-12-31T00:00:00Z", v)
+	}
+	return t, nil
+}
 
 // list is a flag that may be repeated.
 type list []string
@@ -61,10 +77,18 @@ func cmdReplay(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	examples := c.fs.Int("examples", 3, "")
 	cross := c.fs.Int("cross-check", 100, "")
 	seed := c.fs.Uint64("seed", 1, "")
+	nowFlag := c.fs.String("now", "", "")
 	pos, ok := c.parse(args)
 	if !ok || len(pos) != 2 {
 		fmt.Fprint(stderr, migrateUsage)
 		return 2
+	}
+	now, err := parseNow(*nowFlag)
+	if err != nil {
+		return c.fail(err)
+	}
+	if !now.IsZero() && pos[1] == "server" && *cross != 0 {
+		return c.fail(errors.New("--now and a cross-check on the server can't go together: the server judges expirations at its own time; add --cross-check 0"))
 	}
 	src, err := openSource(ctx, pos[1], c)
 	if err != nil {
@@ -83,7 +107,7 @@ func cmdReplay(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		*cross = -1
 	}
 	rep, err := migrate.Replay(ctx, src, migrate.ReadRecords(in), migrate.ReplayOptions{
-		Name: name, Examples: *examples, CrossCheck: *cross, Seed: *seed,
+		Name: name, Examples: *examples, CrossCheck: *cross, Seed: *seed, Now: now,
 	})
 	return finish(rep, err, *asJSON, stdout, stderr)
 }
@@ -96,12 +120,17 @@ func cmdCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	bSchema := c.fs.String("b-schema", "", "")
 	quiet := c.fs.Bool("quiet", false, "")
 	workers := c.fs.Int("j", 0, "")
+	nowFlag := c.fs.String("now", "", "")
 	var perms list
 	c.fs.Var(&perms, "permission", "")
 	pos, ok := c.parse(args)
 	if !ok || len(pos) != 2 {
 		fmt.Fprint(stderr, migrateUsage)
 		return 2
+	}
+	now, err := parseNow(*nowFlag)
+	if err != nil {
+		return c.fail(err)
 	}
 	a, err := openSource(ctx, pos[0], c)
 	if err != nil {
@@ -120,7 +149,7 @@ func cmdCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return c.fail(err)
 		}
 	}
-	o := migrate.CompareOptions{Permissions: perms, Examples: *examples, Workers: *workers}
+	o := migrate.CompareOptions{Permissions: perms, Examples: *examples, Workers: *workers, Now: now}
 	if !*quiet {
 		o.Progress = stderr
 	}

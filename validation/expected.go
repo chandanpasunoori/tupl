@@ -102,7 +102,7 @@ func withExclusions(subject string, excluded []string) string {
 // that named it. A wildcard is kept when it grants the permission, with the
 // known subjects that still lack it listed as exclusions.
 func computeExpected(ctx context.Context, snap *tupl.Snapshot, res tuple.Object, perm string) (map[string]*expectation, error) {
-	ev := snap.Evaluator()
+	ev := snap.EvaluatorAt(tupl.NowOf(ctx))
 	via := map[string]map[string]bool{}
 	subjects := map[string]tuple.Subject{}
 	seen := map[string]bool{}

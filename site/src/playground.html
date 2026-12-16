@@ -50,7 +50,11 @@
     </section>
 
     <section class="pane pane-assert" aria-labelledby="assert-h">
-      <header class="pane-head"><h2 id="assert-h">Assertions</h2><span class="pane-meta" data-meta="assertions"></span></header>
+      <header class="pane-head">
+        <h2 id="assert-h">Assertions</h2><span class="pane-meta" data-meta="assertions"></span>
+        <label class="now-field">At <input class="mono" data-now placeholder="now" autocomplete="off" spellcheck="false" aria-describedby="now-help"></label>
+        <span id="now-help" class="visually-hidden">The moment checks judge expirations at, as an RFC 3339 time such as 2026-12-31T00:00:00Z. Empty: the time of each check. A share link keeps it.</span>
+      </header>
       <div class="editor" data-editor="assertions" data-label="Assertions: allowed or denied, then a relationship"></div>
       <ul class="problems" data-problems="assertions"></ul>
     </section>

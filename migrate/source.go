@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/chandanpasunoori/tupl"
 	"github.com/chandanpasunoori/tupl/client"
@@ -58,11 +59,14 @@ func Snapshot(ctx context.Context, name, schemaText string, rels iter.Seq2[tuple
 	}
 	s := &Source{Name: name, store: store}
 	var ops []tupl.WriteOp
+	// A snapshot keeps relationships as they are stored, expired ones too:
+	// what has expired is decided when it is read, at the run's now.
+	load := tupl.WithNow(ctx, time.UnixMicro(1))
 	flush := func() error {
 		if len(ops) == 0 {
 			return nil
 		}
-		if _, err := z.Write(ctx, ops...); err != nil {
+		if _, err := z.Write(load, ops...); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		ops = ops[:0]
@@ -215,7 +219,7 @@ func (s *Source) evaluator(ctx context.Context) (*eval.Evaluator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return eval.New(s.schema, s.store.At(head), eval.Options{}), nil
+	return eval.New(s.schema, s.store.At(head), eval.Options{Now: tupl.NowOf(ctx)}), nil
 }
 
 // permissions returns the type and permission pairs of s, sorted.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Directions of a difference. Replay compares another system's records
@@ -24,6 +25,8 @@ type Report struct {
 	Kind string `json:"kind"` // replay or compare
 	A    string `json:"a"`
 	B    string `json:"b"`
+	// Now is the moment expirations were judged at.
+	Now time.Time `json:"now"`
 	// Total counts records replayed, or for Compare the accesses either
 	// side allows. Agree and Differ split them, and Errors counts those
 	// tupl couldn't answer.
@@ -172,6 +175,9 @@ func (r *Report) WriteText(w io.Writer) error {
 	} else {
 		fmt.Fprintf(&b, "compared %s (A) with %s (B) over %d subjects: A allows %d, B allows %d; %d agree, %d differ, %d errors\n",
 			r.A, r.B, r.Subjects, r.AllowedA, r.AllowedB, r.Agree, r.Differ, r.Errors)
+	}
+	fmt.Fprintf(&b, "expirations judged at %s\n", r.Now.Format(time.RFC3339Nano))
+	if r.Kind != "replay" {
 		if len(r.OnlyInA) > 0 {
 			fmt.Fprintf(&b, "only A has, not compared: %s\n", strings.Join(r.OnlyInA, " "))
 		}

@@ -187,6 +187,10 @@ test("a share link opens the same playground", async () => {
   await ready(page);
   await page.select("[data-sample]", "repositories");
   await ready(page);
+  // The moment checks judge expirations at goes with the link, so it
+  // answers the same whenever it is opened.
+  await page.type("[data-now]", "2026-12-31T00:00:00Z");
+  await ready(page);
   await page.click("[data-share]");
   await page.waitForFunction(() => location.hash.startsWith("#s="));
   const url = page.url();
@@ -198,8 +202,28 @@ test("a share link opens the same playground", async () => {
   await ready(again.page);
   assert.equal(await again.page.$eval('[data-editor="schema"] textarea', (t) => t.value), schema);
   assert.equal(await again.page.$eval('[data-check-form] [name="subject"]', (e) => e.value), "user:dee");
+  assert.equal(await again.page.$eval("[data-now]", (e) => e.value), "2026-12-31T00:00:00Z");
   await clean(again.page, again.seen);
   await again.page.close();
+});
+
+test("checks judge expirations at the playground's now", async () => {
+  const { page, seen } = await open(site.origin + "/playground/");
+  await ready(page);
+  await page.select("[data-sample]", "expiring");
+  await ready(page);
+  assert.equal(await page.$eval("[data-now]", (e) => e.value), "2026-06-05T00:00:00Z");
+  assert.match(await page.$eval("[data-status]", (e) => e.textContent), /every assertion passes/);
+  // Past the contractor's end, cy's assertions fail.
+  await page.$eval("[data-now]", (e) => { e.value = ""; });
+  await page.type("[data-now]", "2026-07-02T00:00:00Z");
+  await page.waitForFunction(() => /assertions fail/.test(document.querySelector("[data-status]").textContent), { timeout: 20000 });
+  // A time that isn't one is said so.
+  await page.$eval("[data-now]", (e) => { e.value = ""; });
+  await page.type("[data-now]", "soon");
+  await page.waitForFunction(() => /RFC 3339/.test(document.querySelector("[data-status]").textContent), { timeout: 20000 });
+  await clean(page, seen);
+  await page.close();
 });
 
 test("a share link's text stays text", async () => {

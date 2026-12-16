@@ -22,14 +22,16 @@ const call = (name, ...args) => JSON.parse(z[name](...args));
 
 test("the samples load cleanly, and their assertions pass", () => {
   const samples = call("samples");
-  assert.equal(samples.length, 4);
+  assert.equal(samples.length, 5);
   for (const s of samples) {
+    assert.deepEqual(call("setNow", s.now ?? ""), {}, s.name);
     const l = call("load", s.schema, s.relationships);
     assert.deepEqual([l.schema, l.relationships], [[], []], s.name);
     assert.ok(l.count > 0 && l.types.length > 0, s.name);
     const as = call("assertions", s.assertions);
     assert.ok(as.length >= 5 && as.every((a) => a.pass), `${s.name}: ${JSON.stringify(as.filter((a) => !a.pass))}`);
   }
+  call("setNow", "");
 });
 
 test("a schema error comes back with its line and column", () => {
@@ -94,4 +96,19 @@ test("arguments that aren't strings are read as empty", () => {
   const l = JSON.parse(z.load(42, undefined));
   assert.ok(l.schema.length > 0 || l.types.length === 0);
   assert.ok(call("check", null, {}, []).error);
+});
+
+test("expirations judge at the session's now, which a validation file carries", () => {
+  const schema = "use expiration\ndefinition user {}\ndefinition doc {\n  relation viewer: user | user with expiration\n}\n";
+  const l = call("load", schema, "doc:d#viewer@user:ann[expiration:2020-01-01T00:00:00Z]\n");
+  assert.equal(l.count, 1, JSON.stringify(l));
+  assert.deepEqual(call("setNow", "2019-12-31T23:59:59Z"), {});
+  assert.equal(call("check", "doc:d", "viewer", "user:ann").allowed, true);
+  assert.deepEqual(call("setNow", "2020-01-01T00:00:00Z"), {});
+  assert.equal(call("check", "doc:d", "viewer", "user:ann").allowed, false);
+  assert.match(call("setNow", "tomorrow").error, /RFC 3339/);
+  const yaml = JSON.parse(z.exportYAML(schema, "", "", "2019-12-31T23:59:59Z"));
+  assert.match(yaml, /^now: 2019-12-31T23:59:59Z$/m);
+  assert.equal(call("importYAML", yaml).now, "2019-12-31T23:59:59Z");
+  call("setNow", "");
 });

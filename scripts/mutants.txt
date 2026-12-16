@@ -519,7 +519,7 @@ site text goes in as HTML @@ site/src/ts/dom.ts @@ site @@ document.createTextNo
 site engine always streams @@ site/src/ts/engine.ts @@ site @@ type.split(";")[0].trim() === "application/wasm" @@ type.split(";")[0].trim() !== "no/such-type"
 site editor drops its marks @@ site/src/ts/editor.ts @@ site @@ if (!old || old.kind === "warning" || old.kind === "pass") this.marks.set(m.line, m); @@ if (!old && m.line < 0) this.marks.set(m.line, m);
 site hero calls a ban a grant @@ site/src/ts/hero.ts @@ site @@ else if (s.banned) why = `banned by ${s.why.join(", ")}`; @@ else if (s.banned) why = `through ${s.why.join(", ")}`;
-site engine binding drops the third argument @@ site/engine/main_wasm.go @@ site @@ for i := range min(len(args), 3) { @@ for i := range min(len(args), 2) {
+site engine binding drops the fourth argument @@ site/engine/main_wasm.go @@ site @@ for i := range min(len(args), 4) { @@ for i := range min(len(args), 3) {
 site playground runs no assertions @@ site/src/ts/playground.ts @@ site @@ const as = this.z.assertions(this.asserts.value); @@ const as = this.z.assertions("");
 site tabs never hide @@ site/src/ts/site.ts @@ site @@ panel.hidden = !on; @@ panel.hidden = false;
 
@@ -698,3 +698,19 @@ redis sweep reports no next expiration @@ datastore/redis/sweep.lua @@ ./datasto
 sql counts a relationship at its expiration @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ const unexpired = " AND deleted = ? AND (expires = 0 OR expires > ?)" @@ const unexpired = " AND deleted = ? AND (expires = 0 OR expires >= ?)"
 mongo counts a relationship at its expiration @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ {Key: "$lte", Value: now.UnixMicro()} @@ {Key: "$lt", Value: now.UnixMicro()}
 redis counts a relationship at its expiration @@ datastore/redis/common.lua @@ ./datastore/redis @@ local function expired(x, now) return x ~= '0' and tonumber(x) <= now end @@ local function expired(x, now) return x ~= '0' and tonumber(x) < now end
+sql sweep's next is the latest expiry @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite @@ SELECT MIN(expires) FROM relationships @@ SELECT MAX(expires) FROM relationships
+memory sweep's next is the latest left @@ datastore/memory/memory.go @@ ./datastore/memory @@ next = expired[limit].exp @@ next = expired[len(expired)-1].exp
+mongo sweep's next is the latest expiry @@ datastore/mongo/write.go @@ ./datastore/mongo @@ options.FindOne().SetSort(bson.D{{Key: "x", Value: 1}}).SetProjection @@ options.FindOne().SetSort(bson.D{{Key: "x", Value: -1}}).SetProjection
+redis sweep's next is the latest expiry @@ datastore/redis/sweep.lua @@ ./datastore/redis @@ local first = redis.call('ZRANGE', P .. 'x', 0, 0) @@ local first = redis.call('ZRANGE', P .. 'x', -1, -1)
+compare ignores its now @@ migrate/compare.go @@ ./migrate @@ ctx = tupl.WithNow(ctx, o.Now) @@ ctx = tupl.WithNow(ctx, time.Time{})
+replay ignores its now @@ migrate/replay.go @@ ./migrate @@ ctx = tupl.WithNow(ctx, o.Now) @@ ctx = tupl.WithNow(ctx, time.Time{})
+report leaves out its now @@ migrate/report.go @@ ./migrate @@ fmt.Fprintf(&b, "expirations judged at %s\n", r.Now.Format(time.RFC3339Nano)) @@ _ = r.Now.Format(time.RFC3339Nano)
+snapshots refuse expired relationships @@ migrate/source.go @@ ./migrate @@ load := tupl.WithNow(ctx, time.UnixMicro(1)) @@ load := tupl.WithNow(ctx, time.Now())
+validation loads at the run's now @@ validation/validation.go @@ ./cmd/tupl @@ z.Grant(tupl.WithNow(ctx, time.UnixMicro(1)), rels...) @@ z.Grant(ctx, rels...)
+validation ignores its now @@ validation/validation.go @@ ./cmd/tupl @@ ctx = tupl.WithNow(ctx, now) @@ _ = now
+expected relations ignore the file's now @@ validation/expected.go @@ ./cmd/tupl @@ ev := snap.EvaluatorAt(tupl.NowOf(ctx)) @@ ev := snap.Evaluator()
+cli replay cross-checks with --now @@ cmd/tupl/migrate.go @@ ./cmd/tupl @@ if !now.IsZero() && pos[1] == "server" && *cross != 0 { @@ if !now.IsZero() && pos[1] == "server" && *cross != 0 && false {
+playground ignores its now @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ return tupl.WithNow(context.Background(), s.now) @@ return context.Background()
+playground refuses expired relationships @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ z.Grant(tupl.WithNow(ctx, time.UnixMicro(1)), rels...) @@ z.Grant(ctx, rels...)
+site share link drops now @@ site/src/ts/share.ts @@ site @@ now: field("now"), @@ now: "",
+site page doesn't send now @@ site/src/ts/playground.ts @@ site @@ const nowError = this.z.setNow(this.nowInput.value).error ?? ""; @@ const nowError = this.z.setNow("").error ?? "";

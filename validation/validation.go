@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -38,6 +39,9 @@ type File struct {
 	AssertCaveated []Item
 	// Expected holds the validation section (expected relations).
 	Expected []Expected
+	// Now is the moment the assertions and expected relations judge
+	// expirations at: the file's now key, or zero for when it runs.
+	Now time.Time
 
 	schemaLine int // file line of the schema's first line
 	schemaCol  int // columns the YAML block strips from each schema line
@@ -83,6 +87,12 @@ func Parse(path string, data []byte) (*File, error) {
 			if err := f.assertions(v); err != nil {
 				return nil, err
 			}
+		case "now":
+			t, err := time.Parse(time.RFC3339Nano, v.Value)
+			if v.Kind != yaml.ScalarNode || err != nil {
+				return nil, bad("an RFC 3339 time, such as 2026-12-31T00:00:00Z")
+			}
+			f.Now = t
 		case "validation":
 			if v.Kind == yaml.MappingNode {
 				for j := 0; j+1 < len(v.Content); j += 2 {
@@ -293,11 +303,18 @@ func Run(ctx context.Context, f *File, opts Options) (*Result, error) {
 	if len(res.Failures) > 0 {
 		return res, nil
 	}
+	// The relationships load as written, expired or not; the assertions
+	// and expected relations decide what has expired, at the file's now.
 	if len(rels) > 0 {
-		if _, err := z.Grant(ctx, rels...); err != nil {
+		if _, err := z.Grant(tupl.WithNow(ctx, time.UnixMicro(1)), rels...); err != nil {
 			return nil, err
 		}
 	}
+	now := f.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	ctx = tupl.WithNow(ctx, now)
 
 	run := func(kind string, items []Item, want bool) {
 		for _, it := range items {

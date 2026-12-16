@@ -187,6 +187,8 @@ assertions:
 
 `schemaFile: path` may replace `schema`. Errors point at lines of the YAML file. A failed assertion prints its explanation. The command exits non-zero on any failure.
 
+`now: 2026-06-05T00:00:00Z` sets the moment the assertions and expected relations judge [expirations](#expiring-relationships) at, so a file answers the same whenever it runs; without it, they judge at the time it runs. The relationships load as written, so an expiration long past is fine in a file.
+
 The `validation` section lists, for a resource and permission, every subject expected to have it, and the stored relations through which each one does:
 
 ```yaml

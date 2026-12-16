@@ -10,12 +10,15 @@ import (
 
 // Every sample loads cleanly, and every one of its assertions passes.
 func TestSamples(t *testing.T) {
-	if len(Samples()) != 4 {
+	if len(Samples()) != 5 {
 		t.Fatalf("%d samples", len(Samples()))
 	}
 	for _, s := range Samples() {
 		t.Run(s.Name, func(t *testing.T) {
 			var p Session
+			if msg := p.SetNow(s.Now); msg != "" {
+				t.Fatal(msg)
+			}
 			l := p.Load(s.Schema, s.Relationships)
 			if len(l.Schema) > 0 || len(l.Relationships) > 0 || l.Count == 0 {
 				t.Fatalf("schema %v, relationships %v, %d loaded", l.Schema, l.Relationships, l.Count)
@@ -189,7 +192,7 @@ func TestFormat(t *testing.T) {
 // relationships' comments.
 func TestYAMLRoundTrip(t *testing.T) {
 	s := Samples()[0]
-	text := ExportYAML(s.Schema, s.Relationships, s.Assertions)
+	text := ExportYAML(s.Schema, s.Relationships, s.Assertions, "")
 	for _, want := range []string{"schema: |", "relationships: |", "assertTrue:", "assertFalse:"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("no %q in\n%s", want, text)
@@ -220,5 +223,39 @@ func TestYAMLRoundTrip(t *testing.T) {
 	}
 	if in := ImportYAML("schema: [1]\n"); in.Error == "" {
 		t.Fatal("a schema that isn't text should be refused")
+	}
+}
+
+// Relationships load as written, an expiration long past included, and
+// checks judge them at the session's now: a link that sets one gives the
+// same answers whenever it is opened.
+func TestNow(t *testing.T) {
+	var s Session
+	l := s.Load("use expiration\ndefinition user {}\ndefinition doc {\n  relation viewer: user | user with expiration\n}\n",
+		"doc:d#viewer@user:ann[expiration:2020-01-01T00:00:00Z]\n")
+	if len(l.Schema)+len(l.Relationships) > 0 || l.Count != 1 {
+		t.Fatalf("load: %+v", l)
+	}
+	for _, c := range []struct {
+		now     string
+		allowed bool
+	}{{"2019-12-31T23:59:59Z", true}, {"2020-01-01T00:00:00Z", false}, {"", false}} {
+		if msg := s.SetNow(c.now); msg != "" {
+			t.Fatal(msg)
+		}
+		if got := s.Check("doc:d", "viewer", "user:ann"); got.Error != "" || got.Allowed != c.allowed {
+			t.Errorf("at %q: %+v, want allowed %v", c.now, got, c.allowed)
+		}
+		if a := s.Assertions("allowed doc:d#viewer@user:ann"); len(a) != 1 || a[0].Pass != c.allowed {
+			t.Errorf("at %q, the assertion: %+v", c.now, a)
+		}
+	}
+	if msg := s.SetNow("tomorrow"); !strings.Contains(msg, "RFC 3339") {
+		t.Errorf("SetNow(tomorrow) = %q", msg)
+	}
+	// It goes out in a validation file and comes back.
+	text := ExportYAML("definition user {}\n", "", "", "2019-12-31T23:59:59Z")
+	if in := ImportYAML(text); in.Error != "" || in.Now != "2019-12-31T23:59:59Z" {
+		t.Fatalf("now out and back: %+v from\n%s", in, text)
 	}
 }

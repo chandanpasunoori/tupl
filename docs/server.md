@@ -153,6 +153,8 @@ With `playground` set, the public listener also serves the browser playground at
 
 Only a tupl built with `make tupl` has it, because the playground's files are embedded with a build tag after the website build makes them: about 2 MB more (41,128,786 bytes against 39,129,010 on darwin/arm64, or 27.8 against 25.8 MB stripped). A plain `go build` or `go install` leaves it out. Such a tupl refuses `playground: true` at startup, and `tupl playground`, with exit status 2 and "this tupl was built without the playground; build it with make tupl".
 
+The playground's **At** field sets the moment its checks judge [expirations](schema.md#expiring-relationships) at; empty, each check judges at the browser's time. A share link and an exported validation file keep it, as `now`, so a link answers the same whenever it is opened. The "Access that expires" sample shows it.
+
 `tupl playground [file.yaml]` serves the same playground on its own, on 127.0.0.1 and a free port (`--addr` to choose), and prints its address. Given a validation file, the address carries the file's schema, relationships and assertions after the `#`, as a share link does, so they never reach the server.
 
 ## Configuration

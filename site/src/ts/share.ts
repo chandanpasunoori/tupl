@@ -10,6 +10,8 @@ export interface State {
   resource: string;
   permission: string;
   subject: string;
+  /** The moment checks judge expirations at, so a link answers the same whenever it's opened; empty for the time of each check. */
+  now: string;
 }
 
 export const stateCap = 1 << 20; // bytes of state, inflated
@@ -80,6 +82,7 @@ export async function decode(hash: string): Promise<State> {
     resource: field("resource"),
     permission: field("permission"),
     subject: field("subject"),
+    now: field("now"),
   };
 }
 

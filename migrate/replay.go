@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"math/rand/v2"
+	"time"
 
 	"github.com/chandanpasunoori/tupl"
 	"github.com/chandanpasunoori/tupl/datastore"
@@ -44,6 +45,10 @@ type ReplayOptions struct {
 	CrossCheck int
 	// Seed seeds that draw.
 	Seed uint64
+	// Now is the moment every record is checked at, for expirations.
+	// Default: when the replay starts. The server a cross-check asks judges
+	// at its own time, so set Now only without one.
+	Now time.Time
 }
 
 type sampled struct {
@@ -76,7 +81,11 @@ func Replay(ctx context.Context, src *Source, records iter.Seq2[Record, error], 
 	if err != nil {
 		return nil, err
 	}
-	rep := &Report{Kind: "replay", A: o.Name, B: src.Name}
+	if o.Now.IsZero() {
+		o.Now = time.Now()
+	}
+	ctx = tupl.WithNow(ctx, o.Now)
+	rep := &Report{Kind: "replay", A: o.Name, B: src.Name, Now: o.Now.UTC()}
 	g := newGroups(o.Examples)
 	// The control is tallied through exactly the code that builds the
 	// report, into a report of its own, so that a fault in counting or

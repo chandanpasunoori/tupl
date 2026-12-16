@@ -12,6 +12,7 @@ import (
 	zclient "github.com/chandanpasunoori/tupl/client"
 	"github.com/chandanpasunoori/tupl/datastore/memory"
 	"github.com/chandanpasunoori/tupl/server"
+	"github.com/chandanpasunoori/tupl/tuple"
 )
 
 const expirySchema = `use expiration
@@ -63,5 +64,113 @@ func TestExpirationRoundTrip(t *testing.T) {
 	code, _, errOut := runTupl("rel", "write", "--server", a, "document:d#viewer@user:cy[expiration:2020-01-01T00:00:00Z]")
 	if code == 0 || !strings.Contains(errOut, "has already passed") {
 		t.Fatalf("a past expiration: exit %d, %s", code, errOut)
+	}
+}
+
+// A validation file's now decides what has expired; its relationships load
+// as written, even with an expiration long past.
+func TestValidateNow(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, now, expectedViewers string) string {
+		body := "schema: |-\n" + indent(expirySchema) +
+			"relationships: |-\n  document:d#viewer@user:ann[expiration:2020-01-01T00:00:00Z]\n  document:d#viewer@user:bob\n" +
+			"now: " + now + "\n" +
+			"validation:\n  document:d#viewer:\n" + expectedViewers
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	before := file("before.yaml", "2019-12-31T23:59:59Z",
+		"    - \"[user:ann] is <document:d#viewer>\"\n    - \"[user:bob] is <document:d#viewer>\"\n")
+	if code, out, errOut := runTupl("validate", before); code != 0 {
+		t.Fatalf("before the expiration: %d %s %s", code, out, errOut)
+	}
+	after := file("after.yaml", "2020-01-01T00:00:00Z", "    - \"[user:bob] is <document:d#viewer>\"\n")
+	if code, out, errOut := runTupl("validate", after); code != 0 {
+		t.Fatalf("at the expiration: %d %s %s", code, out, errOut)
+	}
+	// The same expectations at the other moment fail.
+	wrong := file("wrong.yaml", "2020-01-01T00:00:00Z",
+		"    - \"[user:ann] is <document:d#viewer>\"\n    - \"[user:bob] is <document:d#viewer>\"\n")
+	if code, _, _ := runTupl("validate", wrong); code == 0 {
+		t.Fatal("ann counted after her expiration")
+	}
+	bad := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(bad, []byte("schema: |-\n"+indent(expirySchema)+"now: tomorrow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runTupl("validate", bad); code == 0 || !strings.Contains(out+errOut, "now must be an RFC 3339 time") {
+		t.Fatalf("now: tomorrow: exit %d, %q %q", code, out, errOut)
+	}
+	// An assertion flips across the expiration.
+	flip := func(name, now, assertions string) string {
+		p := filepath.Join(dir, name)
+		body := "schema: |-\n" + indent(expirySchema) +
+			"relationships: |-\n  document:d#viewer@user:ann[expiration:2020-01-01T00:00:00Z]\n" +
+			"now: " + now + "\nassertions:\n" + assertions
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, c := range []struct {
+		now, assertion string
+		code           int
+	}{
+		{"2019-12-31T23:59:59.999999Z", "  assertTrue:\n    - document:d#viewer@user:ann\n", 0},
+		{"2019-12-31T23:59:59.999999Z", "  assertFalse:\n    - document:d#viewer@user:ann\n", 1},
+		{"2020-01-01T00:00:00Z", "  assertFalse:\n    - document:d#viewer@user:ann\n", 0},
+		{"2020-01-01T00:00:00Z", "  assertTrue:\n    - document:d#viewer@user:ann\n", 1},
+	} {
+		if code, out, errOut := runTupl("validate", flip("flip.yaml", c.now, c.assertion)); code != c.code {
+			t.Errorf("at %s, %q: exit %d, want %d: %s %s", c.now, strings.TrimSpace(c.assertion), code, c.code, out, errOut)
+		}
+	}
+}
+
+func TestMigrateNow(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	viewSchema := strings.Replace(expirySchema, "relation viewer: user | user with expiration", "relation viewer: user | user with expiration\n  permission view = viewer", 1)
+	a := write("a.yaml", "schema: |-\n"+indent(viewSchema)+"relationships: |-\n  document:d#viewer@user:ann[expiration:2020-01-01T00:00:00Z]\n  document:d#viewer@user:bob\n")
+	b := write("b.yaml", "schema: |-\n"+indent(viewSchema)+"relationships: |-\n  document:d#viewer@user:ann\n  document:d#viewer@user:bob\n")
+	if code, out, errOut := runTupl("compare", a, b, "--quiet", "--now", "2019-06-01T00:00:00Z"); code != 0 || !strings.Contains(out, "expirations judged at 2019-06-01T00:00:00Z") {
+		t.Fatalf("compare before the expiration: exit %d\n%s%s", code, out, errOut)
+	}
+	if code, out, errOut := runTupl("compare", a, b, "--quiet", "--now", "2020-06-01T00:00:00Z"); code != 1 {
+		t.Fatalf("compare after the expiration: exit %d, want 1 (they differ)\n%s%s", code, out, errOut)
+	}
+	if code, _, errOut := runTupl("compare", a, b, "--now", "soon"); code != 2 || !strings.Contains(errOut, "RFC 3339") {
+		t.Fatalf("a bad --now: exit %d, %s", code, errOut)
+	}
+	// A server judges at its own time, so its cross-check can't go with --now.
+	ctx := context.Background()
+	srv, err := server.New(ctx, server.Config{Datastore: memory.New(), AllowUnauthenticated: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	if _, err := zclient.New(ts.URL, "").WriteSchema(ctx, viewSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := zclient.New(ts.URL, "").Grant(ctx, tuple.MustParse("document:d#viewer@user:bob")); err != nil {
+		t.Fatal(err)
+	}
+	records := write("records.txt", "document:d#view@user:bob allow\n")
+	code, _, errOut := runTupl("replay", records, "server", "--server", ts.URL, "--now", "2019-06-01T00:00:00Z")
+	if code != 2 || !strings.Contains(errOut, "--cross-check 0") {
+		t.Fatalf("replay on a server with --now and a cross-check: exit %d, %s", code, errOut)
+	}
+	if code, out, errOut := runTupl("replay", records, "server", "--server", ts.URL, "--now", "2019-06-01T00:00:00Z", "--cross-check", "0"); code != 0 || !strings.Contains(out, "expirations judged at 2019-06-01T00:00:00Z") {
+		t.Fatalf("replay on a server with --now and no cross-check: exit %d\n%s%s", code, out, errOut)
 	}
 }

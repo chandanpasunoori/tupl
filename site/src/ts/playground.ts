@@ -38,12 +38,16 @@ class Playground {
   private expandForm = $<HTMLFormElement>("[data-expand-form]");
   private lookupForm = $<HTMLFormElement>("[data-lookup-form]");
   private subjectsForm = $<HTMLFormElement>("[data-subjects-form]");
+  // The moment checks judge expirations at, shared with a link; empty for
+  // the time of each check.
+  private nowInput = $<HTMLInputElement>("[data-now]");
 
   constructor(private z: Engine) {
     const changed = () => this.changed();
     this.schema = new Editor($('[data-editor="schema"]'), hl.schema, changed);
     this.rels = new Editor($('[data-editor="relationships"]'), hl.relationships, changed, this.completer(false));
     this.asserts = new Editor($('[data-editor="assertions"]'), hl.assertions, changed, this.completer(true));
+    this.nowInput.addEventListener("input", changed);
   }
 
   start(): void {
@@ -53,7 +57,7 @@ class Playground {
     select.addEventListener("change", () => {
       const s = samples.find((x) => x.name === select.value);
       if (!s) return;
-      this.set({ ...s });
+      this.set({ ...s, now: s.now ?? "" });
       this.forgetHash();
     });
 
@@ -78,7 +82,7 @@ class Playground {
       if (location.hash !== this.ownHash && isShared(location.hash)) void this.open(location.hash);
     });
     if (isShared(location.hash)) void this.open(location.hash);
-    else this.set({ ...samples[0] });
+    else this.set({ ...samples[0], now: samples[0].now ?? "" });
   }
 
   private async open(hash: string): Promise<void> {
@@ -88,7 +92,7 @@ class Playground {
       $<HTMLSelectElement>("[data-sample]").value = "";
     } catch (e) {
       const s = this.z.samples()[0];
-      this.set({ ...s });
+      this.set({ ...s, now: s.now ?? "" });
       this.note(`This link’s playground didn’t open: ${(e as Error).message}. The first sample is loaded instead.`);
     }
   }
@@ -97,6 +101,7 @@ class Playground {
     this.schema.value = s.schema;
     this.rels.value = s.relationships;
     this.asserts.value = s.assertions;
+    this.nowInput.value = s.now;
     const f = this.checkForm.elements;
     (f.namedItem("resource") as HTMLInputElement).value = s.resource;
     (f.namedItem("permission") as HTMLInputElement).value = s.permission;
@@ -122,6 +127,7 @@ class Playground {
       resource: (f.namedItem("resource") as HTMLInputElement).value,
       permission: (f.namedItem("permission") as HTMLInputElement).value,
       subject: (f.namedItem("subject") as HTMLInputElement).value,
+      now: this.nowInput.value.trim(),
     };
   }
 
@@ -138,6 +144,10 @@ class Playground {
   }
 
   private run(): void {
+    const nowError = this.z.setNow(this.nowInput.value).error ?? "";
+    this.nowInput.setCustomValidity(nowError);
+    this.nowInput.setAttribute("aria-invalid", nowError ? "true" : "false");
+    this.nowInput.title = nowError || "Checks judge expirations at this RFC 3339 time. Empty: the time of each check.";
     const l = (this.loaded = this.z.load(this.schema.value, this.rels.value));
     const kind = (p: Problem): Mark["kind"] => (p.warning ? "warning" : "error");
     this.schema.setMarks(l.schema.map((p) => ({ line: p.line, kind: kind(p), msg: p.msg })));
@@ -157,7 +167,8 @@ class Playground {
     const passed = as.length - failing.length;
     this.meta("assertions", as.length ? `${passed} of ${as.length} pass` : "none yet", failing.length ? "bad" : as.length ? "good" : "");
 
-    if (errors) say(`The schema has ${errors === 1 ? "an error" : `${errors} errors`}: checks wait for a schema that loads.`, "bad");
+    if (nowError) say(`${nowError}; checks judge expirations at the time of each check meanwhile.`, "bad");
+    else if (errors) say(`The schema has ${errors === 1 ? "an error" : `${errors} errors`}: checks wait for a schema that loads.`, "bad");
     else if (failing.length) say(`${failing.length} of ${as.length} assertions fail.`, "bad");
     else if (refused) say(`${refused} ${refused === 1 ? "relationship was" : "relationships were"} refused.`, "bad");
     else say(`The schema loads, with ${l.count} relationships${as.length ? `, and every assertion passes` : ""}.`, "good");
@@ -377,7 +388,7 @@ class Playground {
     });
 
     $("[data-export]").addEventListener("click", () => {
-      const text = this.z.exportYAML(this.schema.value, this.rels.value, this.asserts.value);
+      const text = this.z.exportYAML(this.schema.value, this.rels.value, this.asserts.value, this.nowInput.value);
       const url = URL.createObjectURL(new Blob([text], { type: "application/yaml" }));
       const a = h("a", { href: url, download: "playground.yaml" });
       document.body.appendChild(a);

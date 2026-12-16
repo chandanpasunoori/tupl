@@ -201,4 +201,40 @@ allowed file:budget#share@user:mia
 denied file:roadmap#share@user:zed`,
 		Resource: "file:roadmap", Permission: "edit", Subject: "user:noah",
 	},
+	{
+		Name:  "expiring",
+		Title: "Access that expires",
+		Schema: `use expiration
+
+definition user {}
+
+definition team {
+	relation member: user | user with expiration
+}
+
+definition project {
+	relation owner: user
+	relation member: user | user with expiration | team#member
+	relation suspended: user with expiration
+	permission edit = owner + member
+	permission view = edit - suspended
+}
+`,
+		Relationships: `project:apollo#owner@user:ada
+// A contractor, until the end of June.
+project:apollo#member@user:cy[expiration:2026-07-01T00:00:00Z]
+// On trial in the core team until mid-June.
+team:core#member@user:dee[expiration:2026-06-15T00:00:00Z]
+project:apollo#member@team:core#member
+// Suspended for a week: the owner can't view, though she still edits.
+project:apollo#suspended@user:ada[expiration:2026-06-08T00:00:00Z]`,
+		Assertions: `allowed project:apollo#edit@user:cy
+allowed project:apollo#view@user:cy
+allowed project:apollo#view@user:dee
+allowed project:apollo#edit@user:ada
+denied project:apollo#view@user:ada
+denied project:apollo#view@user:zed`,
+		Resource: "project:apollo", Permission: "view", Subject: "user:ada",
+		Now: "2026-06-05T00:00:00Z",
+	},
 }

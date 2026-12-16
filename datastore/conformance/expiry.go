@@ -261,19 +261,23 @@ func testSweep(t *testing.T, b Backend) {
 
 	t.Run("Limit", func(t *testing.T) {
 		ds := open(t, b)
-		a, bb, c := expiring("doc:a#viewer@user:u", e1.Add(2*time.Second)), expiring("doc:b#viewer@user:u", e1), expiring("doc:c#viewer@user:u", e1.Add(time.Second))
-		if _, err := writeAt(ds, base, up(a), up(bb), up(c)); err != nil {
+		// Written out of order; they expire a second apart.
+		d0, d1 := expiring("doc:d#viewer@user:u", e1), expiring("doc:b#viewer@user:u", e1.Add(time.Second))
+		d2, d3 := expiring("doc:a#viewer@user:u", e1.Add(2*time.Second)), expiring("doc:c#viewer@user:u", e1.Add(3*time.Second))
+		if _, err := writeAt(ds, base, up(d2), up(d0), up(d3), up(d1)); err != nil {
 			t.Fatal(err)
 		}
-		// The earliest first; Next says one is left, already expired.
-		if res := sweep(t, ds, e2, 2); res.Count != 2 || res.Next != a.Expiration {
-			t.Fatalf("a sweep of 2: %+v, want 2 deleted, next %v", res, a.Expiration)
+		// The earliest first. Two are left, both already expired, and Next
+		// is the earlier of them: the oldest still stored, which the lag
+		// is measured from.
+		if res := sweep(t, ds, e2, 2); res.Count != 2 || res.Next != d2.Expiration {
+			t.Fatalf("a sweep of 2: %+v, want 2 deleted, next %v (the earlier left)", res, d2.Expiration)
 		}
-		if got := full(t, ds.At(head(t, ds)), doc); !slices.Equal(got, []string{a.Full()}) {
-			t.Fatalf("after a sweep of 2: %v, want only the latest, %s", got, a.Full())
+		if got := full(t, ds.At(head(t, ds)), doc); !slices.Equal(got, []string{d2.Full(), d3.Full()}) {
+			t.Fatalf("after a sweep of 2: %v, want the two latest, %s and %s", got, d2.Full(), d3.Full())
 		}
-		if res := sweep(t, ds, e2, 2); res.Count != 1 || res.Next != 0 {
-			t.Fatalf("the next sweep: %+v, want 1 deleted and none left", res)
+		if res := sweep(t, ds, e2, 2); res.Count != 2 || res.Next != 0 {
+			t.Fatalf("the next sweep: %+v, want 2 deleted and none left", res)
 		}
 		_, err := ds.DeleteExpired(ctx, e2, 0)
 		wantErr(t, err, datastore.ErrInvalid)

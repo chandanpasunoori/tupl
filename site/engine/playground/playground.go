@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -55,6 +56,33 @@ type Loaded struct {
 type Session struct {
 	z   *tupl.Engine
 	err string // why there is no engine: the schema doesn't load
+	// now is the moment checks judge expirations at; zero for the time of
+	// each check.
+	now time.Time
+}
+
+// SetNow sets the moment checks judge expirations at: an RFC 3339 time, or
+// empty for the time of each check. It returns what's wrong with text, or
+// nothing.
+func (s *Session) SetNow(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		s.now = time.Time{}
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		return "now must be an RFC 3339 time, such as 2026-12-31T00:00:00Z"
+	}
+	s.now = t
+	return ""
+}
+
+func (s *Session) ctx() context.Context {
+	if s.now.IsZero() {
+		return context.Background()
+	}
+	return tupl.WithNow(context.Background(), s.now)
 }
 
 const noSchema = "the schema has errors; fix them to run checks"
@@ -126,8 +154,10 @@ func (s *Session) Load(schemaText, relationshipsText string) Loaded {
 		}
 		subjects[subjectString(r.Subject)] = true
 	}
+	// They load as written, expired or not: the checks decide what has
+	// expired, at their now.
 	if len(rels) > 0 {
-		if _, err := z.Grant(ctx, rels...); err != nil {
+		if _, err := z.Grant(tupl.WithNow(ctx, time.UnixMicro(1)), rels...); err != nil {
 			out.Relationships = append(out.Relationships, Problem{Line: 1, Col: 1, Msg: err.Error()})
 			return out
 		}
@@ -248,7 +278,7 @@ func (s *Session) Check(resource, permission, subject string) Checked {
 	if err != nil {
 		return Checked{Error: err.Error()}
 	}
-	ok, why, err := s.z.Explain(context.Background(), req)
+	ok, why, err := s.z.Explain(s.ctx(), req)
 	if err != nil {
 		return Checked{Error: err.Error()}
 	}
@@ -274,7 +304,7 @@ func (s *Session) Expand(object, relation string) Expanded {
 	if err != nil {
 		return Expanded{Error: err.Error()}
 	}
-	t, err := s.z.Expand(context.Background(), o.Type, o.ID, strings.TrimSpace(relation))
+	t, err := s.z.Expand(s.ctx(), o.Type, o.ID, strings.TrimSpace(relation))
 	if err != nil {
 		return Expanded{Error: err.Error()}
 	}
@@ -298,7 +328,7 @@ func (s *Session) Lookup(resourceType, permission, subject string) Found {
 		return Found{Items: []string{}, Error: err.Error()}
 	}
 	out := Found{Items: []string{}}
-	for id, err := range s.z.Lookup(context.Background(), tupl.LookupRequest{ResourceType: strings.TrimSpace(resourceType), Permission: strings.TrimSpace(permission), Subject: sub}) {
+	for id, err := range s.z.Lookup(s.ctx(), tupl.LookupRequest{ResourceType: strings.TrimSpace(resourceType), Permission: strings.TrimSpace(permission), Subject: sub}) {
 		if err != nil {
 			return Found{Items: []string{}, Error: err.Error()}
 		}
@@ -318,7 +348,7 @@ func (s *Session) LookupSubjects(resource, permission, subjectType string) Found
 		return Found{Items: []string{}, Error: err.Error()}
 	}
 	out := Found{Items: []string{}}
-	for sub, err := range s.z.LookupSubjects(context.Background(), tupl.SubjectsRequest{Resource: o, Permission: strings.TrimSpace(permission), SubjectType: strings.TrimSpace(subjectType)}) {
+	for sub, err := range s.z.LookupSubjects(s.ctx(), tupl.SubjectsRequest{Resource: o, Permission: strings.TrimSpace(permission), SubjectType: strings.TrimSpace(subjectType)}) {
 		if err != nil {
 			return Found{Items: []string{}, Error: err.Error()}
 		}
@@ -369,7 +399,7 @@ func (s *Session) Assertions(text string) []Assertion {
 			out = append(out, a)
 			continue
 		}
-		ok, err := s.z.Check(context.Background(), tupl.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject})
+		ok, err := s.z.Check(s.ctx(), tupl.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject})
 		if err != nil {
 			a.Error = err.Error()
 		} else {
@@ -401,6 +431,7 @@ type Imported struct {
 	Schema        string `json:"schema"`
 	Relationships string `json:"relationships"`
 	Assertions    string `json:"assertions"`
+	Now           string `json:"now"`
 	Error         string `json:"error,omitempty"`
 }
 
@@ -426,12 +457,16 @@ func ImportYAML(text string) Imported {
 	for _, it := range f.AssertFalse {
 		asserts = append(asserts, "denied "+it.Text)
 	}
-	return Imported{Schema: f.Schema, Relationships: strings.Join(rels, "\n"), Assertions: strings.Join(asserts, "\n")}
+	now := ""
+	if !f.Now.IsZero() {
+		now = f.Now.Format(time.RFC3339Nano)
+	}
+	return Imported{Schema: f.Schema, Relationships: strings.Join(rels, "\n"), Assertions: strings.Join(asserts, "\n"), Now: now}
 }
 
 // ExportYAML writes the editors as a validation file, which tupl validate
 // runs in CI.
-func ExportYAML(schemaText, relationshipsText, assertionsText string) string {
+func ExportYAML(schemaText, relationshipsText, assertionsText, now string) string {
 	var yes, no []*yaml.Node
 	for _, line := range strings.Split(assertionsText, "\n") {
 		word, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
@@ -459,6 +494,9 @@ func ExportYAML(schemaText, relationshipsText, assertionsText string) string {
 		key("schema"), text(schemaText),
 		key("relationships"), text(strings.Join(rels, "\n")),
 	}}
+	if now = strings.TrimSpace(now); now != "" {
+		root.Content = append(root.Content, key("now"), key(now))
+	}
 	if len(yes)+len(no) > 0 {
 		a := &yaml.Node{Kind: yaml.MappingNode}
 		if len(yes) > 0 {
@@ -487,6 +525,9 @@ type Sample struct {
 	Resource   string `json:"resource"`
 	Permission string `json:"permission"`
 	Subject    string `json:"subject"`
+	// Now, when set, is the moment the sample's checks judge expirations
+	// at, so its assertions hold whenever it is opened.
+	Now string `json:"now,omitempty"`
 }
 
 // Samples are the playground's starting points.

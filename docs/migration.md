@@ -112,6 +112,12 @@ With `--dry-run`, the plan is all that happens: exit 1 if anything widens, 0 if 
 
 There is no option yet to delete, during an import, the relationships a file no longer has (a sync). Deleting first would narrow access mid-run, and that is an outage on a large store.
 
+## Expirations
+
+Replay and compare each judge [expirations](schema.md#expiring-relationships) at one moment, printed in the report as "expirations judged at …" and in JSON as `now`. By default it's when the run starts. `--now 2026-12-31T00:00:00Z` sets another moment for replay and compare, such as the moment the old system's decisions were made. An import's plan always judges at its start, since whether an import widens access is a question about now.
+
+A snapshot keeps every relationship as stored, expired or not, and the run's moment decides. A snapshot read from a server comes through its export, which leaves out what had already expired when it was read. So a `--now` earlier than the read can't bring those back: for a moment in the past, use a validation file or a listing as the source. A replay's cross-check asks the server, which judges at its own time, so a replay with `--now` on a server needs `--cross-check 0`.
+
 ## Causes
 
 Shadow mode, replay and compare word causes the same way:
