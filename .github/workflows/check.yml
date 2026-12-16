@@ -65,6 +65,9 @@ jobs:
       - name: Tools
         run: |
           brew tap mongodb/brew
+          # Homebrew loads a formula from a tap outside its own only once
+          # it is trusted: MongoDB's, and the one it depends on there.
+          brew trust --formula mongodb/brew/mongodb-community mongodb/brew/mongodb-database-tools
           brew install postgresql@18 mongodb/brew/mongodb-community mongosh valkey \
             zig llvm openjdk@21 maven uv bun deno buf golangci-lint python@3.12 python@3.15
           echo "$(brew --prefix postgresql@18)/bin" >> "$GITHUB_PATH"
