@@ -34,11 +34,13 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/chandanpasunoori/tupl"
 	"github.com/chandanpasunoori/tupl/datastore"
 	tuplv1 "github.com/chandanpasunoori/tupl/gen/tupl/v1"
 	"github.com/chandanpasunoori/tupl/gen/tupl/v1/tuplv1connect"
+	"github.com/chandanpasunoori/tupl/internal/caveatpb"
 )
 
 // Version is the client's version, sent in its User-Agent.
@@ -228,32 +230,72 @@ func toError(err error) *tupl.Error {
 // allows. The message's allowed field is never read.
 func allowed(r tuplv1.Result) bool { return r == tuplv1.Result_RESULT_HAS_PERMISSION }
 
-func (c *Client) checkPB(r tupl.CheckRequest, explain bool) *tuplv1.CheckRequest {
+func (c *Client) checkPB(r tupl.CheckRequest, explain bool) (*tuplv1.CheckRequest, error) {
+	cctx, err := contextPB(r.Context)
+	if err != nil {
+		return nil, err
+	}
 	return &tuplv1.CheckRequest{
 		Consistency: consistencyPB(c.cons), Resource: objectPB(r.Resource), Permission: r.Permission,
-		Subject: subjectPB(r.Subject), Explain: explain, LegacyAllowed: r.Legacy,
+		Subject: subjectPB(r.Subject), Explain: explain, LegacyAllowed: r.Legacy, Context: cctx,
+	}, nil
+}
+
+// contextPB is a caveat context for the API; a value JSON can't encode is
+// invalid_argument.
+func contextPB(m map[string]any) (*structpb.Struct, error) {
+	s, err := caveatpb.Context(m)
+	if err != nil {
+		return nil, &tupl.Error{Code: tupl.CodeInvalidArgument, Message: err.Error()}
 	}
+	return s, nil
+}
+
+// decisionIn is a result from the API, with what a conditional one lacks.
+func decisionIn(r tuplv1.Result, missing []string) tupl.Decision {
+	switch r {
+	case tuplv1.Result_RESULT_HAS_PERMISSION:
+		return tupl.Decision{Result: tupl.Allowed}
+	case tuplv1.Result_RESULT_CONDITIONAL:
+		return tupl.Decision{Result: tupl.Conditional, Missing: missing}
+	}
+	return tupl.Decision{Result: tupl.Denied}
 }
 
 // Check reports whether the request is allowed. On any error it returns
-// false.
+// false; a conditional answer is false too: Decide tells it apart.
 func (c *Client) Check(ctx context.Context, r tupl.CheckRequest) (bool, error) {
+	d, err := c.Decide(ctx, r)
+	return err == nil && d.Result == tupl.Allowed, err
+}
+
+// Decide answers the request with Allowed, Denied or Conditional, and for
+// Conditional the caveat parameters its context lacks.
+func (c *Client) Decide(ctx context.Context, r tupl.CheckRequest) (tupl.Decision, error) {
+	m, err := c.checkPB(r, false)
+	if err != nil {
+		return tupl.Decision{Result: tupl.Denied}, err
+	}
 	var resp *connect.Response[tuplv1.CheckResponse]
-	err := c.do(ctx, read, func(ctx context.Context) (err error) {
-		resp, err = c.perms.Check(ctx, connect.NewRequest(c.checkPB(r, false)))
+	err = c.do(ctx, read, func(ctx context.Context) (err error) {
+		resp, err = c.perms.Check(ctx, connect.NewRequest(m))
 		return err
 	})
 	if err != nil {
-		return false, err
+		return tupl.Decision{Result: tupl.Denied}, err
 	}
-	return allowed(resp.Msg.GetResult()), nil
+	return decisionIn(resp.Msg.GetResult(), resp.Msg.GetMissingContext()), nil
 }
 
 // Explain answers a request and says why.
 func (c *Client) Explain(ctx context.Context, r tupl.CheckRequest) (bool, *tupl.Explanation, error) {
+	m, err := c.checkPB(r, true)
+	if err != nil {
+		return false, nil, err
+	}
 	var resp *connect.Response[tuplv1.CheckResponse]
-	err := c.do(ctx, read, func(ctx context.Context) (err error) {
-		resp, err = c.perms.Check(ctx, connect.NewRequest(c.checkPB(r, true)))
+	err = c.do(ctx, read, func(ctx context.Context) (err error) {
+		resp, err = c.perms.Check(ctx, connect.NewRequest(m))
 		return err
 	})
 	if err != nil {
@@ -267,7 +309,12 @@ func (c *Client) Explain(ctx context.Context, r tupl.CheckRequest) (bool, *tupl.
 func (c *Client) CheckAll(ctx context.Context, cs ...tupl.CheckRequest) ([]bool, error) {
 	m := &tuplv1.BulkCheckRequest{Consistency: consistencyPB(c.cons)}
 	for _, r := range cs {
-		m.Items = append(m.Items, &tuplv1.BulkCheckItem{Resource: objectPB(r.Resource), Permission: r.Permission, Subject: subjectPB(r.Subject), LegacyAllowed: r.Legacy})
+		cctx, err := contextPB(r.Context)
+		if err != nil {
+			return nil, err
+		}
+		m.Items = append(m.Items, &tuplv1.BulkCheckItem{Resource: objectPB(r.Resource), Permission: r.Permission, Subject: subjectPB(r.Subject),
+			LegacyAllowed: r.Legacy, Context: cctx})
 	}
 	var resp *connect.Response[tuplv1.BulkCheckResponse]
 	err := c.do(ctx, read, func(ctx context.Context) (err error) {
@@ -386,9 +433,13 @@ func (c *Client) Read(ctx context.Context, f tupl.Filter) iter.Seq2[tupl.Relatio
 // permission on, in id order.
 func (c *Client) Lookup(ctx context.Context, l tupl.LookupRequest) iter.Seq2[string, error] {
 	return pages(ctx, c, func(ctx context.Context, cursor string) ([]string, string, error) {
+		cctx, err := contextPB(l.Context)
+		if err != nil {
+			return nil, "", err
+		}
 		resp, err := c.perms.LookupResources(ctx, connect.NewRequest(&tuplv1.LookupResourcesRequest{
 			Consistency: consistencyPB(c.cons), ResourceType: l.ResourceType, Permission: l.Permission,
-			Subject: subjectPB(l.Subject), Limit: int32(c.pageSize), Cursor: cursor,
+			Subject: subjectPB(l.Subject), Limit: int32(c.pageSize), Cursor: cursor, Context: cctx,
 		}))
 		if err != nil {
 			return nil, "", err
@@ -402,9 +453,13 @@ func (c *Client) Lookup(ctx context.Context, l tupl.LookupRequest) iter.Seq2[str
 // every other subject of the type has it too.
 func (c *Client) LookupSubjects(ctx context.Context, l tupl.SubjectsRequest) iter.Seq2[tupl.Subject, error] {
 	return pages(ctx, c, func(ctx context.Context, cursor string) ([]tupl.Subject, string, error) {
+		cctx, err := contextPB(l.Context)
+		if err != nil {
+			return nil, "", err
+		}
 		resp, err := c.perms.LookupSubjects(ctx, connect.NewRequest(&tuplv1.LookupSubjectsRequest{
 			Consistency: consistencyPB(c.cons), Resource: objectPB(l.Resource), Permission: l.Permission,
-			SubjectType: l.SubjectType, Limit: int32(c.pageSize), Cursor: cursor,
+			SubjectType: l.SubjectType, Limit: int32(c.pageSize), Cursor: cursor, Context: cctx,
 		}))
 		if err != nil {
 			return nil, "", err

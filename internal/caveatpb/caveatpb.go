@@ -5,6 +5,7 @@ package caveatpb
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -42,4 +43,22 @@ func In(c *tuplv1.ContextualizedCaveat) tuple.Caveat {
 		}
 	}
 	return out
+}
+
+// Context is a request's caveat context in the API; nil for none. It goes
+// through JSON, so any value JSON encodes will do, such as a []string for a
+// list parameter, which a Struct takes only as []any.
+func Context(m map[string]any) (*structpb.Struct, error) {
+	if len(m) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, fmt.Errorf("the caveat context: %w", err)
+	}
+	var plain map[string]any
+	if err := json.Unmarshal(b, &plain); err != nil {
+		return nil, fmt.Errorf("the caveat context: %w", err)
+	}
+	return structpb.NewStruct(plain)
 }

@@ -237,4 +237,33 @@ denied project:apollo#view@user:zed`,
 		Resource: "project:apollo", Permission: "view", Subject: "user:ada",
 		Now: "2026-06-05T00:00:00Z",
 	},
+	{
+		Name:  "network",
+		Title: "Access by network",
+		Schema: `// Holds when the request comes from the network the relationship names.
+caveat on_network(user_ip ipaddress, allowed_cidr string) {
+	user_ip.in_cidr(allowed_cidr)
+}
+
+definition user {}
+
+definition document {
+	relation owner: user
+	relation viewer: user | user with on_network
+	permission view = owner + viewer
+}
+`,
+		Relationships: `document:plan#owner@user:ada
+// Contractors, from the office network only.
+document:plan#viewer@user:cy[on_network:{"allowed_cidr":"10.0.0.0/8"}]
+document:plan#viewer@user:dee[on_network:{"allowed_cidr":"192.168.1.0/24"}]`,
+		Assertions: `allowed document:plan#view@user:ada
+allowed document:plan#view@user:cy with {"user_ip": "10.1.2.3"}
+denied document:plan#view@user:cy with {"user_ip": "172.16.0.1"}
+// Without the request's address, the caveat can't decide.
+conditional document:plan#view@user:dee
+denied document:plan#view@user:zed`,
+		Resource: "document:plan", Permission: "view", Subject: "user:cy",
+		Context: `{"user_ip": "10.1.2.3"}`,
+	},
 }

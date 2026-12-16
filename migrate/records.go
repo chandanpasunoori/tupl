@@ -37,7 +37,13 @@ type Access struct {
 // ReadRecords yields the records in r, one per line, as it reads them:
 //
 //	document:readme#view@user:alice allow
+//	document:readme#view@user:alice allow {"user_ip": "10.0.0.1"}
 //	{"resource": "document:readme", "permission": "view", "subject": "user:alice", "allowed": true}
+//	{"resource": "document:readme", "permission": "view", "subject": "user:alice", "allowed": true, "context": {"user_ip": "10.0.0.1"}}
+//
+// A context, a JSON object, gives caveats' parameters as the old system's
+// request had them. tupl's answer counts as allowed only when it is: a
+// conditional one, resting on a caveat the context doesn't decide, is not.
 //
 // Blank lines and lines starting with // are skipped. The first bad line
 // ends it with an error that names the line.
@@ -115,6 +121,7 @@ func parseRecord(line string) (Record, error) {
 		var j struct {
 			Resource, Permission, Subject *string
 			Allowed                       *bool
+			Context                       map[string]any
 		}
 		if err := strictJSON(line, &j); err != nil {
 			return Record{}, err
@@ -123,22 +130,34 @@ func parseRecord(line string) (Record, error) {
 			return Record{}, fmt.Errorf(`no "allowed"`)
 		}
 		c, err := checkOf(j.Resource, j.Permission, j.Subject)
+		c.Context = j.Context
 		return Record{Check: c, Allowed: *j.Allowed}, err
 	}
-	fields := strings.Fields(line)
-	if len(fields) != 2 {
-		return Record{}, fmt.Errorf("want resource#permission@subject and allow or deny, got %d fields", len(fields))
+	check, rest, _ := strings.Cut(line, " ")
+	decision, ctxText, _ := strings.Cut(strings.TrimSpace(rest), " ")
+	if strings.ContainsAny(check, " \t") || strings.TrimSpace(decision) == "" {
+		return Record{}, fmt.Errorf("want resource#permission@subject and allow or deny")
 	}
 	var allowed bool
-	switch fields[1] {
+	switch decision {
 	case "allow":
 		allowed = true
 	case "deny":
 	default:
-		return Record{}, fmt.Errorf("the decision is %q; want allow or deny", fields[1])
+		return Record{}, fmt.Errorf("the decision is %q; want allow or deny", decision)
 	}
-	c, err := parseCheck(fields[0])
-	return Record{Check: c, Allowed: allowed}, err
+	c, err := parseCheck(check)
+	if err != nil {
+		return Record{}, err
+	}
+	if ctxText = strings.TrimSpace(ctxText); ctxText != "" {
+		d := json.NewDecoder(strings.NewReader(ctxText))
+		d.UseNumber()
+		if err := d.Decode(&c.Context); err != nil || c.Context == nil || d.More() {
+			return Record{}, fmt.Errorf("after the decision, want a context: a JSON object")
+		}
+	}
+	return Record{Check: c, Allowed: allowed}, nil
 }
 
 func parseAccess(line string) (tupl.CheckRequest, error) {

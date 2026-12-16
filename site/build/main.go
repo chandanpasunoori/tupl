@@ -255,23 +255,25 @@ func standalone(c config, renderTo func(out, page, file string, v view) error) e
 			return err
 		}
 	}
-	engine, err := os.ReadFile(filepath.Join(c.out, "playground", playground.Engine))
-	if err != nil {
-		return err
-	}
-	var z bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&z, gzip.BestCompression)
-	if err != nil {
-		return err
-	}
-	if _, err := zw.Write(engine); err != nil {
-		return err
-	}
-	if err := zw.Close(); err != nil {
-		return err
-	}
-	if err := write(filepath.Join(dir, playground.Engine+".gz"), z.Bytes()); err != nil {
-		return err
+	for _, name := range playground.Engines {
+		engine, err := os.ReadFile(filepath.Join(c.out, "playground", name))
+		if err != nil {
+			return err
+		}
+		var z bytes.Buffer
+		zw, err := gzip.NewWriterLevel(&z, gzip.BestCompression)
+		if err != nil {
+			return err
+		}
+		if _, err := zw.Write(engine); err != nil {
+			return err
+		}
+		if err := zw.Close(); err != nil {
+			return err
+		}
+		if err := write(filepath.Join(dir, name+".gz"), z.Bytes()); err != nil {
+			return err
+		}
 	}
 	return checkSite(dir, true)
 }
@@ -357,19 +359,23 @@ func copyDir(from, to string) error {
 }
 
 // buildEngine compiles site/engine to WebAssembly with the installed Go,
-// next to the wasm_exec.js of the same Go. It leaves CEL out (the nocel
-// tag): a schema with a caveat says it needs it.
+// next to the wasm_exec.js of the same Go, twice: tupl.wasm without CEL
+// (the nocel tag), which a page loads first, and tupl-cel.wasm with it,
+// three times the size, which a page loads only when a schema's caveat
+// says it needs CEL.
 func buildEngine(c config) error {
 	dir := filepath.Join(c.out, "playground")
-	out, err := filepath.Abs(filepath.Join(dir, "tupl.wasm"))
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command("go", "build", "-trimpath", "-tags", "nocel", "-ldflags=-s -w", "-o", out, "./site/engine")
-	cmd.Dir = c.root
-	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-	if b, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("building the engine: %w\n%s", err, b)
+	for _, e := range []struct{ name, tags string }{{"tupl.wasm", "nocel"}, {"tupl-cel.wasm", ""}} {
+		out, err := filepath.Abs(filepath.Join(dir, e.name))
+		if err != nil {
+			return err
+		}
+		cmd := exec.Command("go", "build", "-trimpath", "-tags", e.tags, "-ldflags=-s -w", "-o", out, "./site/engine")
+		cmd.Dir = c.root
+		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+		if b, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("building %s: %w\n%s", e.name, err, b)
+		}
 	}
 	goroot, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {

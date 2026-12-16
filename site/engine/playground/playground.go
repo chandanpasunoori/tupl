@@ -9,6 +9,7 @@ package playground
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -32,6 +33,9 @@ type Problem struct {
 	Col     int    `json:"col"`
 	Msg     string `json:"msg"`
 	Warning bool   `json:"warning,omitempty"`
+	// Code names a kind of problem the page acts on: schema.CodeNeedsCEL
+	// for a caveat this engine, built without CEL, can't compile.
+	Code string `json:"code,omitempty"`
 }
 
 // Type is what autocomplete knows about a definition.
@@ -59,6 +63,27 @@ type Session struct {
 	// now is the moment checks judge expirations at; zero for the time of
 	// each check.
 	now time.Time
+	// context gives caveats' parameters to checks and lookups; assertions
+	// carry their own.
+	context map[string]any
+}
+
+// SetContext sets the caveat context of checks and lookups: a JSON object,
+// or empty for none. It returns what's wrong with text, or nothing.
+func (s *Session) SetContext(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		s.context = nil
+		return ""
+	}
+	d := json.NewDecoder(strings.NewReader(text))
+	d.UseNumber()
+	var m map[string]any
+	if err := d.Decode(&m); err != nil || m == nil || d.More() {
+		return `the context must be a JSON object, such as {"user_ip": "10.0.0.1"}`
+	}
+	s.context = m
+	return ""
 }
 
 // SetNow sets the moment checks judge expirations at: an RFC 3339 time, or
@@ -174,13 +199,13 @@ func problemsOf(err error) []Problem {
 	if errors.As(err, &es) {
 		out := make([]Problem, 0, len(es))
 		for _, e := range es {
-			out = append(out, Problem{Line: e.Pos.Line, Col: e.Pos.Col, Msg: e.Msg})
+			out = append(out, Problem{Line: e.Pos.Line, Col: e.Pos.Col, Msg: e.Msg, Code: e.Code})
 		}
 		return out
 	}
 	var e *schema.Error
 	if errors.As(err, &e) {
-		return []Problem{{Line: e.Pos.Line, Col: e.Pos.Col, Msg: e.Msg}}
+		return []Problem{{Line: e.Pos.Line, Col: e.Pos.Col, Msg: e.Msg, Code: e.Code}}
 	}
 	return []Problem{{Line: 1, Col: 1, Msg: err.Error()}}
 }
@@ -205,6 +230,7 @@ func subjectString(s tuple.Subject) string {
 type Node struct {
 	Kind         string   `json:"kind"`
 	Allowed      bool     `json:"allowed"`
+	Conditional  bool     `json:"conditional,omitempty"`
 	Object       string   `json:"object,omitempty"`
 	Relation     string   `json:"relation,omitempty"`
 	Expr         string   `json:"expr,omitempty"`
@@ -226,7 +252,7 @@ func explanationNode(e *eval.Explanation) *Node {
 	if e == nil {
 		return nil
 	}
-	n := &Node{Kind: string(e.Kind), Allowed: e.Allowed, Object: objectString(e.Object), Relation: e.Relation, Expr: e.Expr,
+	n := &Node{Kind: string(e.Kind), Allowed: e.Allowed, Conditional: e.Conditional, Object: objectString(e.Object), Relation: e.Relation, Expr: e.Expr,
 		Relationship: e.Tuple, Note: e.Note, More: e.More}
 	for _, c := range e.Children {
 		n.Children = append(n.Children, explanationNode(c))
@@ -250,10 +276,25 @@ func treeNode(t *eval.Tree) *Node {
 
 // Checked is a check's answer and how it was decided.
 type Checked struct {
-	Allowed     bool   `json:"allowed"`
-	Explanation *Node  `json:"explanation,omitempty"`
-	Text        string `json:"text,omitempty"`
-	Error       string `json:"error,omitempty"`
+	Allowed bool `json:"allowed"`
+	// Result is "allowed", "denied" or "conditional"; Missing, for
+	// conditional, the parameters the context lacks.
+	Result      string   `json:"result"`
+	Missing     []string `json:"missing,omitempty"`
+	Explanation *Node    `json:"explanation,omitempty"`
+	Text        string   `json:"text,omitempty"`
+	Error       string   `json:"error,omitempty"`
+}
+
+// resultWord is how the playground names a result.
+func resultWord(r tupl.Result) string {
+	switch r {
+	case tupl.Allowed:
+		return "allowed"
+	case tupl.Conditional:
+		return "conditional"
+	}
+	return "denied"
 }
 
 func (s *Session) request(resource, permission, subject string) (tupl.CheckRequest, error) {
@@ -265,7 +306,7 @@ func (s *Session) request(resource, permission, subject string) (tupl.CheckReque
 	if err != nil {
 		return tupl.CheckRequest{}, fmt.Errorf("subject: %w", err)
 	}
-	return tupl.CheckRequest{Resource: r, Permission: strings.TrimSpace(permission), Subject: sub}, nil
+	return tupl.CheckRequest{Resource: r, Permission: strings.TrimSpace(permission), Subject: sub, Context: s.context}, nil
 }
 
 // Check answers whether subject has permission on resource, with the
@@ -278,11 +319,15 @@ func (s *Session) Check(resource, permission, subject string) Checked {
 	if err != nil {
 		return Checked{Error: err.Error()}
 	}
-	ok, why, err := s.z.Explain(s.ctx(), req)
+	d, err := s.z.Decide(s.ctx(), req)
 	if err != nil {
 		return Checked{Error: err.Error()}
 	}
-	out := Checked{Allowed: ok, Explanation: explanationNode(why)}
+	_, why, err := s.z.Explain(s.ctx(), req)
+	if err != nil {
+		return Checked{Error: err.Error()}
+	}
+	out := Checked{Allowed: d.Result == tupl.Allowed, Result: resultWord(d.Result), Missing: d.Missing, Explanation: explanationNode(why)}
 	if why != nil {
 		out.Text = why.String()
 	}
@@ -328,7 +373,7 @@ func (s *Session) Lookup(resourceType, permission, subject string) Found {
 		return Found{Items: []string{}, Error: err.Error()}
 	}
 	out := Found{Items: []string{}}
-	for id, err := range s.z.Lookup(s.ctx(), tupl.LookupRequest{ResourceType: strings.TrimSpace(resourceType), Permission: strings.TrimSpace(permission), Subject: sub}) {
+	for id, err := range s.z.Lookup(s.ctx(), tupl.LookupRequest{ResourceType: strings.TrimSpace(resourceType), Permission: strings.TrimSpace(permission), Subject: sub, Context: s.context}) {
 		if err != nil {
 			return Found{Items: []string{}, Error: err.Error()}
 		}
@@ -348,7 +393,7 @@ func (s *Session) LookupSubjects(resource, permission, subjectType string) Found
 		return Found{Items: []string{}, Error: err.Error()}
 	}
 	out := Found{Items: []string{}}
-	for sub, err := range s.z.LookupSubjects(s.ctx(), tupl.SubjectsRequest{Resource: o, Permission: strings.TrimSpace(permission), SubjectType: strings.TrimSpace(subjectType)}) {
+	for sub, err := range s.z.LookupSubjects(s.ctx(), tupl.SubjectsRequest{Resource: o, Permission: strings.TrimSpace(permission), SubjectType: strings.TrimSpace(subjectType), Context: s.context}) {
 		if err != nil {
 			return Found{Items: []string{}, Error: err.Error()}
 		}
@@ -359,17 +404,19 @@ func (s *Session) LookupSubjects(resource, permission, subjectType string) Found
 
 // Assertion is one line of the assertions editor, run.
 type Assertion struct {
-	Line  int    `json:"line"`
-	Text  string `json:"text"`
-	Want  bool   `json:"want"`
-	Got   bool   `json:"got"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+	// Want and Got are "allowed", "denied" or "conditional".
+	Want  string `json:"want"`
+	Got   string `json:"got"`
 	Pass  bool   `json:"pass"`
 	Error string `json:"error,omitempty"`
 }
 
-// Assertions runs each line, "allowed document:readme#view@user:bob" or
-// "denied document:readme#edit@user:bob"; blank lines and // comments are
-// skipped.
+// Assertions runs each line, "allowed document:readme#view@user:bob",
+// "denied document:readme#edit@user:bob" or "conditional ...", each
+// optionally ending in "with {context}"; blank lines and // comments are
+// skipped. A line's context is its own: the check panel's doesn't apply.
 func (s *Session) Assertions(text string) []Assertion {
 	out := []Assertion{}
 	for i, line := range strings.Split(text, "\n") {
@@ -380,11 +427,10 @@ func (s *Session) Assertions(text string) []Assertion {
 		a := Assertion{Line: i + 1, Text: t}
 		word, rest, _ := strings.Cut(t, " ")
 		switch word {
-		case "allowed":
-			a.Want = true
-		case "denied":
+		case "allowed", "denied", "conditional":
+			a.Want = word
 		default:
-			a.Error = `start the line with "allowed" or "denied"`
+			a.Error = `start the line with "allowed", "denied" or "conditional"`
 			out = append(out, a)
 			continue
 		}
@@ -393,17 +439,18 @@ func (s *Session) Assertions(text string) []Assertion {
 			out = append(out, a)
 			continue
 		}
-		r, err := tuple.Parse(strings.TrimSpace(rest))
+		req, err := validation.ParseAssertion(strings.TrimSpace(rest))
 		if err != nil {
 			a.Error = err.Error()
 			out = append(out, a)
 			continue
 		}
-		ok, err := s.z.Check(s.ctx(), tupl.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject})
+		d, err := s.z.Decide(s.ctx(), req)
 		if err != nil {
 			a.Error = err.Error()
 		} else {
-			a.Got, a.Pass = ok, ok == a.Want
+			a.Got = resultWord(d.Result)
+			a.Pass = a.Got == a.Want
 		}
 		out = append(out, a)
 	}
@@ -457,6 +504,9 @@ func ImportYAML(text string) Imported {
 	for _, it := range f.AssertFalse {
 		asserts = append(asserts, "denied "+it.Text)
 	}
+	for _, it := range f.AssertCaveated {
+		asserts = append(asserts, "conditional "+it.Text)
+	}
 	now := ""
 	if !f.Now.IsZero() {
 		now = f.Now.Format(time.RFC3339Nano)
@@ -467,7 +517,7 @@ func ImportYAML(text string) Imported {
 // ExportYAML writes the editors as a validation file, which tupl validate
 // runs in CI.
 func ExportYAML(schemaText, relationshipsText, assertionsText, now string) string {
-	var yes, no []*yaml.Node
+	var yes, no, open []*yaml.Node
 	for _, line := range strings.Split(assertionsText, "\n") {
 		word, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
 		rest = strings.TrimSpace(rest)
@@ -477,6 +527,8 @@ func ExportYAML(schemaText, relationshipsText, assertionsText, now string) strin
 			yes = append(yes, &yaml.Node{Kind: yaml.ScalarNode, Value: rest})
 		case word == "denied":
 			no = append(no, &yaml.Node{Kind: yaml.ScalarNode, Value: rest})
+		case word == "conditional":
+			open = append(open, &yaml.Node{Kind: yaml.ScalarNode, Value: rest})
 		}
 	}
 	var rels []string
@@ -497,13 +549,16 @@ func ExportYAML(schemaText, relationshipsText, assertionsText, now string) strin
 	if now = strings.TrimSpace(now); now != "" {
 		root.Content = append(root.Content, key("now"), key(now))
 	}
-	if len(yes)+len(no) > 0 {
+	if len(yes)+len(no)+len(open) > 0 {
 		a := &yaml.Node{Kind: yaml.MappingNode}
 		if len(yes) > 0 {
 			a.Content = append(a.Content, key("assertTrue"), list(yes))
 		}
 		if len(no) > 0 {
 			a.Content = append(a.Content, key("assertFalse"), list(no))
+		}
+		if len(open) > 0 {
+			a.Content = append(a.Content, key("assertCaveated"), list(open))
 		}
 		root.Content = append(root.Content, key("assertions"), a)
 	}
@@ -528,6 +583,8 @@ type Sample struct {
 	// Now, when set, is the moment the sample's checks judge expirations
 	// at, so its assertions hold whenever it is opened.
 	Now string `json:"now,omitempty"`
+	// Context, when set, is the check panel's caveat context.
+	Context string `json:"context,omitempty"`
 }
 
 // Samples are the playground's starting points.

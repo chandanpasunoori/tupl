@@ -45,9 +45,10 @@ function label(n: Node, explain: boolean): (string | HTMLElement)[] {
 function item(n: Node, explain: boolean): HTMLLIElement {
   const kids = n.children ?? [];
   const foldable = kids.length > 0 || (n.subjects ?? []).length > 0;
-  const mark = explain ? h("span", { class: n.allowed ? "mark-yes" : "mark-no", "aria-label": n.allowed ? "allowed" : "denied" }, n.allowed ? "✓" : "✗") : null;
+  const [state, sign, said] = n.allowed ? ["yes", "✓", "allowed"] : n.conditional ? ["maybe", "?", "conditional"] : ["no", "✗", "denied"];
+  const mark = explain ? h("span", { class: `mark-${state}`, "aria-label": said }, sign) : null;
   const parts = [foldable ? h("span", { class: "fold", "aria-hidden": "true" }, "▾") : null, mark, ...label(n, explain)];
-  const cls = explain ? `row ${n.allowed ? "yes-row" : "no-row"}` : "row";
+  const cls = explain ? `row ${state}-row` : "row";
   const row = foldable ? h("button", { type: "button", class: cls, "aria-expanded": "true" }, ...parts) : h("div", { class: cls }, ...parts);
   const li = h("li", {}, row);
   if (!explain && (n.subjects ?? []).length > 0) {

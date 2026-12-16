@@ -79,14 +79,17 @@ export function assertions(text: string): Tok[][] {
       toks.push(["t-com", line]);
       return toks;
     }
-    const m = /^(\s*)(allowed|denied)(\b.*)$/.exec(line);
+    const m = /^(\s*)(allowed|denied|conditional)(\b.*)$/.exec(line);
     if (!m) {
       relationship(line, toks);
       return toks;
     }
     if (m[1]) toks.push(["", m[1]]);
-    toks.push([m[2] === "allowed" ? "t-allow" : "t-deny", m[2]]);
-    relationship(m[3], toks);
+    toks.push([m[2] === "allowed" ? "t-allow" : m[2] === "denied" ? "t-deny" : "t-maybe", m[2]]);
+    // A context after " with " is JSON, not part of the relationship.
+    const w = m[3].indexOf(" with ");
+    relationship(w < 0 ? m[3] : m[3].slice(0, w), toks);
+    if (w >= 0) toks.push(["", m[3].slice(w)]);
     return toks;
   });
 }

@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,8 +31,10 @@ const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src
 // to serve it.
 var ErrNotBuilt = errors.New("this tupl was built without the playground; build it with make tupl")
 
-// Engine is the engine's file, which the bundle holds gzipped as Engine+".gz".
-const Engine = "tupl.wasm"
+// Engines are the engine's files, which the bundle holds gzipped, as
+// name+".gz": the one a page loads first, without CEL, and the one it loads
+// when a schema has a caveat.
+var Engines = []string{"tupl.wasm", "tupl-cel.wasm"}
 
 // Handler serves the playground at the root of the paths it is given; mount
 // it under a prefix with http.StripPrefix. It fails with ErrNotBuilt in a
@@ -93,8 +96,8 @@ func Serve(files fs.FS) http.Handler {
 			return
 		}
 		stored, gzipped := name, false
-		if name == Engine {
-			stored, gzipped = Engine+".gz", true
+		if slices.Contains(Engines, name) {
+			stored, gzipped = name+".gz", true
 		}
 		body, err := fs.ReadFile(files, stored)
 		if err != nil {

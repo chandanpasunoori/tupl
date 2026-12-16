@@ -170,7 +170,7 @@ func explanationOut(e *eval.Explanation) *tuplv1.Explanation {
 	}
 	out := &tuplv1.Explanation{
 		Kind: string(e.Kind), Allowed: e.Allowed, Object: objectOut(e.Object), Relation: e.Relation,
-		Expr: e.Expr, Relationship: e.Tuple, Note: e.Note, More: int32(e.More),
+		Expr: e.Expr, Relationship: e.Tuple, Note: e.Note, More: int32(e.More), Conditional: e.Conditional,
 	}
 	for _, c := range e.Children {
 		out.Children = append(out.Children, explanationOut(c))

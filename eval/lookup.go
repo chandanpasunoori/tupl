@@ -147,11 +147,17 @@ func (e *Evaluator) KnownSubjects(ctx context.Context, typ string) ([]string, er
 // never mentions, such as a user created after this revision, has permission
 // on res. It is true when a wildcard grants it.
 func (e *Evaluator) EveryoneElse(ctx context.Context, res tuple.Object, permission, subjectType string) (bool, error) {
+	d, err := e.EveryoneElseDecision(ctx, res, permission, subjectType)
+	return d.Result == Allowed, err
+}
+
+// EveryoneElseDecision is EveryoneElse's answer in full: Conditional when a
+// wildcard grants it under a caveat the context doesn't decide.
+func (e *Evaluator) EveryoneElseDecision(ctx context.Context, res tuple.Object, permission, subjectType string) (Decision, error) {
 	if err := e.validateLookup(res.Type, permission, tuple.Subject{Type: subjectType, ID: "x"}, 1); err != nil {
-		return false, err
+		return Decision{Result: Denied}, err
 	}
 	// A fresh random id stands for every subject the store doesn't mention.
 	id := "tupl-unseen-" + rand.Text()
-	r, err := e.Check(ctx, Request{Resource: res, Permission: permission, Subject: tuple.Subject{Type: subjectType, ID: id}})
-	return r == Allowed, err
+	return e.Decide(ctx, Request{Resource: res, Permission: permission, Subject: tuple.Subject{Type: subjectType, ID: id}})
 }

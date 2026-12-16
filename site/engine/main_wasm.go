@@ -30,6 +30,11 @@ func main() {
 				Error string `json:"error,omitempty"`
 			}{s.SetNow(a[0])}
 		}),
+		"setContext": call(func(a []string) any {
+			return struct {
+				Error string `json:"error,omitempty"`
+			}{s.SetContext(a[0])}
+		}),
 	}
 	js.Global().Set("tupl", js.ValueOf(api))
 	select {}

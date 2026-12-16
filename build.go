@@ -1,6 +1,9 @@
 package tupl
 
 import (
+	"encoding/json"
+	"fmt"
+
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/eval"
 	"github.com/chandanpasunoori/tupl/tuple"
@@ -64,6 +67,15 @@ type LookupRequest struct {
 	ResourceType string
 	Permission   string
 	Subject      tuple.Subject
+	// Context gives caveats' parameters. A lookup returns only what is
+	// definitely allowed: not what a caveat leaves conditional.
+	Context map[string]any
+}
+
+// With sets the request's caveat context.
+func (l LookupRequest) With(context map[string]any) LookupRequest {
+	l.Context = context
+	return l
 }
 
 // Subjects starts a lookup of the subjects of type typ that have a
@@ -90,6 +102,14 @@ type SubjectsRequest struct {
 	Resource    tuple.Object
 	Permission  string
 	SubjectType string
+	// Context gives caveats' parameters, as in LookupRequest.
+	Context map[string]any
+}
+
+// With sets the request's caveat context.
+func (s SubjectsRequest) With(context map[string]any) SubjectsRequest {
+	s.Context = context
+	return s
 }
 
 // Granting is a relationship without its resource.
@@ -111,12 +131,39 @@ type CheckRequest struct {
 	// Legacy is another system's decision for the same question, set with
 	// ComparedWith. It doesn't change the answer.
 	Legacy *bool
+	// Context gives caveats' parameters, at most 4 KiB as JSON. Where a
+	// relationship stores a value for the same parameter, the stored one
+	// wins.
+	Context map[string]any
+}
+
+// With sets the check's caveat context:
+// tupl.User("alice").Can("view").On("document", "readme").With(map[string]any{"user_ip": ip}).
+func (c CheckRequest) With(context map[string]any) CheckRequest {
+	c.Context = context
+	return c
 }
 
 func (c CheckRequest) String() string { return c.request().String() }
 
 func (c CheckRequest) request() eval.Request {
-	return eval.Request{Resource: c.Resource, Permission: c.Permission, Subject: c.Subject}
+	return eval.Request{Resource: c.Resource, Permission: c.Permission, Subject: c.Subject, Context: c.Context}
+}
+
+// Caveated returns caveat name with context stored with it, its context in
+// canonical form, for a relationship's Caveat. context may be nil.
+func Caveated(name string, context map[string]any) (tuple.Caveat, error) {
+	c := tuple.Caveat{Name: name}
+	if len(context) > 0 {
+		b, err := json.Marshal(context)
+		if err != nil {
+			return tuple.Caveat{}, fmt.Errorf("caveat %s: its context: %w", name, err)
+		}
+		if c.Context, err = tuple.CanonicalContext(string(b)); err != nil {
+			return tuple.Caveat{}, fmt.Errorf("caveat %s: %w", name, err)
+		}
+	}
+	return c, c.Validate()
 }
 
 // Match returns a filter on a resource type, id and relation; empty strings

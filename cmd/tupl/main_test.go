@@ -86,7 +86,7 @@ func TestValidateExpectedRelations(t *testing.T) {
 		"testdata/expected-bad.yaml:15: document:readme#view: [user:carol] is listed, but doesn't have it",
 		"testdata/expected-bad.yaml:16: document:readme#view: user:alice is listed twice",
 		"testdata/expected-bad.yaml:13: document:readme#view: [user:bob] is <document:readme#editor>, but isn't listed",
-		"testdata/expected-bad.yaml:19: document:public#view: caveated subjects ([...]) are not supported yet",
+		"testdata/expected-bad.yaml:19: document:public#view: [user:bob[...]] is listed, but doesn't have it",
 		`testdata/expected-bad.yaml:20: document:readme#nope: "document" has no relation or permission "nope"`,
 		"FAIL testdata/expected-bad.yaml: 6 problems")
 	if strings.Contains(out, "[user:*] is listed") {
@@ -97,14 +97,26 @@ func TestValidateExpectedRelations(t *testing.T) {
 	}
 }
 
-func TestValidateNotSupportedYet(t *testing.T) {
+// Caveats in a validation file: assertions with a context, assertCaveated,
+// and expected subjects marked [...] when only a caveat stands between them
+// and the permission.
+func TestValidateCaveats(t *testing.T) {
 	code, out, _ := tupl(t, "", "validate", "testdata/caveat.yaml")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	wantOutput(t, out, "ok   testdata/caveat.yaml: 2 definitions, 3 relationships, 5 assertions, 2 expected relations")
+	code, out, _ = tupl(t, "", "validate", "testdata/caveat-bad.yaml")
 	if code != 1 {
-		t.Fatalf("exit %d, want 1", code)
+		t.Fatalf("exit %d, want 1\n%s", code, out)
 	}
 	wantOutput(t, out,
-		"testdata/caveat.yaml:10: assertTrue document:readme#viewer@user:alice with {\"ip\": \"10.0.0.1\"}: caveat context is not supported yet",
-		"testdata/caveat.yaml:12: assertCaveated document:readme#viewer@user:alice: caveats are not supported yet")
+		"testdata/caveat-bad.yaml:15: assertTrue document:readme#view@user:alice failed: got CONDITIONAL (missing user_ip)",
+		"testdata/caveat-bad.yaml:17: assertCaveated document:readme#view@user:bob failed: got HAS_PERMISSION",
+		`testdata/caveat-bad.yaml:19: assertFalse: document:readme#view@user:alice with {"user_ip": 10.0.0.1}: the context after "with" must be a JSON object`,
+		"testdata/caveat-bad.yaml:22: document:readme#view: [user:alice] is listed, but doesn't have it",
+		"testdata/caveat-bad.yaml:21: document:readme#view: [user:alice[...]] is <document:readme#viewer>, but isn't listed",
+		"FAIL testdata/caveat-bad.yaml: 5 problems")
 }
 
 func TestValidateBadFiles(t *testing.T) {

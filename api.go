@@ -14,7 +14,13 @@ import (
 // process, and client.Client talks to a server. Code written against API
 // can switch between them.
 type API interface {
+	// Check reports whether c is allowed. A conditional answer, one that
+	// rests on caveat context c doesn't give, is false: Decide tells it
+	// from a denial.
 	Check(ctx context.Context, c CheckRequest) (bool, error)
+	// Decide answers c with Allowed, Denied or Conditional, and for
+	// Conditional the caveat parameters c's context lacks.
+	Decide(ctx context.Context, c CheckRequest) (Decision, error)
 	CheckAll(ctx context.Context, cs ...CheckRequest) ([]bool, error)
 	Explain(ctx context.Context, c CheckRequest) (bool, *Explanation, error)
 	Grant(ctx context.Context, rels ...Relationship) (Token, error)
@@ -32,6 +38,19 @@ type API interface {
 
 // Explanation says why a check was decided.
 type Explanation = eval.Explanation
+
+// Decision is a check's answer, with what a conditional one lacks.
+type Decision = eval.Decision
+
+// Result is Allowed, Denied or Conditional.
+type Result = eval.Result
+
+// The results of a check.
+const (
+	Allowed     = eval.Allowed
+	Denied      = eval.Denied
+	Conditional = eval.Conditional
+)
 
 // Tree is the expansion of a relation or permission.
 type Tree = eval.Tree

@@ -259,11 +259,17 @@ func (z *Engine) Schema(ctx context.Context) (*schema.Schema, Revision, error) {
 }
 
 func (z *Engine) evaluator(ctx context.Context) (*eval.Evaluator, error) {
+	return z.evaluatorFor(ctx, nil)
+}
+
+// evaluatorFor is evaluator with a caveat context for requests that give
+// none, as lookups don't.
+func (z *Engine) evaluatorFor(ctx context.Context, context map[string]any) (*eval.Evaluator, error) {
 	snap, err := z.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return snap.EvaluatorAt(NowOf(ctx)), nil
+	return snap.EvaluatorFor(NowOf(ctx), context), nil
 }
 
 // ReadSchema returns the text of the schema and the token of the revision it
@@ -288,7 +294,7 @@ func (z *Engine) ReadSchema(ctx context.Context) (string, Token, error) {
 // permission on, in id order.
 func (z *Engine) Lookup(ctx context.Context, l LookupRequest) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
-		ev, err := z.evaluator(ctx)
+		ev, err := z.evaluatorFor(ctx, l.Context)
 		if err != nil {
 			yield("", err)
 			return
@@ -318,7 +324,7 @@ func (z *Engine) Lookup(ctx context.Context, l LookupRequest) iter.Seq2[string, 
 // as through a wildcard.
 func (z *Engine) LookupSubjects(ctx context.Context, l SubjectsRequest) iter.Seq2[Subject, error] {
 	return func(yield func(Subject, error) bool) {
-		ev, err := z.evaluator(ctx)
+		ev, err := z.evaluatorFor(ctx, l.Context)
 		if err != nil {
 			yield(Subject{}, err)
 			return
@@ -351,15 +357,20 @@ func (z *Engine) LookupSubjects(ctx context.Context, l SubjectsRequest) iter.Seq
 // Check reports whether the request is allowed. On any error it returns
 // false.
 func (z *Engine) Check(ctx context.Context, c CheckRequest) (bool, error) {
+	d, err := z.Decide(ctx, c)
+	return err == nil && d.Result == Allowed, err
+}
+
+// Decide answers c with Allowed, Denied or Conditional; see API.
+func (z *Engine) Decide(ctx context.Context, c CheckRequest) (Decision, error) {
 	ev, err := z.evaluator(ctx)
 	if err != nil {
 		z.compared(ctx, nil, c, false, err)
-		return false, err
+		return Decision{Result: Denied}, err
 	}
-	res, err := ev.Check(ctx, c.request())
-	ok := err == nil && res == eval.Allowed
-	z.compared(ctx, ev, c, ok, err)
-	return ok, err
+	d, err := ev.Decide(ctx, c.request())
+	z.compared(ctx, ev, c, err == nil && d.Result == Allowed, err)
+	return d, err
 }
 
 // CheckAll answers several requests against one snapshot. It fails if any

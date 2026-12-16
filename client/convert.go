@@ -89,7 +89,7 @@ func explanationIn(e *tuplv1.Explanation) *tupl.Explanation {
 	}
 	out := &eval.Explanation{
 		Kind: eval.Kind(e.GetKind()), Allowed: e.GetAllowed(), Object: objectIn(e.GetObject()), Relation: e.GetRelation(),
-		Expr: e.GetExpr(), Tuple: e.GetRelationship(), Note: e.GetNote(), More: int(e.GetMore()),
+		Expr: e.GetExpr(), Tuple: e.GetRelationship(), Note: e.GetNote(), More: int(e.GetMore()), Conditional: e.GetConditional(),
 	}
 	for _, c := range e.GetChildren() {
 		out.Children = append(out.Children, explanationIn(c))

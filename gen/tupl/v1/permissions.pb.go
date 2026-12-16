@@ -275,7 +275,10 @@ type Explanation struct {
 	Note         string         `protobuf:"bytes,7,opt,name=note,proto3" json:"note,omitempty"`
 	Children     []*Explanation `protobuf:"bytes,8,rep,name=children,proto3" json:"children,omitempty"`
 	// Children not listed.
-	More          int32 `protobuf:"varint,9,opt,name=more,proto3" json:"more,omitempty"`
+	More int32 `protobuf:"varint,9,opt,name=more,proto3" json:"more,omitempty"`
+	// When not allowed: neither allowed nor denied, as it rests on a caveat
+	// the context leaves undecided, or one that failed. The note says which.
+	Conditional   bool `protobuf:"varint,10,opt,name=conditional,proto3" json:"conditional,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -371,6 +374,13 @@ func (x *Explanation) GetMore() int32 {
 		return x.More
 	}
 	return 0
+}
+
+func (x *Explanation) GetConditional() bool {
+	if x != nil {
+		return x.Conditional
+	}
+	return false
 }
 
 type BulkCheckRequest struct {
@@ -1236,7 +1246,7 @@ const file_tupl_v1_permissions_proto_rawDesc = "" +
 	"\n" +
 	"checked_at\x18\x03 \x01(\tR\tcheckedAt\x126\n" +
 	"\vexplanation\x18\x04 \x01(\v2\x14.tupl.v1.ExplanationR\vexplanation\x12'\n" +
-	"\x0fmissing_context\x18\x05 \x03(\tR\x0emissingContext\"\x95\x02\n" +
+	"\x0fmissing_context\x18\x05 \x03(\tR\x0emissingContext\"\xb7\x02\n" +
 	"\vExplanation\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
 	"\aallowed\x18\x02 \x01(\bR\aallowed\x12*\n" +
@@ -1246,7 +1256,9 @@ const file_tupl_v1_permissions_proto_rawDesc = "" +
 	"\frelationship\x18\x06 \x01(\tR\frelationship\x12\x12\n" +
 	"\x04note\x18\a \x01(\tR\x04note\x120\n" +
 	"\bchildren\x18\b \x03(\v2\x14.tupl.v1.ExplanationR\bchildren\x12\x12\n" +
-	"\x04more\x18\t \x01(\x05R\x04more\"x\n" +
+	"\x04more\x18\t \x01(\x05R\x04more\x12 \n" +
+	"\vconditional\x18\n" +
+	" \x01(\bR\vconditional\"x\n" +
 	"\x10BulkCheckRequest\x126\n" +
 	"\vconsistency\x18\x01 \x01(\v2\x14.tupl.v1.ConsistencyR\vconsistency\x12,\n" +
 	"\x05items\x18\x02 \x03(\v2\x16.tupl.v1.BulkCheckItemR\x05items\"\x80\x02\n" +

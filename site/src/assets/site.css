@@ -478,6 +478,9 @@ input:focus, select:focus { border-color: var(--line-soft); }
 .now-field { margin-left: auto; font-size: 0.8rem; color: var(--line-soft); display: flex; align-items: center; gap: 0.4rem; }
 .now-field input { font-size: 0.8rem; padding: 0.15rem 0.35rem; width: 14rem; max-width: 100%; min-width: 0; }
 .now-field input[aria-invalid="true"] { outline: 2px solid var(--seal-ink); }
+/* The check's and lookups' context: a field of the form, the width of all three. */
+.context-field { margin: 0.75rem 0 0.9rem; }
+.context-field input[aria-invalid="true"] { outline: 2px solid var(--seal-ink); }
 
 .seg { display: inline-flex; border: 1px solid var(--line-faint); border-radius: var(--radius); margin-left: auto; }
 .seg.wide { margin: 0 0 1rem; }
@@ -557,6 +560,7 @@ input:focus, select:focus { border-color: var(--line-soft); }
 .t-com { color: var(--tok-c); font-style: italic; }
 .t-allow { color: var(--brass-ink); font-weight: 600; }
 .t-deny { color: var(--seal-ink); font-weight: 600; }
+.t-maybe { color: var(--line-soft); font-weight: 600; }
 
 .complete {
   position: fixed;
@@ -624,6 +628,8 @@ input:focus, select:focus { border-color: var(--line-soft); }
 }
 .verdict.yes .stamp-word { color: var(--brass-ink); border-color: var(--brass); }
 .verdict.no .stamp-word { color: var(--seal-ink); border-color: var(--seal); }
+/* Undecided: a caveat waits on context. Neither seal nor brass, and open. */
+.verdict.maybe .stamp-word { color: var(--line-soft); border-color: var(--line-soft); border-style: dashed; }
 .verdict .detail { font-size: 0.9rem; color: var(--line-soft); min-width: 0; overflow-wrap: anywhere; }
 .verdict.error { color: var(--seal-ink); font-size: 0.95rem; }
 .verdict.press .stamp-word { animation: press 0.28s cubic-bezier(0.2, 0.8, 0.3, 1.3); }
@@ -640,6 +646,7 @@ input:focus, select:focus { border-color: var(--line-soft); }
 .tree button.row:hover { background: var(--grid-major); }
 .tree .mark-yes { color: var(--brass-ink); font-weight: 700; }
 .tree .mark-no { color: var(--seal-ink); font-weight: 700; }
+.tree .mark-maybe { color: var(--line-soft); font-weight: 700; }
 .tree .kind { font-family: var(--body); font-size: 0.72rem; color: var(--line-soft); border: 1px solid var(--line-faint); border-radius: 999px; padding: 0 0.45rem; }
 .tree .expr { color: var(--line-soft); }
 .tree .note { color: var(--line-soft); font-style: italic; font-family: var(--body); }
@@ -650,6 +657,7 @@ input:focus, select:focus { border-color: var(--line-soft); }
 .tree li.folded > ul, .tree li.folded > .subjects { display: none; }
 .tree .yes-row { box-shadow: inset 2px 0 0 var(--brass); }
 .tree .no-row { box-shadow: inset 2px 0 0 var(--seal); }
+.tree .maybe-row { box-shadow: inset 2px 0 0 var(--line-soft); }
 
 .found { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; font: 0.85rem/1.4 var(--mono); }
 .found li { border: 1px solid var(--line-faint); border-radius: 2px; padding: 0.15rem 0.5rem; }

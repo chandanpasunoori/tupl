@@ -7,12 +7,15 @@ declare class Go {
   run(instance: WebAssembly.Instance): Promise<void>;
 }
 
-export interface Problem { line: number; col: number; msg: string; warning?: boolean }
+/** code is "needs-cel" for a caveat an engine without CEL can't compile. */
+export interface Problem { line: number; col: number; msg: string; warning?: boolean; code?: string }
 export interface Type { name: string; relations: string[]; permissions: string[] }
 export interface Loaded { schema: Problem[]; relationships: Problem[]; types: Type[]; objects: string[]; subjects: string[]; count: number }
 export interface Node {
   kind: string;
   allowed: boolean;
+  /** Neither allowed nor denied: a caveat the context leaves undecided, or one that failed. */
+  conditional?: boolean;
   object?: string;
   relation?: string;
   expr?: string;
@@ -22,15 +25,16 @@ export interface Node {
   more?: number;
   children?: Node[];
 }
-export interface Checked { allowed: boolean; explanation?: Node; text?: string; error?: string }
+export type Result = "allowed" | "denied" | "conditional";
+export interface Checked { allowed: boolean; result: Result; missing?: string[]; explanation?: Node; text?: string; error?: string }
 export interface Expanded { tree?: Node; error?: string }
 export interface Found { items: string[]; error?: string }
-export interface Assertion { line: number; text: string; want: boolean; got: boolean; pass: boolean; error?: string }
+export interface Assertion { line: number; text: string; want: Result; got: Result | ""; pass: boolean; error?: string }
 export interface Formatted { text?: string; problems?: Problem[] }
 export interface Imported { schema: string; relationships: string; assertions: string; now: string; error?: string }
 export interface Sample {
   name: string; title: string; schema: string; relationships: string; assertions: string;
-  resource: string; permission: string; subject: string; now?: string;
+  resource: string; permission: string; subject: string; now?: string; context?: string;
 }
 
 type Raw = Record<string, (...args: string[]) => string>;
@@ -52,6 +56,8 @@ export class Engine {
   exportYAML(schema: string, relationships: string, assertions: string, now: string): string { return this.call("exportYAML", schema, relationships, assertions, now); }
   /** Sets the moment checks judge expirations at; empty for the time of each check. */
   setNow(now: string): { error?: string } { return this.call("setNow", now); }
+  /** Sets the caveat context of checks and lookups: a JSON object, or empty for none. */
+  setContext(context: string): { error?: string } { return this.call("setContext", context); }
 }
 
 // loadEngine fetches and starts the engine. Hosts that don't label .wasm
@@ -64,6 +70,9 @@ export async function loadEngine(url: string): Promise<Engine> {
   const { instance } = type.split(";")[0].trim() === "application/wasm"
     ? await WebAssembly.instantiateStreaming(res, go.importObject)
     : await WebAssembly.instantiate(await res.arrayBuffer(), go.importObject);
+  // A second engine registers over the first: forget the first's name, so
+  // that one that fails to register isn't taken for it.
+  delete (globalThis as unknown as { tupl?: Raw }).tupl;
   void go.run(instance);
   const z = (globalThis as unknown as { tupl?: Raw }).tupl;
   if (!z) throw new Error("the engine started but didn't register itself");

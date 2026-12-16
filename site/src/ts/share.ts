@@ -12,6 +12,8 @@ export interface State {
   subject: string;
   /** The moment checks judge expirations at, so a link answers the same whenever it's opened; empty for the time of each check. */
   now: string;
+  /** Caveats' parameters for checks and lookups, a JSON object; empty for none. */
+  context: string;
 }
 
 export const stateCap = 1 << 20; // bytes of state, inflated
@@ -83,6 +85,7 @@ export async function decode(hash: string): Promise<State> {
     permission: field("permission"),
     subject: field("subject"),
     now: field("now"),
+    context: field("context"),
   };
 }
 

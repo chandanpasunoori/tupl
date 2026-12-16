@@ -74,6 +74,9 @@ message Explanation {
   repeated Explanation children = 8;
   // Children not listed.
   int32 more = 9;
+  // When not allowed: neither allowed nor denied, as it rests on a caveat
+  // the context leaves undecided, or one that failed. The note says which.
+  bool conditional = 10;
 }
 
 message BulkCheckRequest {

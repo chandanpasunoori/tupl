@@ -29,9 +29,13 @@ var (
 	onrRe     = regexp.MustCompile(`<([^>]+)>`)
 )
 
+// caveated marks a subject that has the permission only under a caveat the
+// validation's checks, which give no context, leave undecided.
+const caveated = "[...]"
+
 // expectation is a parsed entry, or a computed one.
 type expectation struct {
-	subject  string // canonical, with " - {...}" for wildcard exclusions
+	subject  string // canonical, with [...] when caveated and " - {...}" for wildcard exclusions
 	via      []string
 	line     int
 	original string
@@ -46,14 +50,11 @@ func parseEntry(it Item) (expectation, error) {
 	if sm == nil {
 		return expectation{}, fmt.Errorf("can't read the subject %q", m[1])
 	}
-	if sm[2] != "" {
-		return expectation{}, fmt.Errorf("caveated subjects ([...]) are not supported yet")
-	}
 	sub, err := tuple.ParseSubject(sm[1])
 	if err != nil {
 		return expectation{}, err
 	}
-	e := expectation{subject: sub.String(), line: it.Line, original: it.Text}
+	e := expectation{subject: sub.String() + sm[2], line: it.Line, original: it.Text}
 	if sm[4] != "" {
 		if !sub.IsWildcard() {
 			return expectation{}, fmt.Errorf("only a wildcard subject can have exclusions: %q", m[1])
@@ -66,7 +67,7 @@ func parseEntry(it Item) (expectation, error) {
 			}
 			ex = append(ex, x.String())
 		}
-		e.subject = withExclusions(sub.String(), ex)
+		e.subject = withExclusions(sub.String()+sm[2], ex)
 	}
 	rest, ok := strings.CutPrefix(m[2], "is")
 	if !ok {
@@ -99,8 +100,9 @@ func withExclusions(subject string, excluded []string) string {
 // computeExpected lists who has a permission and through which stored
 // relations. It walks the expansion of res#perm, expanding the subject sets it
 // meets, and keeps each subject found that a check allows, with the relations
-// that named it. A wildcard is kept when it grants the permission, with the
-// known subjects that still lack it listed as exclusions.
+// that named it, or that a check leaves conditional, marked [...]. A wildcard
+// is kept when it grants the permission, with the known subjects that still
+// lack it, or have it only conditionally, listed as exclusions.
 func computeExpected(ctx context.Context, snap *tupl.Snapshot, res tuple.Object, perm string) (map[string]*expectation, error) {
 	ev := snap.EvaluatorAt(tupl.NowOf(ctx))
 	via := map[string]map[string]bool{}
@@ -143,18 +145,22 @@ func computeExpected(ctx context.Context, snap *tupl.Snapshot, res tuple.Object,
 		s := subjects[k]
 		vias := slices.Sorted(maps.Keys(via[k]))
 		if s.IsWildcard() {
-			everyone, err := ev.EveryoneElse(ctx, res, perm, s.Type)
+			everyone, err := ev.EveryoneElseDecision(ctx, res, perm, s.Type)
 			if err != nil {
 				return nil, err
 			}
-			if !everyone {
+			mark := ""
+			switch everyone.Result {
+			case eval.Denied:
 				continue
+			case eval.Conditional:
+				mark = caveated
 			}
-			excluded, err := deniedKnown(ctx, ev, res, perm, s.Type)
+			excluded, err := deniedKnown(ctx, ev, res, perm, s.Type, everyone.Result)
 			if err != nil {
 				return nil, err
 			}
-			name := withExclusions(k, excluded)
+			name := withExclusions(k+mark, excluded)
 			out[name] = &expectation{subject: name, via: vias}
 			continue
 		}
@@ -162,8 +168,11 @@ func computeExpected(ctx context.Context, snap *tupl.Snapshot, res tuple.Object,
 		if err != nil {
 			return nil, err
 		}
-		if r == eval.Allowed {
+		switch r {
+		case eval.Allowed:
 			out[k] = &expectation{subject: k, via: vias}
+		case eval.Conditional:
+			out[k+caveated] = &expectation{subject: k + caveated, via: vias}
 		}
 	}
 	return out, nil
@@ -181,9 +190,10 @@ func leaves(t *eval.Tree) []*eval.Tree {
 	return out
 }
 
-// deniedKnown returns the subjects of type typ the store mentions that don't
-// have the permission.
-func deniedKnown(ctx context.Context, ev *eval.Evaluator, res tuple.Object, perm, typ string) ([]string, error) {
+// deniedKnown returns the subjects of type typ the store mentions that have
+// less than everyone, whose answer is everyone: under an allowed wildcard,
+// those not allowed; under a conditional one, those denied.
+func deniedKnown(ctx context.Context, ev *eval.Evaluator, res tuple.Object, perm, typ string, everyone eval.Result) ([]string, error) {
 	known, err := ev.KnownSubjects(ctx, typ)
 	if err != nil {
 		return nil, err
@@ -194,7 +204,7 @@ func deniedKnown(ctx context.Context, ev *eval.Evaluator, res tuple.Object, perm
 		if err != nil {
 			return nil, err
 		}
-		if r != eval.Allowed {
+		if r == eval.Denied || everyone == eval.Allowed && r != eval.Allowed {
 			denied = append(denied, typ+":"+id)
 		}
 	}

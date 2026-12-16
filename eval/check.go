@@ -196,7 +196,7 @@ func (c *check) member(n node) (outcome, *Explanation, error) {
 	if c.explain {
 		exp = &Explanation{Object: n.obj, Relation: n.rel, Kind: KindPermission, Expr: schema.FormatExprShort(m.Expr, maxExprText), Allowed: out.ok}
 		exp.add(child)
-		exp.Note = unknownNote(out)
+		exp.Note, exp.Conditional = unknownNote(out), out.unknown()
 	}
 	return out, exp, nil
 }
@@ -287,7 +287,7 @@ func (c *check) relation(n node, m *schema.Member) (outcome, *Explanation, error
 	if exp != nil {
 		switch {
 		case acc.unknown():
-			exp.Note = unknownNote(acc)
+			exp.Note, exp.Conditional = unknownNote(acc), true
 		case len(exp.Children) == 0 && exp.More == 0:
 			exp.Note = "no relationship grants " + c.sub.String()
 		}
@@ -319,7 +319,7 @@ func (c *check) tupleNode(n node, r tuple.Relationship, v outcome, child *Explan
 	if r.Caveat.Name != "" {
 		switch {
 		case v.unknown():
-			e.Note = "caveat " + r.Caveat.Name + ": " + unknownNote(v)
+			e.Note, e.Conditional = "caveat "+r.Caveat.Name+": "+unknownNote(v), true
 		case v.denied() && child == nil:
 			e.Note = "caveat " + r.Caveat.Name + ": false"
 		default:
@@ -356,6 +356,9 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 			acc = orInto(acc, o)
 			exp.add(child)
 		}
+		if exp != nil {
+			exp.Conditional = acc.unknown()
+		}
 		return acc, exp, nil
 	case *schema.Intersect:
 		exp := c.op(KindIntersection, e, true)
@@ -378,7 +381,7 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 			exp.add(child)
 		}
 		if exp != nil {
-			exp.Allowed = acc.ok
+			exp.Allowed, exp.Conditional = acc.ok, acc.unknown()
 		}
 		return acc, exp, nil
 	case *schema.Exclude:
@@ -403,6 +406,9 @@ func (c *check) expr(n node, e schema.Expr) (outcome, *Explanation, error) {
 			return no, nil, errNeedSolve
 		case sub.unknown():
 			// Taken away only if the caveat holds: unknown.
+			if exp != nil {
+				exp.Conditional = true
+			}
 			return outcome{cond: base.cond || sub.cond, missing: mergeMissing(base.missing, sub.missing),
 				failed: firstFailure(base.failed, sub.failed), dep: base.dep}, exp, nil
 		}
@@ -455,6 +461,9 @@ func (c *check) arrow(n node, a *schema.Arrow) (outcome, *Explanation, error) {
 	}
 	if exp != nil && len(exp.Children) == 0 {
 		exp.Note = "no " + a.Left + " relationships"
+	}
+	if exp != nil {
+		exp.Conditional = acc.unknown()
 	}
 	return acc, exp, nil
 }

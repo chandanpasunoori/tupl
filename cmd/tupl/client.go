@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	zclient "github.com/chandanpasunoori/tupl/client"
@@ -28,10 +30,12 @@ http://localhost:8080) and --key (default $TUPL_KEY; prefer the variable, so the
 stays out of shell history), and reads take --consistency: min (the default), full, or
 a revision token printed by an earlier command.
 
-  tupl check <resource> <permission> <subject> [--explain]   exit 0 allowed, 1 denied
+  tupl check <resource> <permission> <subject> [--explain] [--context <json>]
+      exit 0 allowed, 1 denied or conditional (a caveat the context doesn't decide)
   tupl expand <resource> <relation>
-  tupl lookup resources <type> <permission> <subject>
-  tupl lookup subjects <resource> <permission> <subject-type>
+  tupl lookup resources <type> <permission> <subject> [--context <json>]
+  tupl lookup subjects <resource> <permission> <subject-type> [--context <json>]
+      --context gives caveats' parameters as a JSON object, such as '{"user_ip": "10.0.0.1"}'.
   tupl schema read | write <file> [--force] [--dry-run] | diff <file>
   tupl rel write [--create] <relationship>... | -        (- reads lines from stdin)
   tupl rel delete <relationship>... | -
@@ -222,10 +226,15 @@ func readLines(r io.Reader) ([]string, error) {
 func cmdCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	c := newClient("check", stdout, stderr)
 	explain := c.fs.Bool("explain", false, "print why")
+	contextText := c.fs.String("context", "", "caveats' parameters, as a JSON object")
 	pos, ok := c.parse(args)
 	if !ok || len(pos) != 3 {
 		fmt.Fprint(stderr, clientUsage)
 		return 2
+	}
+	cctx, err := contextArg(*contextText)
+	if err != nil {
+		return c.fail(err)
 	}
 	res, err := objPB(pos[0])
 	if err != nil {
@@ -236,15 +245,21 @@ func cmdCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return c.fail(err)
 	}
 	resp, err := c.perms.Check(ctx, connect.NewRequest(&tuplv1.CheckRequest{
-		Consistency: c.cons(), Resource: res, Permission: pos[1], Subject: sub, Explain: *explain,
+		Consistency: c.cons(), Resource: res, Permission: pos[1], Subject: sub, Explain: *explain, Context: cctx,
 	}))
 	if err != nil {
 		return c.fail(err)
 	}
 	m := resp.Msg
 	verdict := "denied"
-	if m.GetResult() == tuplv1.Result_RESULT_HAS_PERMISSION {
+	switch m.GetResult() {
+	case tuplv1.Result_RESULT_HAS_PERMISSION:
 		verdict = "allowed"
+	case tuplv1.Result_RESULT_CONDITIONAL:
+		verdict = "conditional"
+		if missing := m.GetMissingContext(); len(missing) > 0 {
+			verdict += ", missing " + strings.Join(missing, ", ")
+		}
 	}
 	fmt.Fprintf(stdout, "%s (at %s)\n", verdict, m.GetCheckedAt())
 	if e := m.GetExplanation(); e != nil {
@@ -258,8 +273,11 @@ func cmdCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 func writeExplanation(w io.Writer, e *tuplv1.Explanation, indent string) {
 	mark := "✗"
-	if e.GetAllowed() {
+	switch {
+	case e.GetAllowed():
 		mark = "✓"
+	case e.GetConditional():
+		mark = "?"
 	}
 	label := e.GetExpr()
 	switch e.GetKind() {
@@ -328,10 +346,15 @@ func cmdLookup(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 2
 	}
 	c := newClient("lookup "+args[0], stdout, stderr)
+	contextText := c.fs.String("context", "", "caveats' parameters, as a JSON object")
 	pos, ok := c.parse(args[1:])
 	if !ok || len(pos) != 3 {
 		fmt.Fprint(stderr, clientUsage)
 		return 2
+	}
+	cctx, err := contextArg(*contextText)
+	if err != nil {
+		return c.fail(err)
 	}
 	cons, cursor := c.cons(), ""
 	for {
@@ -343,7 +366,7 @@ func cmdLookup(ctx context.Context, args []string, stdout, stderr io.Writer) int
 				return c.fail(err)
 			}
 			resp, err := c.perms.LookupResources(ctx, connect.NewRequest(&tuplv1.LookupResourcesRequest{
-				Consistency: cons, ResourceType: pos[0], Permission: pos[1], Subject: sub, Cursor: cursor,
+				Consistency: cons, ResourceType: pos[0], Permission: pos[1], Subject: sub, Cursor: cursor, Context: cctx,
 			}))
 			if err != nil {
 				return c.fail(err)
@@ -355,7 +378,7 @@ func cmdLookup(ctx context.Context, args []string, stdout, stderr io.Writer) int
 				return c.fail(err)
 			}
 			resp, err := c.perms.LookupSubjects(ctx, connect.NewRequest(&tuplv1.LookupSubjectsRequest{
-				Consistency: cons, Resource: res, Permission: pos[1], SubjectType: pos[2], Cursor: cursor,
+				Consistency: cons, Resource: res, Permission: pos[1], SubjectType: pos[2], Cursor: cursor, Context: cctx,
 			}))
 			if err != nil {
 				return c.fail(err)
@@ -692,4 +715,16 @@ func (c *client) importOrder(ctx context.Context, lines []string) ([]string, err
 		out[i] = r.Full()
 	}
 	return out, nil
+}
+
+// contextArg reads --context: a JSON object, or nothing.
+func contextArg(text string) (*structpb.Struct, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(text), &m); err != nil || m == nil {
+		return nil, fmt.Errorf("--context must be a JSON object, such as '{\"user_ip\": \"10.0.0.1\"}'")
+	}
+	return caveatpb.Context(m)
 }

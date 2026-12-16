@@ -1,12 +1,28 @@
 schema: |-
+  caveat on_net(user_ip ipaddress, cidr string) {
+    user_ip.in_cidr(cidr)
+  }
   definition user {}
   definition document {
-    relation viewer: user
+    relation viewer: user | user with on_net | user:* with on_net
+    permission view = viewer
   }
 relationships: |-
-  document:readme#viewer@user:alice
+  document:readme#viewer@user:alice[on_net:{"cidr":"10.0.0.0/8"}]
+  document:readme#viewer@user:bob
+  document:public#viewer@user:*[on_net:{"cidr":"10.0.0.0/8"}]
 assertions:
   assertTrue:
-    - 'document:readme#viewer@user:alice with {"ip": "10.0.0.1"}'
+    - 'document:readme#view@user:alice with {"user_ip": "10.0.0.1"}'
+    - document:readme#view@user:bob
+  assertFalse:
+    - 'document:readme#view@user:alice with {"user_ip": "192.168.0.1"}'
   assertCaveated:
-    - document:readme#viewer@user:alice
+    - document:readme#view@user:alice
+    - document:public#view@user:carol
+validation:
+  document:readme#view:
+    - "[user:alice[...]] is <document:readme#viewer>"
+    - "[user:bob] is <document:readme#viewer>"
+  document:public#view:
+    - "[user:*[...]] is <document:public#viewer>"

@@ -44,15 +44,19 @@ const (
 // check it is a proof: one granting branch of each union, every branch of an
 // intersection. For a denied one it shows where each path stopped.
 type Explanation struct {
-	Kind     Kind
-	Allowed  bool
-	Object   tuple.Object // for permission, relation, self and cycle nodes
-	Relation string
-	Expr     string // the expression of a permission or operator
-	Tuple    string // for relationship and wildcard nodes
-	Note     string
-	Children []*Explanation
-	More     int
+	Kind    Kind
+	Allowed bool
+	// Conditional, when not Allowed: neither allowed nor denied, as it rests
+	// on a caveat the context leaves undecided, or one that failed; Note
+	// says which.
+	Conditional bool
+	Object      tuple.Object // for permission, relation, self and cycle nodes
+	Relation    string
+	Expr        string // the expression of a permission or operator
+	Tuple       string // for relationship and wildcard nodes
+	Note        string
+	Children    []*Explanation
+	More        int
 }
 
 func (e *Explanation) add(child *Explanation) {
@@ -109,8 +113,11 @@ func (e *Explanation) String() string {
 
 func (e *Explanation) write(b *strings.Builder, indent string) {
 	mark := "✗"
-	if e.Allowed {
+	switch {
+	case e.Allowed:
 		mark = "✓"
+	case e.Conditional:
+		mark = "?"
 	}
 	b.WriteString(indent + mark + " " + e.label())
 	if e.Note != "" {

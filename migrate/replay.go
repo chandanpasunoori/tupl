@@ -203,7 +203,7 @@ func tally(rep *Report, g *groups, rec Record, allowed bool, why func() string, 
 }
 
 func request(c tupl.CheckRequest) eval.Request {
-	return eval.Request{Resource: c.Resource, Permission: c.Permission, Subject: c.Subject}
+	return eval.Request{Resource: c.Resource, Permission: c.Permission, Subject: c.Subject, Context: c.Context}
 }
 
 // cause words why ev decided req; a check that failed, as one refused as

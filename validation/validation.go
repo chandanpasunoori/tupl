@@ -5,6 +5,7 @@ package validation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -316,39 +317,28 @@ func Run(ctx context.Context, f *File, opts Options) (*Result, error) {
 	}
 	ctx = tupl.WithNow(ctx, now)
 
-	run := func(kind string, items []Item, want bool) {
+	run := func(kind string, items []Item, want tupl.Result) {
 		for _, it := range items {
 			res.Assertions++
 			text := strings.TrimSpace(it.Text)
-			if strings.Contains(text, " with ") {
-				fail(f.Path, it.Line, 0, "", "%s %s: caveat context is not supported yet", kind, text)
-				continue
-			}
-			r, err := tuple.Parse(text)
+			c, err := ParseAssertion(text)
 			if err != nil {
 				fail(f.Path, it.Line, 0, "", "%s: %v", kind, err)
 				continue
 			}
-			c := tupl.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject}
-			ok, exp, err := z.Explain(ctx, c)
+			d, err := z.Decide(ctx, c)
 			switch {
 			case err != nil:
 				fail(f.Path, it.Line, 0, "", "%s %s: %v", kind, text, err)
-			case ok != want:
-				got := "NO_PERMISSION"
-				if ok {
-					got = "HAS_PERMISSION"
-				}
-				fail(f.Path, it.Line, 0, exp.String(), "%s %s failed: got %s", kind, text, got)
+			case d.Result != want:
+				_, exp, _ := z.Explain(ctx, c)
+				fail(f.Path, it.Line, 0, exp.String(), "%s %s failed: got %s", kind, text, resultName(d))
 			}
 		}
 	}
-	run("assertTrue", f.AssertTrue, true)
-	run("assertFalse", f.AssertFalse, false)
-	for _, it := range f.AssertCaveated {
-		res.Assertions++
-		fail(f.Path, it.Line, 0, "", "assertCaveated %s: caveats are not supported yet", strings.TrimSpace(it.Text))
-	}
+	run("assertTrue", f.AssertTrue, tupl.Allowed)
+	run("assertFalse", f.AssertFalse, tupl.Denied)
+	run("assertCaveated", f.AssertCaveated, tupl.Conditional)
 	if !opts.SkipExpected && len(f.Expected) > 0 {
 		snap, err := z.Head(ctx)
 		if err != nil {
@@ -423,4 +413,35 @@ func onrs(via []string) string {
 		parts[i] = "<" + v + ">"
 	}
 	return strings.Join(parts, "/")
+}
+
+// ParseAssertion reads an assertion: "resource#permission@subject",
+// optionally followed by " with {context}", a JSON object of caveat
+// parameters.
+func ParseAssertion(text string) (tupl.CheckRequest, error) {
+	rel, ctxText, hasCtx := strings.Cut(text, " with ")
+	r, err := tuple.Parse(strings.TrimSpace(rel))
+	if err != nil {
+		return tupl.CheckRequest{}, err
+	}
+	c := tupl.CheckRequest{Resource: r.Resource, Permission: r.Relation, Subject: r.Subject}
+	if hasCtx {
+		d := json.NewDecoder(strings.NewReader(ctxText))
+		d.UseNumber()
+		if err := d.Decode(&c.Context); err != nil || d.More() {
+			return tupl.CheckRequest{}, fmt.Errorf("%s: the context after \"with\" must be a JSON object", text)
+		}
+	}
+	return c, nil
+}
+
+// resultName is a decision as the API names it.
+func resultName(d tupl.Decision) string {
+	switch d.Result {
+	case tupl.Allowed:
+		return "HAS_PERMISSION"
+	case tupl.Conditional:
+		return "CONDITIONAL (missing " + strings.Join(d.Missing, ", ") + ")"
+	}
+	return "NO_PERMISSION"
 }

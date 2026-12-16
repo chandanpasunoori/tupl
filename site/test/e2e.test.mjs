@@ -226,6 +226,37 @@ test("checks judge expirations at the playground's now", async () => {
   await page.close();
 });
 
+test("a caveat loads the engine with CEL, and the context decides", async () => {
+  const { page, seen } = await open(site.origin + "/playground/");
+  await ready(page);
+  const cel = () => seen.requests.filter((u) => u.endsWith("/tupl-cel.wasm")).length;
+  assert.equal(cel(), 0, "the engine with CEL loaded for a schema without a caveat");
+  await page.select("[data-sample]", "network");
+  await page.waitForFunction(() => /schema loads/.test(document.querySelector("[data-status]").textContent), { timeout: 30000 });
+  assert.equal(cel(), 1, "the engine with CEL didn't load once");
+  assert.match(await text(page, '[data-meta="assertions"]'), /^5 of 5 pass$/);
+  assert.equal(await page.$eval("[data-context]", (e) => e.value), '{"user_ip": "10.1.2.3"}');
+  assert.equal(await text(page, "[data-verdict] .stamp-word"), "Allowed");
+  const context = async (value) => {
+    await page.$eval("[data-context]", (e, v) => { e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); }, value);
+  };
+  await context("");
+  await page.waitForFunction(() => document.querySelector("[data-verdict] .stamp-word")?.textContent === "Conditional", { timeout: 5000 });
+  assert.match(await text(page, "[data-verdict] .detail"), /the context lacks user_ip/);
+  await context('{"user_ip": "172.16.0.1"}');
+  await page.waitForFunction(() => document.querySelector("[data-verdict] .stamp-word")?.textContent === "Denied", { timeout: 5000 });
+  await context("[1]");
+  await page.waitForFunction(() => document.querySelector("[data-context]").getAttribute("aria-invalid") === "true", { timeout: 5000 });
+  // A share link keeps the context.
+  const shared = shareHash({ schema: "", relationships: "", assertions: "", resource: "", permission: "", subject: "", now: "", context: '{"a": 1}' });
+  const again = await open(site.origin + "/playground/" + shared);
+  await ready(again.page);
+  assert.equal(await again.page.$eval("[data-context]", (e) => e.value), '{"a": 1}');
+  await again.page.close();
+  await clean(page, seen);
+  await page.close();
+});
+
 test("a share link's text stays text", async () => {
   const evil = '<img src=x onerror="window.__pwned=1"></script><script>window.__pwned=2</script>';
   const hash = shareHash({

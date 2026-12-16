@@ -55,7 +55,7 @@
         <label class="now-field">At <input class="mono" data-now placeholder="now" autocomplete="off" spellcheck="false" aria-describedby="now-help"></label>
         <span id="now-help" class="visually-hidden">The moment checks judge expirations at, as an RFC 3339 time such as 2026-12-31T00:00:00Z. Empty: the time of each check. A share link keeps it.</span>
       </header>
-      <div class="editor" data-editor="assertions" data-label="Assertions: allowed or denied, then a relationship"></div>
+      <div class="editor" data-editor="assertions" data-label="Assertions: allowed, denied or conditional, then a relationship, and optionally with and a context"></div>
       <ul class="problems" data-problems="assertions"></ul>
     </section>
 
@@ -66,6 +66,8 @@
         <button type="button" role="tab" aria-selected="false" aria-controls="q-expand" id="q-expand-tab" data-q="expand" tabindex="-1">Expand</button>
         <button type="button" role="tab" aria-selected="false" aria-controls="q-lookup" id="q-lookup-tab" data-q="lookup" tabindex="-1">Lookup</button>
       </div>
+      <label class="field context-field">Context<input class="mono" data-context placeholder="none: a caveat that needs one stays undecided" autocomplete="off" spellcheck="false" aria-describedby="context-help"></label>
+      <span id="context-help" class="visually-hidden">Caveats’ parameters for checks and lookups, as a JSON object such as {"user_ip": "10.0.0.1"}. Empty: none, so a caveat that needs one stays undecided. A share link keeps it.</span>
 
       <div id="q-check" role="tabpanel" aria-labelledby="q-check-tab" class="q-panel">
         <form class="q-form" data-check-form>

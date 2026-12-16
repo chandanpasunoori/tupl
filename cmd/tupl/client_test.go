@@ -168,8 +168,9 @@ func (f fakePerms) Check(context.Context, *connect.Request[tuplv1.CheckRequest])
 	return connect.NewResponse(&tuplv1.CheckResponse{Result: f.result, Allowed: true}), nil
 }
 
-// The client rule: anything but an explicit RESULT_HAS_PERMISSION is a
-// denial, even when allowed says otherwise.
+// The client rule: anything but an explicit RESULT_HAS_PERMISSION is not
+// allowed, even when allowed says otherwise. RESULT_CONDITIONAL says so;
+// anything else is a denial.
 func TestCheckDeniesUnlessHasPermission(t *testing.T) {
 	for _, r := range []tuplv1.Result{tuplv1.Result_RESULT_UNSPECIFIED, tuplv1.Result_RESULT_CONDITIONAL, tuplv1.Result(42)} {
 		mux := http.NewServeMux()
@@ -177,8 +178,12 @@ func TestCheckDeniesUnlessHasPermission(t *testing.T) {
 		ts := httptest.NewServer(mux)
 		code, out, _ := tupl(t, "", "check", "--server", ts.URL, "doc:1", "view", "user:a")
 		ts.Close()
-		if code != 1 || !strings.Contains(out, "denied") {
-			t.Errorf("result %v: exit %d %q; want denied", r, code, out)
+		want := "denied"
+		if r == tuplv1.Result_RESULT_CONDITIONAL {
+			want = "conditional"
+		}
+		if code != 1 || !strings.HasPrefix(out, want) {
+			t.Errorf("result %v: exit %d %q; want %s", r, code, out, want)
 		}
 	}
 }

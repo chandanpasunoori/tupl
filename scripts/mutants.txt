@@ -69,7 +69,7 @@ engine accepts permissions as writable @@ write.go @@ . @@ if m.Kind == schema.P
 
 validation schema lines off by one @@ validation/validation.go @@ ./cmd/tupl @@ return v.Line + 1, len(lines[i]) - len(strings.TrimLeft(lines[i], " ")) @@ return v.Line, len(lines[i]) - len(strings.TrimLeft(lines[i], " "))
 validation allows duplicates @@ validation/validation.go @@ ./cmd/tupl @@ if prev, dup := seen[r.String()]; dup { @@ if prev, dup := seen[r.String()]; dup && false {
-validation assertFalse expects true @@ validation/validation.go @@ ./cmd/tupl @@ run("assertFalse", f.AssertFalse, false) @@ run("assertFalse", f.AssertFalse, true)
+validation assertFalse expects true @@ validation/validation.go @@ ./cmd/tupl @@ run("assertFalse", f.AssertFalse, tupl.Denied) @@ run("assertFalse", f.AssertFalse, tupl.Allowed)
 validation ignores expected relations @@ validation/validation.go @@ ./cmd/tupl @@ if !opts.SkipExpected && len(f.Expected) > 0 { @@ if false {
 validation skips schema checks of relationships @@ validation/validation.go @@ ./cmd/tupl @@ err = tupl.ValidateRelationship(s, r) @@ err = nil
 validation accepts unknown keys @@ validation/validation.go @@ ./cmd/tupl @@ return nil, fmt.Errorf("%s:%d: unknown key %q", path, k.Line, k.Value) @@ continue
@@ -77,7 +77,7 @@ cli validate exits 0 on failures @@ cmd/tupl/main.go @@ ./cmd/tupl @@ fmt.Fprint
 cli fmt check never fails @@ cmd/tupl/main.go @@ ./cmd/tupl @@ fmt.Fprintln(stdout, path)<NL><TAB><TAB><TAB><TAB>status = 1 @@ fmt.Fprintln(stdout, path)
 cli strict ignored @@ cmd/tupl/main.go @@ ./cmd/tupl @@ if *strict && len(s.Warnings) > 0 { @@ if false && *strict {
 engine validates only touches @@ write.go @@ . @@ if u.Op == datastore.Delete {<NL><TAB><TAB><TAB><TAB>continue @@ if u.Op != datastore.Touch {<NL><TAB><TAB><TAB><TAB>continue
-engine check fails open @@ tupl.go @@ . @@ ok := err == nil && res == eval.Allowed<NL><TAB>z.compared(ctx, ev, c, ok, err)<NL><TAB>return ok, err @@ ok := res == eval.Allowed || err != nil<NL><TAB>z.compared(ctx, ev, c, ok, err)<NL><TAB>return ok, err
+engine check fails open @@ tupl.go @@ . @@ return err == nil && d.Result == Allowed, err @@ return d.Result == Allowed || err != nil, err
 engine explain fails open @@ tupl.go @@ . @@ ok := err == nil && res == eval.Allowed<NL><TAB>z.compared(ctx, ev, c, ok, err)<NL><TAB>return ok, exp, err @@ ok := res == eval.Allowed || err != nil<NL><TAB>z.compared(ctx, ev, c, ok, err)<NL><TAB>return ok, exp, err
 engine check all ignores item errors @@ tupl.go @@ . @@ if first != nil {<NL><TAB><TAB>return nil, first @@ if false {<NL><TAB><TAB>return nil, first
 engine conditions unvalidated @@ write.go @@ . @@ if err := ValidateFilter(snap.Schema(), c.Filter); err != nil { @@ if err := error(nil); err != nil && c.Filter.All {
@@ -139,15 +139,15 @@ lookup subjects ignores the cursor @@ eval/lookup.go @@ ./eval @@ if id <= after
 lookup subjects ignores objects that are only resources @@ eval/lookup.go @@ ./eval @@ e.reader.Query(ctx, datastore.Filter{ResourceType: typ}, datastore.Page{}) { @@ e.reader.Query(ctx, datastore.Filter{ResourceType: "zz"}, datastore.Page{}) {
 lookup everyone else uses a mentioned subject @@ eval/lookup.go @@ ./eval @@ id := "tupl-unseen-" + rand.Text() @@ id := "u1" + rand.Text()[:0]
 lookup cursor forgets its revision @@ server/handlers.go @@ ./server @@ resp.NextCursor = s.cursorOut(rev, next)<NL><TAB>}<NL><TAB>return connect.NewResponse(resp), nil<NL>}<NL><NL>func (p *permissions) LookupSubjects @@ resp.NextCursor = s.cursorOut(rev+1, next)<NL><TAB>}<NL><TAB>return connect.NewResponse(resp), nil<NL>}<NL><NL>func (p *permissions) LookupSubjects
-expected lists subjects without the permission @@ validation/expected.go @@ ./cmd/tupl @@ if r == eval.Allowed {<NL><TAB><TAB><TAB>out[k] = @@ if _ = r; true {<NL><TAB><TAB><TAB>out[k] =
+expected lists subjects without the permission @@ validation/expected.go @@ ./cmd/tupl @@ switch r {<NL><TAB><TAB>case eval.Allowed:<NL><TAB><TAB><TAB>out[k] = &expectation{subject: k, via: vias} @@ switch _ = r; eval.Allowed {<NL><TAB><TAB>case eval.Allowed:<NL><TAB><TAB><TAB>out[k] = &expectation{subject: k, via: vias}
 expected doesn't expand subject sets @@ validation/expected.go @@ ./cmd/tupl @@ if s.Relation != "" {<NL><TAB><TAB><TAB><TAB><TAB>if err := expand(s.Object(), s.Relation); err != nil { @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>if err := expand(s.Object(), s.Relation); err != nil {
 expected ignores the relations @@ validation/validation.go @@ ./cmd/tupl @@ case !slices.Equal(got.via, x.via): @@ case false:
-expected drops wildcard exclusions @@ validation/expected.go @@ ./cmd/tupl @@ name := withExclusions(k, excluded) @@ name, _ := k, excluded
+expected drops wildcard exclusions @@ validation/expected.go @@ ./cmd/tupl @@ name := withExclusions(k+mark, excluded) @@ name, _ := k+mark, excluded
 expected ignores unlisted subjects @@ validation/validation.go @@ ./cmd/tupl @@ if !listed[name] { @@ if false {
 
 cli check exits 0 when denied @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if verdict != "allowed" {<NL><TAB><TAB>return 1 @@ if false {<NL><TAB><TAB>return 1
-cli check trusts anything but a denial @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if m.GetResult() == tuplv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetResult() != tuplv1.Result_RESULT_NO_PERMISSION {
-cli check trusts allowed @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if m.GetResult() == tuplv1.Result_RESULT_HAS_PERMISSION { @@ if m.GetAllowed() {
+cli check trusts anything but a denial @@ cmd/tupl/client.go @@ ./cmd/tupl @@ switch m.GetResult() {<NL><TAB>case tuplv1.Result_RESULT_HAS_PERMISSION:<NL><TAB><TAB>verdict = "allowed" @@ switch m.GetResult() {<NL><TAB>case tuplv1.Result_RESULT_HAS_PERMISSION, tuplv1.Result_RESULT_UNSPECIFIED, tuplv1.Result(42):<NL><TAB><TAB>verdict = "allowed"
+cli check trusts allowed @@ cmd/tupl/client.go @@ ./cmd/tupl @@ switch m.GetResult() {<NL><TAB>case tuplv1.Result_RESULT_HAS_PERMISSION:<NL><TAB><TAB>verdict = "allowed" @@ switch map[bool]tuplv1.Result{true: tuplv1.Result_RESULT_HAS_PERMISSION}[m.GetAllowed()] {<NL><TAB>case tuplv1.Result_RESULT_HAS_PERMISSION:<NL><TAB><TAB>verdict = "allowed"
 cli lookup reads one page @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if next == "" {<NL><TAB><TAB><TAB>return 0 @@ if true {<NL><TAB><TAB><TAB>return 0
 cli read reads one page @@ cmd/tupl/client.go @@ ./cmd/tupl @@ if cursor = resp.Msg.GetNextCursor(); cursor == "" { @@ if cursor = resp.Msg.GetNextCursor(); true {
 cli import sends one batch @@ cmd/tupl/client.go @@ ./cmd/tupl @@ for start, n := 0, 1; start < len(ordered); start, n = start+importBatch, n+1 { @@ for start, n := 0, 1; start < min(len(ordered), 1); start, n = start+importBatch, n+1 {
@@ -182,7 +182,7 @@ mongo reads at local read concern @@ datastore/mongo/mongo.go @@ ./datastore/mon
 mongo schema read at local read concern @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ snap := r.s.schemas.Database().Collection("schemas", options.Collection().SetReadConcern(readconcern.Snapshot())) @@ snap := r.s.schemas.Database().Collection("schemas", options.Collection().SetReadConcern(readconcern.Local()))
 mongo split read: head then rows in two round trips @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ <TAB>cur, err := r.s.relsSnap.Aggregate(ctx, readPipeline(f, r.rev, after, n))<NL><TAB>if err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>defer func() { _ = cur.Close(ctx) }()<NL><TAB>var out []relDoc<NL><TAB>var head *headDoc<NL> @@ <TAB>var head *headDoc<NL><TAB>var h0 headDoc<NL><TAB>if err := r.s.meta.FindOne(ctx, bson.D{{Key: "_id", Value: "head"}}).Decode(&h0); err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>head = &h0<NL><TAB>cur, err := r.s.rels.Aggregate(ctx, readPipeline(f, r.rev, after, n)[:3])<NL><TAB>if err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>defer func() { _ = cur.Close(ctx) }()<NL><TAB>var out []relDoc<NL>
 
-client trusts the allowed field @@ client/client.go @@ ./client @@ return allowed(resp.Msg.GetResult()), nil @@ return resp.Msg.GetAllowed(), nil
+client trusts the allowed field @@ client/client.go @@ ./client @@ return decisionIn(resp.Msg.GetResult(), resp.Msg.GetMissingContext()), nil @@ return decisionIn(map[bool]tuplv1.Result{true: tuplv1.Result_RESULT_HAS_PERMISSION}[resp.Msg.GetAllowed()], resp.Msg.GetMissingContext()), nil
 client stops after the first page @@ client/client.go @@ ./client @@ cursor = next @@ return
 client drops the consistency token @@ client/convert.go @@ ./client @@ switch c.Mode() { @@ switch tupl.ModeLatest {
 client has no default timeout @@ client/client.go @@ ./client @@ if c.timeout > 0 { @@ if false {
@@ -512,7 +512,7 @@ site checker allows inline style @@ site/build/check.go @@ ./site/build @@ \ssty
 site doc links stay unrewritten @@ site/build/main.go @@ ./site/build @@ l := rel(d.out, o.out) @@ l := o.out
 site snippet cut runs to the end when its end is missing @@ site/build/snippets.go @@ ./site/build @@ return "", fmt.Errorf("no %q after %q", to, from) @@ end = len(lines)
 site playground schema limit eight times over @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ if len(schemaText) > MaxSchema { @@ if len(schemaText) > MaxSchema*8 {
-site playground denied assertions want allowed @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ 		case "denied":<NL>		default: @@ 		case "denied":<NL>			a.Want = true<NL>		default:
+site playground denied assertions want allowed @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ case "allowed", "denied", "conditional":<NL><TAB><TAB><TAB>a.Want = word @@ case "allowed", "denied", "conditional":<NL><TAB><TAB><TAB>a.Want = map[string]string{"denied": "allowed"}[word] + word[:0]<NL><TAB><TAB><TAB>if a.Want == "" {<NL><TAB><TAB><TAB><TAB>a.Want = word<NL><TAB><TAB><TAB>}
 site playground import keeps blank lines @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ if t := strings.TrimSpace(it.Text); t != "" { @@ if t := it.Text; true {
 site share cap ignored @@ site/src/ts/share.ts @@ site @@ if (total > stateCap) { @@ if (total > stateCap * 1000) {
 site text goes in as HTML @@ site/src/ts/dom.ts @@ site @@ document.createTextNode(String(c)) @@ document.createRange().createContextualFragment(String(c))
@@ -808,3 +808,43 @@ client reads no caveat @@ client/convert.go @@ ./client @@ out.Caveat = caveatpb
 cli sends no caveat @@ cmd/tupl/client.go @@ ./cmd/tupl @@ out.Caveat = caveatpb.Out(r.Caveat)<NL><TAB>return out, nil @@ _ = caveatpb.Out(r.Caveat)<NL><TAB>return out, nil
 cli prints no caveat @@ cmd/tupl/client.go @@ ./cmd/tupl @@ out.Caveat = caveatpb.In(r.GetCaveat()) @@ _ = caveatpb.In(r.GetCaveat())
 api drops the stored context @@ internal/caveatpb/caveatpb.go @@ ./server ./client @@ out.Context, _ = structpb.NewStruct(m) @@ _, _ = structpb.NewStruct(m)
+engine checks drop the context @@ build.go @@ . @@ Subject: c.Subject, Context: c.Context} @@ Subject: c.Subject}
+engine lookups drop the context @@ tupl.go @@ . @@ ev, err := z.evaluatorFor(ctx, l.Context)<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>yield("", err) @@ ev, err := z.evaluatorFor(ctx, nil)<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>yield("", err)
+engine subject lookups drop the context @@ tupl.go @@ . @@ ev, err := z.evaluatorFor(ctx, l.Context)<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>yield(Subject{}, err) @@ ev, err := z.evaluatorFor(ctx, nil)<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>yield(Subject{}, err)
+engine check counts conditional as allowed @@ tupl.go @@ . @@ return err == nil && d.Result == Allowed, err @@ return err == nil && d.Result != Denied, err
+client reads conditional as denied @@ client/client.go @@ ./client @@ case tuplv1.Result_RESULT_CONDITIONAL:<NL><TAB><TAB>return tupl.Decision{Result: tupl.Conditional, Missing: missing} @@ case tuplv1.Result_RESULT_CONDITIONAL:<NL><TAB><TAB>return tupl.Decision{Result: tupl.Denied, Missing: missing}
+client context refuses go slices @@ internal/caveatpb/caveatpb.go @@ ./client @@ return structpb.NewStruct(plain) @@ _ = plain<NL><TAB>return structpb.NewStruct(m)
+client checks drop the context @@ client/client.go @@ ./client @@ cctx, err := contextPB(r.Context)<NL><TAB>if err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>return &tuplv1.CheckRequest{ @@ cctx, err := contextPB(nil)<NL><TAB>if err != nil {<NL><TAB><TAB>return nil, err<NL><TAB>}<NL><TAB>return &tuplv1.CheckRequest{
+client bulk checks drop the context @@ client/client.go @@ ./client @@ cctx, err := contextPB(r.Context)<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return nil, err<NL><TAB><TAB>}<NL><TAB><TAB>m.Items @@ cctx, err := contextPB(nil)<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return nil, err<NL><TAB><TAB>}<NL><TAB><TAB>m.Items
+client lookups drop the context @@ client/client.go @@ ./client @@ cctx, err := contextPB(l.Context)<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return nil, "", err<NL><TAB><TAB>}<NL><TAB><TAB>resp, err := c.perms.LookupResources @@ cctx, err := contextPB(nil)<NL><TAB><TAB>if err != nil {<NL><TAB><TAB><TAB>return nil, "", err<NL><TAB><TAB>}<NL><TAB><TAB>resp, err := c.perms.LookupResources
+validation assertCaveated wants allowed @@ validation/validation.go @@ ./cmd/tupl @@ run("assertCaveated", f.AssertCaveated, tupl.Conditional) @@ run("assertCaveated", f.AssertCaveated, tupl.Allowed)
+validation assertions drop the context @@ validation/validation.go @@ ./cmd/tupl @@ if hasCtx {<NL><TAB><TAB>d := json.NewDecoder(strings.NewReader(ctxText)) @@ if hasCtx && false {<NL><TAB><TAB>d := json.NewDecoder(strings.NewReader(ctxText))
+validation computes no caveated mark @@ validation/expected.go @@ ./cmd/tupl @@ out[k+caveated] = &expectation{subject: k + caveated, via: vias} @@ out[k] = &expectation{subject: k, via: vias}
+validation reads no caveated mark @@ validation/expected.go @@ ./cmd/tupl @@ e := expectation{subject: sub.String() + sm[2], line: it.Line, original: it.Text} @@ e := expectation{subject: sub.String(), line: it.Line, original: it.Text}
+validation marks no caveated wildcard @@ validation/expected.go @@ ./cmd/tupl @@ case eval.Conditional:<NL><TAB><TAB><TAB><TAB>mark = caveated @@ case eval.Conditional:<NL><TAB><TAB><TAB><TAB>mark = ""
+validation excludes the wildcard's equals @@ validation/expected.go @@ ./cmd/tupl @@ if r == eval.Denied || everyone == eval.Allowed && r != eval.Allowed { @@ if r != eval.Allowed {
+cli check drops the context @@ cmd/tupl/client.go @@ ./cmd/tupl @@ cctx, err := contextArg(*contextText)<NL><TAB>if err != nil {<NL><TAB><TAB>return c.fail(err)<NL><TAB>}<NL><TAB>res, err := objPB @@ cctx, err := contextArg((*contextText)[:0])<NL><TAB>if err != nil {<NL><TAB><TAB>return c.fail(err)<NL><TAB>}<NL><TAB>res, err := objPB
+cli lookups drop the context @@ cmd/tupl/client.go @@ ./cmd/tupl @@ cctx, err := contextArg(*contextText)<NL><TAB>if err != nil {<NL><TAB><TAB>return c.fail(err)<NL><TAB>}<NL><TAB>cons, cursor @@ cctx, err := contextArg((*contextText)[:0])<NL><TAB>if err != nil {<NL><TAB><TAB>return c.fail(err)<NL><TAB>}<NL><TAB>cons, cursor
+cli prints conditional as denied @@ cmd/tupl/client.go @@ ./cmd/tupl @@ case tuplv1.Result_RESULT_CONDITIONAL:<NL><TAB><TAB>verdict = "conditional" @@ case tuplv1.Result(-1):<NL><TAB><TAB>verdict = "conditional"
+migrate json records drop the context @@ migrate/records.go @@ ./migrate @@ c.Context = j.Context @@ _ = j.Context
+migrate text records drop the context @@ migrate/records.go @@ ./migrate @@ if ctxText = strings.TrimSpace(ctxText); ctxText != "" { @@ if ctxText = strings.TrimSpace(ctxText); false {
+migrate replay drops the context @@ migrate/replay.go @@ ./migrate @@ Subject: c.Subject, Context: c.Context} @@ Subject: c.Subject}
+cause calls conditional no grant @@ eval/cause.go @@ ./migrate @@ if res == Conditional {<NL><TAB><TAB>// Not allowed @@ if false {<NL><TAB><TAB>// Not allowed
+api drops the conditional mark @@ server/convert.go @@ ./cmd/tupl @@ More: int32(e.More), Conditional: e.Conditional, @@ More: int32(e.More),
+client drops the conditional mark @@ client/convert.go @@ ./client ./cmd/tupl @@ More: int(e.GetMore()), Conditional: e.GetConditional(), @@ More: int(e.GetMore()),
+explain marks no conditional relation @@ eval/check.go @@ ./eval @@ exp.Note, exp.Conditional = unknownNote(acc), true @@ exp.Note, exp.Conditional = unknownNote(acc), false
+explain marks no conditional relationship @@ eval/check.go @@ ./eval @@ e.Note, e.Conditional = "caveat "+r.Caveat.Name+": "+unknownNote(v), true @@ e.Note, e.Conditional = "caveat "+r.Caveat.Name+": "+unknownNote(v), false
+explain text marks conditional as denied @@ eval/explain.go @@ ./eval @@ case e.Conditional:<NL><TAB><TAB>mark = "?" @@ case false:<NL><TAB><TAB>mark = "?"
+playground drops the conditional mark @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ Allowed: e.Allowed, Conditional: e.Conditional, Object: @@ Allowed: e.Allowed, Object:
+playground checks drop the context @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ Subject: sub, Context: s.context}, nil @@ Subject: sub}, nil
+playground lookups drop the context @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ Subject: sub, Context: s.context}) { @@ Subject: sub}) {
+playground subject lookups drop the context @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ SubjectType: strings.TrimSpace(subjectType), Context: s.context}) { @@ SubjectType: strings.TrimSpace(subjectType)}) {
+playground problems lose their code @@ site/engine/playground/playground.go @@ -tags=nocel ./site/engine/playground @@ out = append(out, Problem{Line: e.Pos.Line, Col: e.Pos.Col, Msg: e.Msg, Code: e.Code}) @@ out = append(out, Problem{Line: e.Pos.Line, Col: e.Pos.Col, Msg: e.Msg})
+playground import drops assertCaveated @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ asserts = append(asserts, "conditional "+it.Text) @@ _ = it
+playground export drops conditional @@ site/engine/playground/playground.go @@ ./site/engine/playground @@ open = append(open, &yaml.Node{Kind: yaml.ScalarNode, Value: rest}) @@ _ = rest
+tupl serves only the first engine @@ internal/playground/playground.go @@ -tags=playground ./internal/playground @@ if slices.Contains(Engines, name) { @@ if slices.Contains(Engines[:1], name) {
+site build makes one engine @@ site/build/main.go @@ site @@ {{"tupl.wasm", "nocel"}, {"tupl-cel.wasm", ""}} @@ {{"tupl.wasm", "nocel"}}
+site first engine has CEL @@ site/build/main.go @@ site @@ {{"tupl.wasm", "nocel"}, {"tupl-cel.wasm", ""}} @@ {{"tupl.wasm", ""}, {"tupl-cel.wasm", ""}}
+site share link drops the context @@ site/src/ts/share.ts @@ site @@ context: field("context"), @@ context: "",
+site page never swaps engines @@ site/src/ts/playground.ts @@ site @@ if (this.cel === "none") this.withCEL(); @@ if (this.cel === "none" && this.question === "never") this.withCEL();
+site shows conditional as denied @@ site/src/ts/playground.ts @@ site @@ : c.result === "conditional"<NL> @@ : c.result === "conditional" && this.lastVerdict.startsWith("never|")<NL>

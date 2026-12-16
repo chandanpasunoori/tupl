@@ -1,6 +1,6 @@
-// The playground's engine, tupl.wasm, through the JavaScript API the page
-// calls, under Node: wasm_exec.js runs there as it does in a browser. Run
-// after the site is built: node --test site/test/
+// The playground's engines, tupl.wasm and tupl-cel.wasm, through the
+// JavaScript API the page calls, under Node: wasm_exec.js runs there as it
+// does in a browser. Run after the site is built: node --test site/test/
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -22,10 +22,15 @@ const call = (name, ...args) => JSON.parse(z[name](...args));
 
 test("the samples load cleanly, and their assertions pass", () => {
   const samples = call("samples");
-  assert.equal(samples.length, 5);
+  assert.equal(samples.length, 6);
   for (const s of samples) {
     assert.deepEqual(call("setNow", s.now ?? ""), {}, s.name);
     const l = call("load", s.schema, s.relationships);
+    // tupl.wasm leaves CEL out: a caveat's sample says it needs it.
+    if (l.schema.some((p) => p.code === "needs-cel")) {
+      assert.equal(s.name, "network");
+      continue;
+    }
     assert.deepEqual([l.schema, l.relationships], [[], []], s.name);
     assert.ok(l.count > 0 && l.types.length > 0, s.name);
     const as = call("assertions", s.assertions);
@@ -73,7 +78,7 @@ test("assertions report each line", () => {
   call("load", s.schema, s.relationships);
   const as = call("assertions", "allowed document:readme#view@user:dave\nmaybe x\n// skipped\ndenied document:readme#view@user:dave");
   assert.equal(as.length, 3);
-  assert.deepEqual([as[0].line, as[0].pass, as[0].got], [1, false, false]);
+  assert.deepEqual([as[0].line, as[0].pass, as[0].want, as[0].got], [1, false, "allowed", "denied"]);
   assert.ok(as[1].error);
   assert.deepEqual([as[2].line, as[2].pass], [4, true]);
 });
@@ -111,4 +116,32 @@ test("expirations judge at the session's now, which a validation file carries", 
   assert.match(yaml, /^now: 2019-12-31T23:59:59Z$/m);
   assert.equal(call("importYAML", yaml).now, "2019-12-31T23:59:59Z");
   call("setNow", "");
+});
+
+// The page loads tupl-cel.wasm beside tupl.wasm when a schema has a
+// caveat; it registers over the first, and has everything the first has,
+// and CEL.
+test("the engine with CEL runs caveats, with the check's context and an assertion's own", async () => {
+  const first = globalThis.tupl;
+  delete globalThis.tupl;
+  const go = new globalThis.Go();
+  const { instance } = await WebAssembly.instantiate(readFileSync(dist + "playground/tupl-cel.wasm"), go.importObject);
+  go.run(instance);
+  const zc = globalThis.tupl;
+  assert.ok(zc && zc !== first, "tupl-cel.wasm didn't register globalThis.tupl");
+  const callc = (name, ...args) => JSON.parse(zc[name](...args));
+  const s = callc("samples").find((x) => x.name === "network");
+  const l = callc("load", s.schema, s.relationships);
+  assert.deepEqual([l.schema, l.relationships], [[], []]);
+  const as = callc("assertions", s.assertions);
+  assert.ok(as.length >= 5 && as.every((a) => a.pass), JSON.stringify(as.filter((a) => !a.pass)));
+  assert.deepEqual(callc("setContext", s.context), {});
+  assert.equal(callc("check", s.resource, s.permission, s.subject).result, "allowed");
+  assert.deepEqual(callc("setContext", ""), {});
+  const open = callc("check", s.resource, s.permission, s.subject);
+  assert.deepEqual([open.result, open.allowed, open.missing], ["conditional", false, ["user_ip"]]);
+  assert.ok(callc("setContext", "[1]").error);
+  // The first engine still answers for itself.
+  assert.ok(JSON.parse(first.samples()).length === 6);
+  globalThis.tupl = first;
 });

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net/http/httptest"
 	"strings"
@@ -115,10 +116,21 @@ func TestReadRecords(t *testing.T) {
 	if len(got) != 11 || got[8] != "document:d#view@user:fay allow" {
 		t.Fatalf("records: %q", got)
 	}
+	// A context after the decision, or in the JSON form.
+	for _, in := range []string{`document:d#view@user:a allow {"user_ip": "10.0.0.1", "n": 3}`,
+		`{"resource": "document:d", "permission": "view", "subject": "user:a", "allowed": true, "context": {"user_ip": "10.0.0.1", "n": 3}}`} {
+		for r, err := range ReadRecords(strings.NewReader(in)) {
+			if err != nil || !r.Allowed || r.Check.Context["user_ip"] != "10.0.0.1" || fmt.Sprint(r.Check.Context["n"]) != "3" {
+				t.Errorf("%s: %+v, %v", in, r, err)
+			}
+		}
+	}
 	for _, c := range []struct{ in, err string }{
 		{"\n// a comment\ndocument:d#view@user:a maybe\n", "line 3: the decision is \"maybe\""},
-		{"document:d#view@user:a\n", "line 1: want resource#permission@subject and allow or deny, got 1 fields"},
-		{"document:d#view@user:a allow extra\n", "line 1: want resource#permission@subject and allow or deny, got 3 fields"},
+		{"document:d#view@user:a\n", "line 1: want resource#permission@subject and allow or deny"},
+		{"document:d#view@user:a allow extra\n", "line 1: after the decision, want a context: a JSON object"},
+		{"document:d#view@user:a allow [1]\n", "line 1: after the decision, want a context: a JSON object"},
+		{"document:d#view@user:a allow {\"a\": 1} {}\n", "line 1: after the decision, want a context: a JSON object"},
 		{"document:d#view allow\n", "line 1: "},
 		{"document:d#view@user:* allow\n", "line 1: document:d#view@user:*: the subject is a wildcard"},
 		{`{"resource": "document:d", "permission": "view", "subject": "user:a"}` + "\n", `line 1: no "allowed"`},
@@ -862,6 +874,38 @@ func TestNow(t *testing.T) {
 		}
 		if r.Differ != c.differ {
 			t.Errorf("replay at %v: %d differ, want %d", c.now, r.Differ, c.differ)
+		}
+	}
+}
+
+// A record's context goes to the check, and an answer a caveat leaves open
+// counts as a denial, with what it lacked as its cause.
+func TestReplayCaveats(t *testing.T) {
+	const schema = `caveat on_net(user_ip ipaddress, cidr string) { user_ip.in_cidr(cidr) }
+definition user {}
+definition document {
+	relation viewer: user | user with on_net
+	permission view = viewer
+}`
+	src, err := Snapshot(context.Background(), "caveats", schema, rels(t, []string{
+		`document:d#viewer@user:ann[on_net:{"cidr":"10.0.0.0/8"}]`, "document:d#viewer@user:bob"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := `document:d#view@user:ann allow {"user_ip": "10.0.0.1"}
+document:d#view@user:ann deny {"user_ip": "192.168.0.1"}
+document:d#view@user:ann allow
+document:d#view@user:bob allow
+`
+	rep, err := Replay(context.Background(), src, ReadRecords(strings.NewReader(records)), ReplayOptions{Name: "r.txt", Now: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := text(t, rep)
+	for _, want := range []string{"replayed 4 records of r.txt against caveats: 3 agree, 1 differ, 0 errors",
+		"tupl denies, the records allow: 1", "document view  conditional (missing: user_ip)", "e.g. line 3: user:ann document:d"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("report lacks %q:\n%s", want, got)
 		}
 	}
 }

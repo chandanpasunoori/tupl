@@ -10,7 +10,7 @@ import (
 
 // Every sample loads cleanly, and every one of its assertions passes.
 func TestSamples(t *testing.T) {
-	if len(Samples()) != 5 {
+	if len(Samples()) != 6 {
 		t.Fatalf("%d samples", len(Samples()))
 	}
 	for _, s := range Samples() {
@@ -18,6 +18,9 @@ func TestSamples(t *testing.T) {
 			var p Session
 			if msg := p.SetNow(s.Now); msg != "" {
 				t.Fatal(msg)
+			}
+			if s.Name == "network" && !celLinked {
+				t.Skip("built without CEL: TestNeedsCEL loads this sample")
 			}
 			l := p.Load(s.Schema, s.Relationships)
 			if len(l.Schema) > 0 || len(l.Relationships) > 0 || l.Count == 0 {
@@ -31,6 +34,9 @@ func TestSamples(t *testing.T) {
 				if !a.Pass || a.Error != "" {
 					t.Errorf("line %d %s: got %v (%s)", a.Line, a.Text, a.Got, a.Error)
 				}
+			}
+			if msg := p.SetContext(s.Context); msg != "" {
+				t.Fatal(msg)
 			}
 			if c := p.Check(s.Resource, s.Permission, s.Subject); c.Error != "" || c.Explanation == nil {
 				t.Errorf("the sample's check: %+v", c)
@@ -167,7 +173,7 @@ func TestAssertions(t *testing.T) {
 	if len(as) != 3 {
 		t.Fatalf("%+v", as)
 	}
-	if as[0].Pass || as[0].Got || !as[0].Want || as[0].Line != 1 {
+	if as[0].Pass || as[0].Got != "denied" || as[0].Want != "allowed" || as[0].Line != 1 {
 		t.Errorf("a failing assertion: %+v", as[0])
 	}
 	if as[1].Error == "" || as[1].Line != 3 {

@@ -194,10 +194,16 @@ func TestHandler(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(page, "<title>Playground") || !strings.Contains(page, `src="wasm_exec.js"`) || strings.Contains(page, `href="docs/`) {
 		t.Fatalf("the page: %d\n%s", w.Code, page)
 	}
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tupl.wasm", nil))
-	if w.Code != 200 || !bytes.HasPrefix(w.Body.Bytes(), []byte("\x00asm")) {
-		t.Fatalf("the engine: %d, %d bytes", w.Code, w.Body.Len())
+	// Both engines: the first, and the one with CEL a caveat loads.
+	for _, name := range Engines {
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+name, nil))
+		if w.Code != 200 || !bytes.HasPrefix(w.Body.Bytes(), []byte("\x00asm")) || w.Header().Get("Content-Type") != "application/wasm" {
+			t.Fatalf("%s: %d, %d bytes", name, w.Code, w.Body.Len())
+		}
+	}
+	if len(Engines) != 2 {
+		t.Fatalf("engines %v", Engines)
 	}
 	// wasm_exec.js says its license is in Go's LICENSE file, which comes
 	// with it.

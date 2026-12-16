@@ -122,7 +122,8 @@ tupl: site ; go build -tags playground -o bin/tupl ./cmd/tupl
 # the engine's JavaScript API under Node, and the pages in the installed
 # Chrome, from a static server and from bin/tupl: headless, with a
 # throwaway profile, failing on any request to anywhere but the local server.
-site-check: tupl ; go test -count=1 ./site/... && go test -count=1 -tags playground ./internal/playground ./server ./cmd/tupl && \
+site-check: tupl ; go test -count=1 ./site/... && go test -count=1 -tags nocel ./site/engine/playground && \
+	go test -count=1 -tags playground ./internal/playground ./server ./cmd/tupl && \
 	TUPL_BIN=$(CURDIR)/bin/tupl node --test site/test/engine.test.mjs site/test/e2e.test.mjs
 
 # Benchmarks at the target size on every datastore (scripts/bench), with

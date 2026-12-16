@@ -13,6 +13,9 @@ const (
 	CauseUnknownSubject  = "unknown_subject"
 	CauseUnknownResource = "unknown_resource"
 	CauseNoGrant         = "no_grant"
+	// CauseConditional is a caveat the request's context leaves undecided:
+	// the cause reads "conditional (missing: a, b)".
+	CauseConditional = "conditional"
 )
 
 // Cause explains a request, and says in one line why it was decided, in a
@@ -29,9 +32,14 @@ const (
 //     this one, but not this one;
 //   - no_grant: no path reaches the subject.
 func (e *Evaluator) Cause(ctx context.Context, req Request) (Result, string, *Explanation, error) {
-	res, exp, err := e.Explain(ctx, req)
+	d, exp, err := e.ExplainDecision(ctx, req)
 	if err != nil {
 		return Denied, "", nil, err
+	}
+	res := d.Result
+	if res == Conditional {
+		// Not allowed, and not for want of a grant: for want of context.
+		return res, CauseConditional + " (missing: " + strings.Join(d.Missing, ", ") + ")", exp, nil
 	}
 	if res == Allowed {
 		path := proof(exp)

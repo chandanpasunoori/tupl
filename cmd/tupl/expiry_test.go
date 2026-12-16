@@ -62,6 +62,29 @@ func TestExpirationRoundTrip(t *testing.T) {
 			t.Fatalf("%v: %d %q %s; want %q", cmd, code, out, errOut, rels)
 		}
 	}
+	// check and lookups take a context; a caveat it leaves open is
+	// conditional, which exits like a denial.
+	in, out := `{"user_ip": "10.0.0.1"}`, `{"user_ip": "192.168.0.1"}`
+	for _, x := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"check", "document:d", "viewer", "user:cy", "--context", in}, 0, "allowed"},
+		{[]string{"check", "document:d", "viewer", "user:cy", "--context", out}, 1, "denied"},
+		{[]string{"check", "document:d", "viewer", "user:cy"}, 1, "conditional, missing user_ip"},
+		{[]string{"check", "document:d", "viewer", "user:cy", "--explain"}, 1, "? document:d#viewer@user:cy"},
+		{[]string{"lookup", "resources", "document", "viewer", "user:cy", "--context", in}, 0, "d\n"},
+		{[]string{"lookup", "subjects", "document:d", "viewer", "user", "--context", out}, 0, "ann\nbob\n"},
+	} {
+		code, got, errOut := runTupl(append(x.args, "--server", a)...)
+		if code != x.code || !strings.Contains(got, x.want) {
+			t.Errorf("%v: exit %d %q %s; want %d and %q", x.args, code, got, errOut, x.code, x.want)
+		}
+	}
+	if code, _, errOut := runTupl("check", "document:d", "viewer", "user:cy", "--context", "[1]", "--server", a); code == 0 || !strings.Contains(errOut, "--context must be a JSON object") {
+		t.Errorf("a context that isn't an object: exit %d, %s", code, errOut)
+	}
 	file := filepath.Join(t.TempDir(), "export.txt")
 	if err := os.WriteFile(file, []byte(rels), 0o644); err != nil {
 		t.Fatal(err)

@@ -3,13 +3,17 @@
 // this page.
 import { $, clear, h } from "./dom.js";
 import { Editor, type Completer, type Completion, type Mark } from "./editor.js";
-import { loadEngine, type Assertion, type Engine, type Loaded, type Problem, type Type } from "./engine.js";
+import { loadEngine, type Assertion, type Engine, type Loaded, type Problem, type Sample, type Type } from "./engine.js";
 import * as hl from "./highlight.js";
 import { decode, encode, isShared, type State } from "./share.js";
 import { tabs } from "./site.js";
 import { tree } from "./tree.js";
 
 const importCap = 2 << 20; // bytes of YAML
+// The engine a page loads first leaves CEL out; this one has it, at three
+// times the size, and loads only when a schema's caveat needs it.
+const celEngine = "tupl-cel.wasm";
+const fromSample = (s: Sample): State => ({ ...s, now: s.now ?? "", context: s.context ?? "" });
 const say = (text: string, cls = "") => clear($("[data-status]"), cls ? h("span", { class: cls }, text) : text);
 
 async function main(): Promise<void> {
@@ -41,6 +45,11 @@ class Playground {
   // The moment checks judge expirations at, shared with a link; empty for
   // the time of each check.
   private nowInput = $<HTMLInputElement>("[data-now]");
+  // Caveats' parameters for checks and lookups, shared with a link.
+  private contextInput = $<HTMLInputElement>("[data-context]");
+  // The engine with CEL: not asked for, loading, in use, or failed to start
+  // (then a caveat's schema shows the problem it has without it).
+  private cel: "none" | "loading" | "ready" | "failed" = "none";
 
   constructor(private z: Engine) {
     const changed = () => this.changed();
@@ -48,6 +57,25 @@ class Playground {
     this.rels = new Editor($('[data-editor="relationships"]'), hl.relationships, changed, this.completer(false));
     this.asserts = new Editor($('[data-editor="assertions"]'), hl.assertions, changed, this.completer(true));
     this.nowInput.addEventListener("input", changed);
+    this.contextInput.addEventListener("input", changed);
+  }
+
+  // withCEL swaps in the engine with CEL, once, and runs everything again
+  // on it: the editors hold the state, and each run loads it afresh.
+  private withCEL(): void {
+    this.cel = "loading";
+    loadEngine(celEngine).then(
+      (z) => {
+        this.z = z;
+        this.cel = "ready";
+        this.run();
+      },
+      (e: Error) => {
+        this.cel = "failed";
+        this.run();
+        say(`The schema has a caveat, and the engine with CEL didn’t start: ${e.message}`, "bad");
+      },
+    );
   }
 
   start(): void {
@@ -57,7 +85,7 @@ class Playground {
     select.addEventListener("change", () => {
       const s = samples.find((x) => x.name === select.value);
       if (!s) return;
-      this.set({ ...s, now: s.now ?? "" });
+      this.set(fromSample(s));
       this.forgetHash();
     });
 
@@ -82,7 +110,7 @@ class Playground {
       if (location.hash !== this.ownHash && isShared(location.hash)) void this.open(location.hash);
     });
     if (isShared(location.hash)) void this.open(location.hash);
-    else this.set({ ...samples[0], now: samples[0].now ?? "" });
+    else this.set(fromSample(samples[0]));
   }
 
   private async open(hash: string): Promise<void> {
@@ -91,8 +119,7 @@ class Playground {
       this.ownHash = hash;
       $<HTMLSelectElement>("[data-sample]").value = "";
     } catch (e) {
-      const s = this.z.samples()[0];
-      this.set({ ...s, now: s.now ?? "" });
+      this.set(fromSample(this.z.samples()[0]));
       this.note(`This link’s playground didn’t open: ${(e as Error).message}. The first sample is loaded instead.`);
     }
   }
@@ -102,6 +129,7 @@ class Playground {
     this.rels.value = s.relationships;
     this.asserts.value = s.assertions;
     this.nowInput.value = s.now;
+    this.contextInput.value = s.context;
     const f = this.checkForm.elements;
     (f.namedItem("resource") as HTMLInputElement).value = s.resource;
     (f.namedItem("permission") as HTMLInputElement).value = s.permission;
@@ -128,6 +156,7 @@ class Playground {
       permission: (f.namedItem("permission") as HTMLInputElement).value,
       subject: (f.namedItem("subject") as HTMLInputElement).value,
       now: this.nowInput.value.trim(),
+      context: this.contextInput.value.trim(),
     };
   }
 
@@ -148,7 +177,16 @@ class Playground {
     this.nowInput.setCustomValidity(nowError);
     this.nowInput.setAttribute("aria-invalid", nowError ? "true" : "false");
     this.nowInput.title = nowError || "Checks judge expirations at this RFC 3339 time. Empty: the time of each check.";
+    const contextError = this.z.setContext(this.contextInput.value).error ?? "";
+    this.contextInput.setCustomValidity(contextError);
+    this.contextInput.setAttribute("aria-invalid", contextError ? "true" : "false");
+    this.contextInput.title = contextError || "Caveats’ parameters, as a JSON object. Empty: none.";
     const l = (this.loaded = this.z.load(this.schema.value, this.rels.value));
+    if (l.schema.some((p) => p.code === "needs-cel") && this.cel !== "failed") {
+      if (this.cel === "none") this.withCEL();
+      say("The schema has a caveat: loading the engine with CEL…");
+      return;
+    }
     const kind = (p: Problem): Mark["kind"] => (p.warning ? "warning" : "error");
     this.schema.setMarks(l.schema.map((p) => ({ line: p.line, kind: kind(p), msg: p.msg })));
     this.problems("schema", l.schema.map((p) => ({ ...p, kind: kind(p) })), this.schema);
@@ -168,6 +206,7 @@ class Playground {
     this.meta("assertions", as.length ? `${passed} of ${as.length} pass` : "none yet", failing.length ? "bad" : as.length ? "good" : "");
 
     if (nowError) say(`${nowError}; checks judge expirations at the time of each check meanwhile.`, "bad");
+    else if (contextError) say(`${contextError}; checks and lookups go without one meanwhile.`, "bad");
     else if (errors) say(`The schema has ${errors === 1 ? "an error" : `${errors} errors`}: checks wait for a schema that loads.`, "bad");
     else if (failing.length) say(`${failing.length} of ${as.length} assertions fail.`, "bad");
     else if (refused) say(`${refused} ${refused === 1 ? "relationship was" : "relationships were"} refused.`, "bad");
@@ -234,11 +273,15 @@ class Playground {
         this.lastVerdict = "";
         return;
       }
-      const now = `${c.allowed}|${res}|${perm}|${sub}`;
-      verdict.className = `verdict ${c.allowed ? "yes" : "no"}`;
-      clear(verdict, h("span", { class: "stamp-word" }, c.allowed ? "Allowed" : "Denied"),
-        h("span", { class: "detail" }, `${sub.trim()} ${c.allowed ? "has" : "doesn’t have"} ${perm.trim()} on ${res.trim()}`));
-      if (now !== this.lastVerdict && this.lastVerdict.split("|")[0] !== String(c.allowed)) {
+      const now = `${c.result}|${res}|${perm}|${sub}`;
+      const [s, p, r] = [sub.trim(), perm.trim(), res.trim()];
+      const [cls, word, detail] = c.result === "allowed" ? ["yes", "Allowed", `${s} has ${p} on ${r}`]
+        : c.result === "conditional"
+          ? ["maybe", "Conditional", `${s} has ${p} on ${r} only if a caveat holds${c.missing?.length ? `; the context lacks ${c.missing.join(", ")}` : ""}`]
+          : ["no", "Denied", `${s} doesn’t have ${p} on ${r}`];
+      verdict.className = `verdict ${cls}`;
+      clear(verdict, h("span", { class: "stamp-word" }, word), h("span", { class: "detail" }, detail));
+      if (now !== this.lastVerdict && this.lastVerdict.split("|")[0] !== c.result) {
         void verdict.offsetWidth;
         verdict.classList.add("press");
       }
@@ -258,7 +301,7 @@ class Playground {
   }
 
   // completer suggests the next part of a relationship: a type, an id, a
-  // relation. Assertion lines start with allowed or denied.
+  // relation. Assertion lines start with allowed, denied or conditional.
   private completer(assertion: boolean): Completer {
     return (line, col) => {
       let start = line.length - line.trimStart().length;
@@ -266,7 +309,7 @@ class Playground {
       if (assertion) {
         const m = /^(\s*)(\S*)(\s+)?/.exec(before)!;
         if (!m[3]) {
-          const items: Completion[] = ["allowed ", "denied "].map((w) => ({ label: w.trim(), insert: w }));
+          const items: Completion[] = ["allowed ", "denied ", "conditional "].map((w) => ({ label: w.trim(), insert: w }));
           return { from: m[1].length, items: items.filter((i) => i.insert.startsWith(m[2])) };
         }
         start = m[0].length;
@@ -380,9 +423,9 @@ class Playground {
         say(`That file didn’t import: ${got.error}`, "bad");
         return;
       }
-      const first = /^(?:allowed|denied)\s+([^#\s]+)#([^@\s]+)@(\S+)/m.exec(got.assertions);
+      const first = /^(?:allowed|denied|conditional)\s+([^#\s]+)#([^@\s]+)@(\S+)/m.exec(got.assertions);
       const cur = this.state();
-      this.set({ ...got, resource: first?.[1] ?? cur.resource, permission: first?.[2] ?? cur.permission, subject: first?.[3] ?? cur.subject });
+      this.set({ ...got, resource: first?.[1] ?? cur.resource, permission: first?.[2] ?? cur.permission, subject: first?.[3] ?? cur.subject, context: cur.context });
       $<HTMLSelectElement>("[data-sample]").value = "";
       this.forgetHash();
     });
@@ -430,7 +473,7 @@ class Playground {
 
 function assertionMessage(a: Assertion): string {
   if (a.error) return a.error;
-  return a.pass ? `${a.want ? "allowed" : "denied"}, as expected` : `expected ${a.want ? "allowed" : "denied"}, got ${a.got ? "allowed" : "denied"}`;
+  return a.pass ? `${a.want}, as expected` : `expected ${a.want}, got ${a.got}`;
 }
 
 function found(ul: HTMLElement, f: { items: string[]; error?: string }, show: (s: string) => string): void {

@@ -243,3 +243,20 @@ func TestFirstFailure(t *testing.T) {
 
 // same reports whether a and b are the one error, not merely equal ones.
 func same(a, b error) bool { return a == b } //nolint:errorlint // identity is the point
+
+// An explanation marks what rests on an undecided caveat as conditional,
+// "?" in text, apart from what is denied.
+func TestExplainConditional(t *testing.T) {
+	e := newEnv(t, caveatSchema, `doc:d#viewer@user:bob[on_net:{"cidr":"10.0.0.0/8"}]`)
+	res, exp, err := New(e.schema, e.ds.At(e.head()), Options{}).Explain(context.Background(),
+		Request{Resource: tuple.Object{Type: "doc", ID: "d"}, Permission: "either", Subject: tuple.Subject{Type: "user", ID: "bob"}})
+	if err != nil || res != Conditional || exp == nil || exp.Allowed || !exp.Conditional {
+		t.Fatalf("%v, %+v, %v", res, exp, err)
+	}
+	text := exp.String()
+	for _, want := range []string{"? doc:d#either", "? doc:d#viewer (", "? doc:d#viewer@user:bob", "✗ doc:d#editor"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("explanation lacks %q:\n%s", want, text)
+		}
+	}
+}
