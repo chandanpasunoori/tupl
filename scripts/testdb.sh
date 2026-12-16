@@ -13,7 +13,10 @@ redis_dir=$base/tupl-redis
 redis_port=6389
 
 mongo_up() { mongosh --quiet --port "$mongo_port" --eval 'db.runCommand({ping: 1})' >/dev/null 2>&1; }
-redis_up() { redis-cli -p "$redis_port" ping >/dev/null 2>&1; }
+# Listening means it replies at all: redis-cli exits 0 on an error reply,
+# such as LOADING while the server reads its data back in. Up means PONG.
+redis_listening() { redis-cli -p "$redis_port" ping >/dev/null 2>&1; }
+redis_up() { [ "$(redis-cli -p "$redis_port" ping 2>/dev/null)" = PONG ]; }
 
 case ${1:-} in
 mongo-start)
@@ -55,20 +58,23 @@ mongo-uri)
   ;;
 redis-start)
   mkdir -p "$redis_dir"
-  if ! redis_up; then
+  if ! redis_listening; then
+    # A scratch server starts empty: otherwise it reads back every earlier
+    # run's data, which only grows, and answers LOADING until it has.
+    rm -rf "$redis_dir/appendonlydir" "$redis_dir/dump.rdb"
     redis-server --port "$redis_port" --bind 127.0.0.1 --dir "$redis_dir" \
       --appendonly yes --appendfsync always --daemonize no \
       --pidfile "$redis_dir/redis.pid" --logfile "$redis_dir/redis.log" &
-    for _ in $(seq 100); do
-      redis_up && exit 0
-      sleep 0.1
-    done
-    echo "redis-server didn't start; see $redis_dir/redis.log" >&2
-    exit 1
   fi
+  for _ in $(seq 300); do
+    redis_up && exit 0
+    sleep 0.1
+  done
+  echo "redis-server didn't answer PONG; see $redis_dir/redis.log" >&2
+  exit 1
   ;;
 redis-stop)
-  if redis_up; then
+  if redis_listening; then
     redis-cli -p "$redis_port" shutdown nosave >/dev/null
   fi
   ;;
