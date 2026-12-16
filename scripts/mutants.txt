@@ -616,6 +616,9 @@ walk cache key leaves out the subject @@ eval/lookup.go @@ ./eval @@ 	k := walkK
 walk cache key leaves out the type @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission} @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, perm: permission}
 walk cache key leaves out the permission @@ eval/lookup.go @@ ./eval @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ, perm: permission} @@ 	k := walkKey{rev: e.reader.Revision(), sub: sub, typ: typ}
 walk cache never refreshes an entry @@ eval/walkcache.go @@ ./eval @@ 	c.hits++<NL><TAB>c.order.MoveToFront(el) @@ 	c.hits++
+walk cache evicts at most one entry per put @@ eval/walkcache.go @@ ./eval @@ for c.used+size > c.budget { @@ if c.used+size > c.budget {
+walk cache stores a key twice @@ eval/walkcache.go @@ ./eval @@ c.order.MoveToFront(el)<NL><TAB><TAB>return<NL><TAB>} @@ c.order.MoveToFront(el)<NL><TAB>}
+walk cache counts only id bytes @@ eval/walkcache.go @@ ./eval @@ size += int64(16 + len(id)) @@ size += int64(len(id))
 lookup page repeats the cursor's id @@ eval/lookup.go @@ ./eval @@ 		from++ @@ 		from += 0
 server never uses its walk cache @@ server/server.go @@ ./server @@ 		opts = append(opts, tupl.WithWalkCache(walks)) @@ 		_ = walks
 serve ignores TUPL_WALK_CACHE_BYTES @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ 			cfg.WalkCacheBytes, err = strconv.ParseInt(v, 10, 64) @@ 			_, err = strconv.ParseInt(v, 10, 64)

@@ -169,3 +169,58 @@ func TestWalkCacheEviction(t *testing.T) {
 		t.Fatalf("an entry over the budget was kept: %+v", c.Stats())
 	}
 }
+
+// TestWalkCacheAccounting checks the cache's byte count: one put that needs
+// several evictions still ends within the budget, a key put twice counts
+// once, and each id counts at least its bytes and a string header.
+func TestWalkCacheAccounting(t *testing.T) {
+	key := func(id string) walkKey {
+		return walkKey{rev: 1, sub: tuple.Subject{Type: "user", ID: id}, typ: "doc", perm: "view"}
+	}
+	sizeOf := func(k walkKey, ids []string) int64 {
+		probe := NewWalkCache(1 << 30)
+		probe.put(k, ids)
+		return probe.Stats().Bytes
+	}
+	small := []string{"a"}
+	s := sizeOf(key("u1"), small)
+
+	// A big entry, between one and two small ones, needs two evicted.
+	var big []string
+	for sizeOf(key("u4"), big) <= s {
+		big = append(big, "b")
+	}
+	if b := sizeOf(key("u4"), big); b > 2*s {
+		t.Fatalf("the big entry is %d bytes, over two small ones (%d)", b, 2*s)
+	}
+	c := NewWalkCache(3 * s)
+	for _, id := range []string{"u1", "u2", "u3"} {
+		c.put(key(id), small)
+	}
+	c.put(key("u4"), big)
+	if st := c.Stats(); st.Bytes > 3*s || st.Entries != 2 || st.Evictions != 2 {
+		t.Fatalf("after a put that needs two evictions: %+v, want at most %d bytes, 2 entries and 2 evictions", st, 3*s)
+	}
+	if _, ok := c.get(key("u4")); !ok {
+		t.Fatal("the big entry wasn't kept")
+	}
+
+	// Two lookups that miss at once both put the same walk.
+	c = NewWalkCache(1 << 20)
+	c.put(key("u1"), small)
+	c.put(key("u1"), small)
+	if st := c.Stats(); st.Entries != 1 || st.Bytes != s {
+		t.Fatalf("a key put twice: %+v, want 1 entry of %d bytes", st, s)
+	}
+
+	// A floor on honest accounting, not the exact formula: every id costs
+	// its bytes and a string header.
+	const n, l = 100, 22
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%0*d", l, i)
+	}
+	if got := sizeOf(key("u5"), ids); got < n*(l+16) {
+		t.Fatalf("%d ids of %d bytes count %d bytes, under %d", n, l, got, n*(l+16))
+	}
+}
