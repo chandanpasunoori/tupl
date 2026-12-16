@@ -55,6 +55,8 @@ pub fn helper() -> PathBuf {
 /// A running test server. stop() checks it stopped cleanly.
 pub struct Server {
     pub url: String,
+    /// The admin listener, which serves /metrics.
+    pub admin: String,
     pub keys: std::collections::HashMap<String, String>,
     child: Option<Child>,
 }
@@ -82,6 +84,7 @@ pub fn start(flags: &[(String, i64)]) -> Server {
     keys.insert("none".into(), String::new());
     Server {
         url: v["url"].as_str().unwrap().into(),
+        admin: v["admin"].as_str().unwrap().into(),
         keys,
         child: Some(child),
     }

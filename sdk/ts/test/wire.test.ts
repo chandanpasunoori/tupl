@@ -90,6 +90,7 @@ test("inputs are checked before anything is sent", async (t) => {
     "a missing resource id": () => c.grant({ resource: { type: "document" }, relation: "owner", subject: { type: "user", id: "a" } } as never),
     "an unknown field in a check": () => c.check({ ...check, explain: true } as never),
     "an unknown field in a check's subject": () => c.check({ ...check, subject: { type: "user", id: "a", rel: "x" } } as never),
+    "another system's decision that isn't a boolean": () => c.checkAll([{ ...check, legacyAllowed: "false" } as never]),
     "an unknown consistency mode reads at latest": () => c.using({ mode: "Exact", token: "t" } as never),
     "a consistency without its token": () => c.using({ mode: "atLeast" } as never),
     "a token on latest": () => c.using({ mode: "latest", token: "t" } as never),

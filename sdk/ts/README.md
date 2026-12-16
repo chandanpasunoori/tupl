@@ -52,6 +52,16 @@ tupl doesn't answer CORS, so a page can call it only on the page's own origin. R
 
 The write operations live on `op` because `delete` and `require` can't be function names: `require` would also shadow Node's own in the CommonJS build.
 
+## Comparing with another system
+
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+
+```ts
+const ok = await z.check(user("alice").can("edit").on("document", "readme").comparedWith(legacyAllowed));
+```
+
+`checkAll` takes it on each check, and a plain request object as `legacyAllowed`. A check without it sends none.
+
 ## Behaviour
 
 These rules are the same in every tupl SDK.

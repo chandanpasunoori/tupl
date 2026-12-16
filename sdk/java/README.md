@@ -44,6 +44,16 @@ try (Client z = Client.create("http://localhost:8080", System.getenv("TUPL_KEY")
 
 Values are records. Nulls, which a type can't rule out, are `invalid_argument` before anything is sent.
 
+## Comparing with another system
+
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+
+```java
+boolean ok = z.check(user("alice").can("edit").on("document", "readme").comparedWith(legacyAllowed));
+```
+
+`checkAll` takes it on each check. It is the request's `legacyAllowed` component, a `Boolean`; null, the default, sends none.
+
 ## Keys and the JDK's own logging
 
 The key never appears in `toString()` of a client, a builder or an exception, nor in an error's message or stack trace; the client holds it only in a lambda.

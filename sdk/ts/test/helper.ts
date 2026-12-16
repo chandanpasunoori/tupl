@@ -25,6 +25,8 @@ export const quickstartOutput = "alice can edit readme: true\nbob can edit readm
 
 export interface Server {
   url: string;
+  // The admin listener, which serves /metrics.
+  admin: string;
   keys: Record<string, string>;
 }
 

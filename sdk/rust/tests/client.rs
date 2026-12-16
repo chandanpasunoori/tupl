@@ -96,6 +96,54 @@ fn deny_unless_explicit() {
     }
 }
 
+/// Another system's decision is sent only when it was given: false is a
+/// decision too, so an unset one must not go out as false.
+#[test]
+fn legacy_decision_is_sent_only_when_set() {
+    let f = fake(|_, req| {
+        let yes = json!({"result": "RESULT_HAS_PERMISSION"});
+        json(
+            200,
+            match req.body["items"].as_array() {
+                Some(items) => json!({"results": vec![yes; items.len()]}),
+                None => yes,
+            },
+        )
+    });
+    for (kind, z) in both(&f.url, &opts()) {
+        let before = f.count();
+        assert!(z.check(&alice_edits().compared_with(true)).unwrap());
+        assert!(z.check(&alice_edits().compared_with(false)).unwrap());
+        assert!(z.check(&alice_edits()).unwrap());
+        let all = [
+            alice_edits().compared_with(true),
+            alice_edits().compared_with(false),
+            alice_edits(),
+        ];
+        assert_eq!(z.check_all(&all).unwrap(), vec![true, true, true]);
+        let legacy = |b: &Value| b.get("legacyAllowed").cloned().unwrap_or(json!("unset"));
+        let sent: Vec<Value> = (before..f.count())
+            .map(|i| {
+                let b = f.request(i).body;
+                match b["items"].as_array() {
+                    Some(items) => Value::Array(items.iter().map(legacy).collect()),
+                    None => legacy(&b),
+                }
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            vec![
+                json!(true),
+                json!(false),
+                json!("unset"),
+                json!([true, false, "unset"])
+            ],
+            "{kind}"
+        );
+    }
+}
+
 /// The key appears in no printed form of a client or an error.
 #[test]
 fn key_never_printed() {

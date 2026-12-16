@@ -46,6 +46,16 @@ with Client("http://localhost:8080", key=os.environ["TUPL_KEY"]) as z:
 
 `as_` and `obj` (for an object subject, `obj("team", "eng").rel("member")`) have the underscore and short name because `as` is a keyword and `object` is a builtin. Values are frozen dataclasses. Wherever one is taken, a dict with exactly its fields works too: `{"resource_type": "document", "relation": "owner"}` for a `Filter`.
 
+## Comparing with another system
+
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+
+```python
+ok = z.check(user("alice").can("edit").on("document", "readme").compared_with(legacy_allowed))
+```
+
+`check_all` takes it on each check, and a dict as `legacy_allowed`. A check without it (`legacy_allowed=None`) sends none.
+
 ## Behaviour
 
 These rules are the same in every tupl SDK.

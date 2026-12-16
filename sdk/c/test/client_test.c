@@ -30,7 +30,7 @@ static const char *current;
 
 static const tupl_options fast = {0, 0, 1};
 
-static const tupl_check_request ALICE_EDITS = {{"document", "readme"}, "edit", {"user", "alice", NULL}};
+static const tupl_check_request ALICE_EDITS = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE};
 static const tupl_relationship BOB_EDITS = {{"document", "readme"}, "editor", {"user", "bob", NULL}};
 
 static tupl_client *client(fakeserver *s, const char *key) {
@@ -418,6 +418,58 @@ static void test_check_all(void) {
     CHECK(tupl_check_all(z, NULL, reqs, 2, allowed, &err) == TUPL_INTERNAL, "1 answer for 2 checks: %s",
           tupl_code_name(err.code));
     CHECK(!allowed[0] && !allowed[1], "a short answer allowed something");
+    tupl_client_free(z);
+    fs_stop(s);
+}
+
+static void reply_allowed(const fs_request *req, fs_reply *r, void *arg) {
+    (void)arg;
+    size_t n = strlen(req->path);
+    r->body = n >= 9 && strcmp(req->path + n - 9, "BulkCheck") == 0
+                  ? "{\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"},{\"result\":\"RESULT_HAS_PERMISSION\"},"
+                    "{\"result\":\"RESULT_HAS_PERMISSION\"}]}"
+                  : "{\"result\":\"RESULT_HAS_PERMISSION\"}";
+}
+
+static const char *legacy_sent(const cJSON *o) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, "legacyAllowed");
+    return !v ? "unset" : cJSON_IsTrue(v) ? "true" : cJSON_IsFalse(v) ? "false" : "not a bool";
+}
+
+/* Another system's decision is sent only when it was given: false is a
+ * decision too, so an unset one must not go out as false. */
+static void test_legacy_decision(void) {
+    fakeserver *s = fs_start(reply_allowed, NULL);
+    tupl_client *z = client(s, NULL);
+    tupl_error err;
+    tupl_check_request yes = ALICE_EDITS, no = ALICE_EDITS;
+    yes.legacy = TUPL_LEGACY_ALLOWED;
+    no.legacy = TUPL_LEGACY_DENIED;
+    tupl_check_request reqs[3] = {yes, no, ALICE_EDITS};
+    const char *want[3] = {"true", "false", "unset"};
+    for (int i = 0; i < 3; i++) {
+        bool allowed = false;
+        CHECK(tupl_check(z, NULL, &reqs[i], &allowed, &err) == TUPL_OK && allowed, "check %d: %s", i, err.message);
+    }
+    bool allowed[3] = {false, false, false};
+    CHECK(tupl_check_all(z, NULL, reqs, 3, allowed, &err) == TUPL_OK && allowed[0] && allowed[1] && allowed[2], "check_all: %s",
+          err.message);
+    for (int i = 0; i < 4; i++) {
+        char *body = fs_body(s, i);
+        cJSON *b = body ? cJSON_Parse(body) : NULL;
+        const cJSON *items = cJSON_GetObjectItemCaseSensitive(b, "items");
+        if (i < 3) {
+            CHECK(strcmp(legacy_sent(b), want[i]) == 0, "check %d sent %s: %s", i, legacy_sent(b), body ? body : "(none)");
+        } else {
+            CHECK(cJSON_GetArraySize(items) == 3, "check_all sent %s", body ? body : "(none)");
+            for (int j = 0; j < 3 && j < cJSON_GetArraySize(items); j++) {
+                const char *got = legacy_sent(cJSON_GetArrayItem(items, j));
+                CHECK(strcmp(got, want[j]) == 0, "check_all item %d sent %s: %s", j, got, body);
+            }
+        }
+        cJSON_Delete(b);
+        free(body);
+    }
     tupl_client_free(z);
     fs_stop(s);
 }
@@ -960,7 +1012,8 @@ static void test_nulls_are_invalid(void) {
     tupl_error err;
     bool allowed;
     tupl_token tok;
-    tupl_check_request no_permission = {{"document", "readme"}, NULL, {"user", "alice", NULL}};
+    tupl_check_request no_permission = {{"document", "readme"}, NULL, {"user", "alice", NULL}, TUPL_LEGACY_NONE};
+    tupl_check_request bad_legacy = {{"document", "readme"}, "edit", {"user", "alice", NULL}, (tupl_legacy)7};
     tupl_relationship no_id = {{"document", NULL}, "editor", {"user", "bob", NULL}};
     tupl_write_op no_rels = {TUPL_TOUCH, NULL, 2, NULL};
     tupl_write_op no_filter = {TUPL_REQUIRE, NULL, 0, NULL};
@@ -969,6 +1022,8 @@ static void test_nulls_are_invalid(void) {
         tupl_check(NULL, NULL, &ALICE_EDITS, &allowed, &err),
         tupl_check(z, NULL, NULL, &allowed, &err),
         tupl_check(z, NULL, &no_permission, &allowed, &err),
+        tupl_check(z, NULL, &bad_legacy, &allowed, &err),
+        tupl_check_all(z, NULL, &bad_legacy, 1, &allowed, &err),
         tupl_check(z, NULL, &ALICE_EDITS, NULL, &err),
         tupl_check_all(z, NULL, NULL, 1, &allowed, &err),
         tupl_grant(z, NULL, &no_id, 1, &tok, &err),
@@ -1384,6 +1439,7 @@ int main(void) {
         T(test_deny_unless_explicit),
         T(test_nuls_in_replies_are_refused),
         T(test_check_all),
+        T(test_legacy_decision),
         T(test_http_errors),
         T(test_shared_denials),
         T(test_request_id),

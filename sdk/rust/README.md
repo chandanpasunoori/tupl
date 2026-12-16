@@ -43,6 +43,16 @@ z.write(&[delete(&[user("alice").as_("owner").on("document", "readme")]), ensure
 
 `as_` and `match_` have their underscores because `as` and `match` are keywords, and fields named for a type are `typ`. In blocking code, `tupl::blocking::Client` has the same methods without `.await`, with `Iterator`s in place of `Stream`s.
 
+## Comparing with another system
+
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+
+```rust
+let ok = z.check(&user("alice").can("edit").on("document", "readme").compared_with(legacy_allowed)).await?;
+```
+
+`check_all` takes it on each check. It is the request's `legacy_allowed` field; `None`, the default, sends none.
+
 ## The blocking client and async runtimes
 
 Use `tupl::blocking::Client` from a plain thread, or from async code through `tokio::task::spawn_blocking`, where a test builds, calls and drops one. On an async runtime's worker thread, in an async fn or inside `block_on`, reqwest's blocking client panics; use `tupl::Client` there.

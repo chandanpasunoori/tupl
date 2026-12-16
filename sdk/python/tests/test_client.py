@@ -346,6 +346,40 @@ def test_error_fields(make: Any) -> None:
     assert (info.value.code, info.value.reason) == ("invalid_argument", "invalid")
 
 
+def test_legacy_decision_is_sent_only_when_set(make: Any) -> None:
+    """Another system's decision is sent only when it was given: False is a
+    decision too, so an unset one must not go out as False."""
+
+    def answer(_n: int, path: str, body: dict[str, Any]) -> httpx.Response:
+        yes = {"result": "RESULT_HAS_PERMISSION"}
+        return reply({"results": [yes for _ in body["items"]]} if path.endswith("/BulkCheck") else yes)
+
+    fake = Fake(answer)
+    c = client(make, fake)
+    plain = {
+        "resource": {"type": "document", "id": "readme"},
+        "permission": "edit",
+        "subject": {"type": "user", "id": "alice"},
+    }
+    assert c.check(ALICE_EDITS.compared_with(True)) is True
+    assert c.check(ALICE_EDITS.compared_with(False)) is True
+    assert c.check(ALICE_EDITS) is True
+    assert c.check({**plain, "legacy_allowed": False}) is True
+    assert c.check(plain) is True
+    assert c.check_all([ALICE_EDITS.compared_with(True), ALICE_EDITS.compared_with(False), ALICE_EDITS]) == [True] * 3
+    assert c.check_all([{**plain, "legacy_allowed": True}, plain]) == [True, True]
+
+    def legacy(b: dict[str, Any]) -> Any:
+        return b.get("legacyAllowed", "unset")
+
+    sent = []
+    for r in fake.requests:
+        body = json.loads(r.content)
+        sent.append([legacy(x) for x in body["items"]] if r.url.path.endswith("/BulkCheck") else legacy(body))
+    assert sent == [True, False, "unset", False, "unset", [True, False, "unset"], [True, "unset"]]
+    assert ALICE_EDITS.legacy_allowed is None, "compared_with changed the check it was called on"
+
+
 def test_short_bulk_reply(make: Any) -> None:
     fake = Fake(lambda *_: reply({"results": [{"result": "RESULT_HAS_PERMISSION"}]}))
     with pytest.raises(TuplError) as info:
@@ -390,6 +424,7 @@ BAD_INPUTS: dict[str, Callable[[Any], Any]] = {
         }
     ),
     "a check that isn't one": lambda c: c.check("document:readme#view@user:alice"),
+    "another system's decision that isn't a bool": lambda c: c.check_all([ALICE_EDITS.compared_with("false")]),  # type: ignore[arg-type]
     "an unknown consistency mode reads at latest": lambda c: c.using(tupl.Consistency("Exact", "t")),
     "a consistency dict with an unknown field": lambda c: c.using({"mode": "exact", "tok": "t"}),
     "a consistency without its token": lambda c: c.using(tupl.Consistency("at_least")),

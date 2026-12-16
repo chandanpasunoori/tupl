@@ -29,13 +29,18 @@ Every step before 8 is safe to repeat, and none of them change what users can do
 
 Send the old system's decision with each check you already make. tupl answers as usual, and counts how the two compare in `tupl_compared_checks_total`. See [comparing with another system](server.md#comparing-with-another-system) for the outcomes, the decision log and the alert to set.
 
-Go:
+| SDK | The check, carrying the old system's decision |
+| :-- | :-- |
+| Go | `z.Check(ctx, tupl.User("alice").Can("view").On("document", "readme").ComparedWith(legacyAllowed))` |
+| TypeScript | `await z.check(user("alice").can("view").on("document", "readme").comparedWith(legacyAllowed))` |
+| Python | `z.check(user("alice").can("view").on("document", "readme").compared_with(legacy_allowed))` |
+| Rust | `z.check(&user("alice").can("view").on("document", "readme").compared_with(legacy_allowed)).await?` |
+| Java | `z.check(user("alice").can("view").on("document", "readme").comparedWith(legacyAllowed))` |
+| C | `req.legacy = legacy_allowed ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED;` before `tupl_check`; `TUPL_LEGACY_NONE`, zero, sends none |
+| C++ | `z.check(tupl::user("alice").can("view").on("document", "readme").compared_with(legacy_allowed))` |
+| Zig | `req.legacy_allowed = legacy_allowed;` before the check; `null`, the default, sends none |
 
-```go
-allowed, err := z.Check(ctx, tupl.User("alice").Can("view").On("document", "readme").ComparedWith(legacyAllowed))
-```
-
-Over HTTP, as JSON:
+Each SDK's README shows it in full. Over HTTP, as JSON:
 
 ```
 POST /tupl.v1.PermissionsService/Check

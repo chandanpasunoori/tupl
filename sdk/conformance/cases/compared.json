@@ -1,0 +1,123 @@
+{
+  "name": "checks compared with another system's decision",
+  "skip": {
+    "embedded": "the comparisons are counted in the server's metrics"
+  },
+  "schema": "definition user {}\n\ndefinition document {\n  relation viewer: user\n  permission view = viewer\n}\n",
+  "relationships": [
+    "document:readme#viewer@user:alice"
+  ],
+  "steps": [
+    {
+      "op": "compared",
+      "want": {}
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:alice",
+      "legacy_allowed": true,
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:bob",
+      "legacy_allowed": false,
+      "want": false
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:alice",
+      "legacy_allowed": false,
+      "want": true
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:bob",
+      "legacy_allowed": true,
+      "want": false
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "view",
+      "subject": "user:bob",
+      "want": false
+    },
+    {
+      "op": "compared",
+      "want": {
+        "agree": 2,
+        "tupl_allows": 1,
+        "tupl_denies": 1
+      }
+    },
+    {
+      "op": "check_all",
+      "checks": [
+        {
+          "resource": "document:readme",
+          "permission": "view",
+          "subject": "user:alice",
+          "legacy_allowed": true
+        },
+        {
+          "resource": "document:readme",
+          "permission": "view",
+          "subject": "user:alice"
+        },
+        {
+          "resource": "document:readme",
+          "permission": "view",
+          "subject": "user:bob",
+          "legacy_allowed": true
+        },
+        {
+          "resource": "document:readme",
+          "permission": "view",
+          "subject": "user:bob",
+          "legacy_allowed": false
+        }
+      ],
+      "want": [
+        true,
+        true,
+        false,
+        false
+      ]
+    },
+    {
+      "op": "compared",
+      "want": {
+        "agree": 4,
+        "tupl_allows": 1,
+        "tupl_denies": 2
+      }
+    },
+    {
+      "op": "check",
+      "resource": "document:readme",
+      "permission": "nope",
+      "subject": "user:alice",
+      "legacy_allowed": true,
+      "error": "invalid_argument",
+      "reason": "invalid"
+    },
+    {
+      "op": "compared",
+      "want": {
+        "agree": 4,
+        "tupl_allows": 1,
+        "tupl_denies": 2,
+        "error": 1
+      }
+    }
+  ]
+}

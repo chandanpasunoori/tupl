@@ -4,9 +4,11 @@ for the sync client and the async one. See sdk/conformance/README.md."""
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
+import httpx
 import pytest
 
 import tupl
@@ -48,7 +50,24 @@ def filter_of(f: dict[str, Any]) -> tupl.Filter:
 
 def check_of(x: dict[str, Any]) -> tupl.CheckRequest:
     res = parse_object(x["resource"])
-    return parse_subject(x["subject"]).can(x["permission"]).on(res.type, res.id)
+    c = parse_subject(x["subject"]).can(x["permission"]).on(res.type, res.id)
+    return c if x.get("legacy_allowed") is None else c.compared_with(x["legacy_allowed"])
+
+
+def compared(admin: str) -> dict[str, int]:
+    """The server's tupl_compared_checks_total summed by outcome over its
+    other labels, leaving out outcomes with no checks."""
+    r = httpx.get(f"{admin}/metrics")
+    r.raise_for_status()
+    out: dict[str, int] = {}
+    for line in r.text.splitlines():
+        if not line.startswith("tupl_compared_checks_total{"):
+            continue
+        m = re.search(r'outcome="([^"]*)".*\s(\S+)$', line)
+        if not m:
+            raise AssertionError(f"a metrics line without an outcome and a count: {line}")
+        out[m[1]] = out.get(m[1], 0) + int(float(m[2]))
+    return {k: n for k, n in out.items() if n}
 
 
 def call(z: Any, s: dict[str, Any], kw: dict[str, Any]) -> tuple[Any, str]:
@@ -120,7 +139,7 @@ def call(z: Any, s: dict[str, Any], kw: dict[str, Any]) -> tuple[Any, str]:
     raise AssertionError(f"unknown op {op}")
 
 
-def run_case(path: str, case: dict[str, Any], make: Any) -> None:
+def run_case(path: str, case: dict[str, Any], make: Any, admin_url: str) -> None:
     tokens: dict[str, str] = {}
     admin = make("admin", 0)
     if case.get("schema"):
@@ -143,7 +162,7 @@ def run_case(path: str, case: dict[str, Any], make: Any) -> None:
         z = make(s.get("key", "admin"), s.get("page_size", 0)).using(consistency(s.get("consistency", "")))
         kw = {"deadline": time.time() - 1} if s.get("expired_deadline") else {}
         try:
-            got, tok = call(z, s, kw)
+            got, tok = (compared(admin_url), "") if s["op"] == "compared" else call(z, s, kw)
         except TuplError as e:
             if not s.get("error"):
                 raise AssertionError(f"{where}: {e}") from e
@@ -165,4 +184,4 @@ def test_conformance(path: Any, start: Any, make: Any) -> None:
     if why := case.get("skip", {}).get("remote"):
         pytest.skip(why)
     server = start({**case.get("server", {}), **case.get("limits", {})})
-    run_case(path.name, case, lambda key, n: make(server.url, server.keys[key], page_size=n))
+    run_case(path.name, case, lambda key, n: make(server.url, server.keys[key], page_size=n), server.admin)

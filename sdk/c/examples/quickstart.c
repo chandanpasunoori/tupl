@@ -46,7 +46,7 @@ int main(void) {
     tupl_call fresh = {TUPL_AT_LEAST, tok.s, 0};
     const char *who[] = {"alice", "bob", "carol"};
     for (int i = 0; i < 3; i++) {
-        tupl_check_request req = {{"document", "readme"}, "edit", {"user", who[i], NULL}};
+        tupl_check_request req = {{"document", "readme"}, "edit", {"user", who[i], NULL}, TUPL_LEGACY_NONE};
         bool allowed;
         if (tupl_check(z, &fresh, &req, &allowed, &err) != TUPL_OK) {
             tupl_client_free(z);

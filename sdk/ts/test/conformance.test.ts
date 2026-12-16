@@ -15,6 +15,7 @@ import {
   op,
   relationshipString,
   subjectString,
+  type CheckRequest,
   type Consistency,
   type Explanation,
   type Filter,
@@ -82,8 +83,25 @@ function filterOf(f: CaseFilter): Filter {
   return out;
 }
 
-function checkOf(x: Step) {
-  return { resource: parseObject(x.resource), permission: x.permission, subject: parseSubject(x.subject) };
+function checkOf(x: Step): CheckRequest {
+  const c = { resource: parseObject(x.resource), permission: x.permission, subject: parseSubject(x.subject) };
+  return x.legacy_allowed === undefined ? c : { ...c, legacyAllowed: x.legacy_allowed };
+}
+
+// compared sums the server's tupl_compared_checks_total by outcome, over its
+// other labels, leaving out outcomes with no checks.
+async function compared(admin: string): Promise<Record<string, number>> {
+  const res = await fetch(`${admin}/metrics`);
+  if (!res.ok) throw new Error(`GET /metrics: ${res.status}`);
+  const out: Record<string, number> = {};
+  for (const line of (await res.text()).split("\n")) {
+    if (!line.startsWith("tupl_compared_checks_total{")) continue;
+    const m = /outcome="([^"]*)".*\s(\S+)$/.exec(line);
+    if (!m) throw new Error(`a metrics line without an outcome and a count: ${line}`);
+    out[m[1]!] = (out[m[1]!] ?? 0) + Number(m[2]);
+  }
+  for (const k of Object.keys(out)) if (out[k] === 0) delete out[k];
+  return out;
 }
 
 async function collect<T>(it: AsyncIterable<T>, str: (v: T) => string): Promise<string[]> {
@@ -135,7 +153,8 @@ async function runCase(t: { after(fn: () => Promise<void> | void): void }, file:
     let token = "";
     let err: unknown;
     try {
-      [got, token] = await call(z, s, opts, c);
+      if (s.op === "compared") got = await compared(server.admin);
+      else [got, token] = await call(z, s, opts, c);
     } catch (e) {
       err = e;
     }

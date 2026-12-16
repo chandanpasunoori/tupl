@@ -21,6 +21,7 @@ typedef struct test_server {
     pid_t pid;
     int in;
     char url[128];
+    char admin[128]; /* the admin listener, which serves /metrics */
     cJSON *keys;
 } test_server;
 
@@ -36,6 +37,11 @@ bool test_server_stop(test_server *s, char *why, size_t n);
 /* The key of a scope (admin, write, read, check, unknown), or NULL for
  * "none". */
 const char *test_server_key(const test_server *s, const char *scope);
+/* The compared op: the server's tupl_compared_checks_total from /metrics,
+ * summed by outcome over its other labels, as a JSON object of outcome to
+ * count without the outcomes at zero, such as {"agree":2}. The text is the
+ * caller's to free; NULL, with why, if it can't be read. */
+char *test_compared(const test_server *s, char *why, size_t n);
 
 /* A file's contents, the caller's to free; NULL if it can't be read. */
 char *test_slurp(const char *path);

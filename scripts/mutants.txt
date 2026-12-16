@@ -229,7 +229,7 @@ ts client accepts an unknown consistency mode @@ sdk/ts/src/index.ts @@ ts @@   
 ts client accepts unknown filter fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(f, "a filter", ["resourceType", "resourceId", "relation", "subject"]); @@ const v: Wire = f;
 ts client accepts unknown subject fields @@ sdk/ts/src/index.ts @@ ts @@ optionalString(fields(s, what, ["type", "id", "relation"], ["type", "id"]), "relation", what); @@ optionalString(s as Wire, "relation", what);
 ts client accepts unknown relationship fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a relationship", ["resource", "relation", "subject"], ["relation"]); @@ const v: Wire = r;
-ts client accepts unknown check fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a check", ["resource", "permission", "subject"], ["permission"]); @@ const v: Wire = r;
+ts client accepts unknown check fields @@ sdk/ts/src/index.ts @@ ts @@ const v = fields(r, "a check", ["resource", "permission", "subject", "legacyAllowed"], ["permission"]); @@ const v: Wire = r;
 ts client calls an aborted signal a deadline @@ sdk/ts/src/index.ts @@ ts @@ if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new TuplError("canceled", "the call was canceled"); @@ if (left <= 0) throw new TuplError("deadline_exceeded", "the call's deadline passed");<NL>    if (signal?.aborted) throw new TuplError("deadline_exceeded", "the call was canceled");
 ts client counts a cut-off reply as never sent @@ sdk/ts/src/index.ts @@ ts @@ throw new TuplError("unavailable", "the reply was cut off", "", requestId); @@ const cut = new TuplError("unavailable", "the reply was cut off", "", requestId);<NL>      unsent.add(cut);<NL>      throw cut;
 
@@ -641,3 +641,26 @@ schema ignores the expiration trait @@ schema/check.go @@ ./schema ./eval @@ if 
 server reads show expired relationships @@ server/handlers.go @@ ./server @@ datastore.Live(s.cfg.Datastore.At(rev), tupl.NowOf(ctx)).Query(ctx, filterIn(m.GetFilter()) @@ s.cfg.Datastore.At(rev).Query(ctx, filterIn(m.GetFilter())
 server drops written expirations @@ server/convert.go @@ ./server @@ out.Expiration = tuple.ExpiresAt(ts.AsTime()) @@ _ = ts
 cli export drops expirations @@ cmd/tupl/client.go @@ ./cmd/tupl @@ return out.Full() @@ return out.String()
+
+# Another system's decision in each SDK: set but not sent, and sent though
+# never set (false is a decision too, so it must not stand in for none).
+ts client drops the legacy decision @@ sdk/ts/src/index.ts @@ ts @@ return r.legacyAllowed === undefined ? {} : { legacyAllowed: r.legacyAllowed }; @@ return {};
+ts client sends a legacy decision that was never set @@ sdk/ts/src/index.ts @@ ts @@ return r.legacyAllowed === undefined ? {} : { legacyAllowed: r.legacyAllowed }; @@ return { legacyAllowed: r.legacyAllowed ?? false };
+ts checkAll drops the legacy decision @@ sdk/ts/src/index.ts @@ ts @@ subject: subjectOut(r.subject), ...legacyOut(r) })); @@ subject: subjectOut(r.subject) }));
+py client drops the legacy decision @@ sdk/python/src/tupl/_client.py @@ py @@ return {} if r.legacy_allowed is None else {"legacyAllowed": r.legacy_allowed} @@ return {}
+py client sends a legacy decision that was never set @@ sdk/python/src/tupl/_client.py @@ py @@ return {} if r.legacy_allowed is None else {"legacyAllowed": r.legacy_allowed} @@ return {"legacyAllowed": bool(r.legacy_allowed)}
+py check_all drops the legacy decision @@ sdk/python/src/tupl/_client.py @@ py @@ "subject": _subject_out(r.subject),<NL>                **_legacy_out(r), @@ "subject": _subject_out(r.subject),
+rs client drops the legacy decision @@ sdk/rust/src/wire.rs @@ rs @@ if let Some(allowed) = r.legacy_allowed { @@ if let Some(allowed) = r.legacy_allowed.filter(|_| false) {
+rs client sends a legacy decision that was never set @@ sdk/rust/src/wire.rs @@ rs @@ if let Some(allowed) = r.legacy_allowed { @@ if let Some(allowed) = r.legacy_allowed.or(Some(false)) {
+rs check_all drops the legacy decision @@ sdk/rust/src/wire.rs @@ rs @@ "subject": subject_out(&r.subject)}), r)).collect(); @@ "subject": subject_out(&r.subject)}), &CheckRequest { legacy_allowed: None, ..r.clone() })).collect();
+java client drops the legacy decision @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (r.legacyAllowed() != null) { @@ if (r.legacyAllowed() != null && false) {
+java client sends a legacy decision that was never set @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@ if (r.legacyAllowed() != null) {<NL>            o.put("legacyAllowed", r.legacyAllowed().booleanValue()); @@ if (true) {<NL>            o.put("legacyAllowed", Boolean.TRUE.equals(r.legacyAllowed()));
+java checkAll drops the legacy decision @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@             legacy(it, r);<NL> @@
+c client drops the legacy decision @@ sdk/c/src/tupl.c @@ c @@ return cJSON_AddBoolToObject(o, "legacyAllowed", legacy == TUPL_LEGACY_ALLOWED) != NULL; @@ return o != NULL;
+c client sends a legacy decision that was never set @@ sdk/c/src/tupl.c @@ c @@ case TUPL_LEGACY_NONE:<NL>        return true;<NL>    case TUPL_LEGACY_ALLOWED: @@ case TUPL_LEGACY_NONE:<NL>    case TUPL_LEGACY_ALLOWED:
+c check_all drops the legacy decision @@ sdk/c/src/tupl.c @@ c @@ add_check(it, &reqs[i], err); @@ add_check(it, &(tupl_check_request){reqs[i].resource, reqs[i].permission, reqs[i].subject, TUPL_LEGACY_NONE}, err);
+cpp client drops the legacy decision @@ sdk/cpp/src/tupl.cpp @@ cpp @@ tupl_legacy legacy = !r.legacy_allowed ? TUPL_LEGACY_NONE : *r.legacy_allowed ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED; @@ tupl_legacy legacy = TUPL_LEGACY_NONE;
+cpp client sends a legacy decision that was never set @@ sdk/cpp/src/tupl.cpp @@ cpp @@ tupl_legacy legacy = !r.legacy_allowed ? TUPL_LEGACY_NONE : *r.legacy_allowed ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED; @@ tupl_legacy legacy = r.legacy_allowed.value_or(false) ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED;
+cpp compared_with sets nothing @@ sdk/cpp/src/tupl.cpp @@ cpp @@     c.legacy_allowed = allowed; @@     (void)allowed;
+zig client drops the legacy decision @@ sdk/zig/src/tupl.zig @@ zig @@ const legacy: c.tupl_legacy = if (r.legacy_allowed) |allowed| (if (allowed) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED) else c.TUPL_LEGACY_NONE; @@ const legacy: c.tupl_legacy = c.TUPL_LEGACY_NONE;
+zig client sends a legacy decision that was never set @@ sdk/zig/src/tupl.zig @@ zig @@ const legacy: c.tupl_legacy = if (r.legacy_allowed) |allowed| (if (allowed) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED) else c.TUPL_LEGACY_NONE; @@ const legacy: c.tupl_legacy = if (r.legacy_allowed orelse false) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED;

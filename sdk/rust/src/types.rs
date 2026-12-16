@@ -101,6 +101,19 @@ pub struct CheckRequest {
     pub resource: ObjectRef,
     pub permission: String,
     pub subject: Subject,
+    /// Another system's decision for the same question; None sends none.
+    pub legacy_allowed: Option<bool>,
+}
+
+impl CheckRequest {
+    /// The check, carrying another system's decision for the same
+    /// question, such as the system tupl replaces. The answer doesn't
+    /// change: the server compares the two, counts the outcome and logs a
+    /// disagreement.
+    pub fn compared_with(mut self, allowed: bool) -> CheckRequest {
+        self.legacy_allowed = Some(allowed);
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,6 +146,7 @@ impl Asking {
             },
             permission: self.permission,
             subject: self.subject,
+            legacy_allowed: None,
         }
     }
 

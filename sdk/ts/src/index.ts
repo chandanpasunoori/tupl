@@ -35,6 +35,33 @@ export interface CheckRequest {
   resource: ObjectRef;
   permission: string;
   subject: SubjectRef;
+  /** Another system's decision for the same question; see Check.comparedWith. Unset sends none. */
+  legacyAllowed?: boolean;
+}
+
+/** A check, as can(...).on(...) builds it. */
+export class Check implements CheckRequest {
+  readonly resource: ObjectRef;
+  readonly permission: string;
+  readonly subject: SubjectRef;
+  // Declared only, so an unset decision isn't a field at all.
+  declare readonly legacyAllowed?: boolean;
+
+  constructor(resource: ObjectRef, permission: string, subject: SubjectRef, legacyAllowed?: boolean) {
+    this.resource = resource;
+    this.permission = permission;
+    this.subject = subject;
+    if (legacyAllowed !== undefined) this.legacyAllowed = legacyAllowed;
+  }
+
+  /**
+   * The check, carrying another system's decision for the same question, such
+   * as the system tupl replaces. The answer doesn't change: the server
+   * compares the two, counts the outcome and logs a disagreement.
+   */
+  comparedWith(allowed: boolean): Check {
+    return new Check(this.resource, this.permission, this.subject, allowed);
+  }
 }
 
 export interface LookupRequest {
@@ -106,8 +133,8 @@ export class Asking {
     this.#permission = permission;
   }
 
-  on(type: string, id: string): CheckRequest {
-    return { resource: { type, id }, permission: this.#permission, subject: plain(this.#subject) };
+  on(type: string, id: string): Check {
+    return new Check({ type, id }, this.#permission, plain(this.#subject));
   }
 
   /** Every resource of a type the subject has the permission on. */
@@ -411,7 +438,7 @@ export class Client {
     if (!Array.isArray(reqs)) throw invalid("checkAll takes an array of checks");
     reqs.forEach(checkCheck);
     checkCallOptions(opts);
-    const items = reqs.map((r) => ({ resource: r.resource, permission: r.permission, subject: subjectOut(r.subject) }));
+    const items = reqs.map((r) => ({ resource: r.resource, permission: r.permission, subject: subjectOut(r.subject), ...legacyOut(r) }));
     const m = await this.#call("read", "PermissionsService/BulkCheck", { consistency: this.#consistency(), items }, opts);
     const results: Wire[] = m.results ?? [];
     if (results.length !== reqs.length) {
@@ -538,7 +565,7 @@ export class Client {
   }
 
   #check(req: CheckRequest, explain: boolean): Wire {
-    return { consistency: this.#consistency(), resource: req.resource, permission: req.permission, subject: subjectOut(req.subject), explain };
+    return { consistency: this.#consistency(), resource: req.resource, permission: req.permission, subject: subjectOut(req.subject), explain, ...legacyOut(req) };
   }
 
   async *#pages<T>(path: string, body: Wire, opts: CallOptions | undefined, items: (m: Wire) => T[]): AsyncGenerator<T> {
@@ -715,7 +742,8 @@ function checkFilter(f: unknown): void {
 }
 
 function checkCheck(r: unknown): void {
-  const v = fields(r, "a check", ["resource", "permission", "subject"], ["permission"]);
+  const v = fields(r, "a check", ["resource", "permission", "subject", "legacyAllowed"], ["permission"]);
+  if (v.legacyAllowed !== undefined && typeof v.legacyAllowed !== "boolean") throw invalid("a check: legacyAllowed must be a boolean");
   checkObject(v.resource, "a check's resource");
   checkSubject(v.subject, "a check's subject");
 }
@@ -798,6 +826,12 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 function subjectOut(s: SubjectRef): Wire {
   return s.relation ? { type: s.type, id: s.id, relation: s.relation } : { type: s.type, id: s.id };
+}
+
+// legacyOut is a check's other decision on the wire: true and false are both
+// decisions, so the field is there only when it was set.
+function legacyOut(r: CheckRequest): Wire {
+  return r.legacyAllowed === undefined ? {} : { legacyAllowed: r.legacyAllowed };
 }
 
 function relationshipOut(r: Relationship): Wire {

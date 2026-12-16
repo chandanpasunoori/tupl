@@ -8,6 +8,9 @@ build: ; go build ./...
 test:  ; go test -count=1 -race ./...
 fuzz:  ; go test ./schema -run='^$$' -fuzz=FuzzParseFormat -fuzztime=30s && go test ./tuple -run='^$$' -fuzz=FuzzParse -fuzztime=15s
 mutants: ; ./scripts/mutants.sh
+# Every planted bug's pattern still occurs exactly once in its file, and the
+# check itself catches one that doesn't.
+mutants-lint: ; python3 scripts/mutants-lint.py --self-test && python3 scripts/mutants-lint.py
 
 # Protos: buf is the installed binary; the Go plugins are tool directives in go.mod.
 GEN_CHECK := $(or $(TMPDIR),/tmp)/tupl-gen-check
@@ -35,8 +38,13 @@ mongo-start: ; @./scripts/testdb.sh mongo-start
 mongo-stop:  ; @./scripts/testdb.sh mongo-stop
 redis-start: ; @./scripts/testdb.sh redis-start
 redis-stop:  ; @./scripts/testdb.sh redis-stop
-dbs-start: pg-start mongo-start redis-start
-dbs-stop:  ; @$(MAKE) -s pg-stop; ./scripts/testdb.sh mongo-stop; ./scripts/testdb.sh redis-stop
+# One run at a time owns them: a second fails fast instead of stopping the
+# databases under the first. mkdir is atomic, and macOS has no flock. A run
+# that died leaves the lock behind; make dbs-stop clears it.
+DBS_LOCK := $(or $(TMPDIR),/tmp)/tupl-dbs.lock
+dbs-lock:  ; @mkdir "$(DBS_LOCK)" 2>/dev/null || { echo "another run holds the test databases ($(DBS_LOCK)); if none is running, make dbs-stop clears it" >&2; exit 1; }
+dbs-start: dbs-lock pg-start mongo-start redis-start
+dbs-stop:  ; @$(MAKE) -s pg-stop; ./scripts/testdb.sh mongo-stop; ./scripts/testdb.sh redis-stop; rmdir "$(DBS_LOCK)" 2>/dev/null || true
 
 # The SDK conformance cases (sdk/conformance/cases) run against a real
 # `tupl serve`, which the helper starts for each case. Runners find the
@@ -122,6 +130,6 @@ site-check: tupl ; go test -count=1 ./site/... && go test -count=1 -tags playgro
 # the last one published, with its machine and commit.
 bench: dbs-start ; $(TEST_ENV) go run ./scripts/bench -lookups 20; s=$$?; $(MAKE) -s dbs-stop; exit $$s
 
-check: ; go mod tidy -diff && golangci-lint fmt --diff ./... && go vet ./... && golangci-lint run ./... && buf lint && $(MAKE) -s breaking && $(MAKE) -s gen-check && go build ./... && $(MAKE) -s test-all && $(MAKE) -s sdk-check && $(MAKE) -s site-check
+check: ; go mod tidy -diff && golangci-lint fmt --diff ./... && go vet ./... && golangci-lint run ./... && buf lint && $(MAKE) -s mutants-lint && $(MAKE) -s breaking && $(MAKE) -s gen-check && go build ./... && $(MAKE) -s test-all && $(MAKE) -s sdk-check && $(MAKE) -s site-check
 
-.PHONY: bench site tupl site-check sdk-bin sdk-check sdk-c sdk-cpp sdk-zig sdk-ts sdk-ts-test sdk-python sdk-python-test sdk-rust sdk-rust-test sdk-java breaking fmt tidy lint build test test-all fuzz mutants generate gen-check check pg-start pg-stop pg-dsn mongo-start mongo-stop redis-start redis-stop dbs-start dbs-stop
+.PHONY: bench site tupl site-check sdk-bin sdk-check sdk-c sdk-cpp sdk-zig sdk-ts sdk-ts-test sdk-python sdk-python-test sdk-rust sdk-rust-test sdk-java breaking mutants-lint dbs-lock fmt tidy lint build test test-all fuzz mutants generate gen-check check pg-start pg-stop pg-dsn mongo-start mongo-stop redis-start redis-stop dbs-start dbs-stop

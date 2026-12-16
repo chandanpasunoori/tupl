@@ -41,6 +41,7 @@ struct Step {
     reason: String,
     save: String,
     want: Option<Value>,
+    legacy_allowed: Option<bool>,
     resource: String,
     permission: String,
     subject: String,
@@ -68,6 +69,8 @@ struct CheckJson {
     resource: String,
     permission: String,
     subject: String,
+    #[serde(default)]
+    legacy_allowed: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -137,27 +140,64 @@ fn filter(f: &FilterJson) -> Filter {
     }
 }
 
-fn check_of(resource: &str, permission: &str, sub: &str) -> CheckRequest {
+fn check_of(resource: &str, permission: &str, sub: &str, legacy: Option<bool>) -> CheckRequest {
     let r = object(resource);
-    subject(sub).can(permission).on(&r.typ, &r.id)
+    let c = subject(sub).can(permission).on(&r.typ, &r.id);
+    match legacy {
+        Some(allowed) => c.compared_with(allowed),
+        None => c,
+    }
+}
+
+/// The server's tupl_compared_checks_total summed by outcome over its other
+/// labels, leaving out outcomes with no checks.
+fn compared(admin: &str) -> Value {
+    let text = reqwest::blocking::get(format!("{admin}/metrics"))
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.text())
+        .unwrap_or_else(|e| panic!("GET /metrics: {e}"));
+    let mut out: BTreeMap<String, i64> = BTreeMap::new();
+    for line in text.lines() {
+        let Some(labels) = line.strip_prefix("tupl_compared_checks_total{") else {
+            continue;
+        };
+        let outcome = labels
+            .split_once("outcome=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(o, _)| o)
+            .unwrap_or_else(|| panic!("a metrics line without an outcome: {line}"));
+        let n: f64 = line
+            .rsplit(' ')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("a metrics line without a count: {line}"));
+        *out.entry(outcome.into()).or_default() += n as i64;
+    }
+    out.retain(|_, n| *n != 0);
+    json!(out)
 }
 
 fn call(z: &dyn Api, s: &Step) -> Result<(Value, Token)> {
     Ok(match s.op.as_str() {
         "check" => (
-            json!(z.check(&check_of(&s.resource, &s.permission, &s.subject))?),
+            json!(z.check(&check_of(
+                &s.resource,
+                &s.permission,
+                &s.subject,
+                s.legacy_allowed
+            ))?),
             String::new(),
         ),
         "check_all" => {
             let cs: Vec<CheckRequest> = s
                 .checks
                 .iter()
-                .map(|c| check_of(&c.resource, &c.permission, &c.subject))
+                .map(|c| check_of(&c.resource, &c.permission, &c.subject, c.legacy_allowed))
                 .collect();
             (json!(z.check_all(&cs)?), String::new())
         }
         "explain" => {
-            let (ok, exp) = z.explain(&check_of(&s.resource, &s.permission, &s.subject))?;
+            let (ok, exp) = z.explain(&check_of(&s.resource, &s.permission, &s.subject, None))?;
             let mut found = BTreeSet::new();
             fn walk(e: &Explanation, found: &mut BTreeSet<String>) {
                 if !e.relationship.is_empty() {
@@ -260,7 +300,7 @@ fn call(z: &dyn Api, s: &Step) -> Result<(Value, Token)> {
     })
 }
 
-fn run(file: &str, c: &Case, make: impl Fn(&str, u32) -> Box<dyn Api>) {
+fn run(file: &str, c: &Case, admin_url: &str, make: impl Fn(&str, u32) -> Box<dyn Api>) {
     let mut tokens: HashMap<String, String> = HashMap::new();
     let admin = make("admin", 0);
     if !c.schema.is_empty() {
@@ -305,7 +345,12 @@ fn run(file: &str, c: &Case, make: impl Fn(&str, u32) -> Box<dyn Api>) {
                     .expect("a past instant"),
             );
         }
-        match call(z.as_ref(), s) {
+        let result = if s.op == "compared" {
+            Ok((compared(admin_url), String::new()))
+        } else {
+            call(z.as_ref(), s)
+        };
+        match result {
             Err(e) => {
                 assert!(!s.error.is_empty(), "{at}: {e}");
                 assert_eq!(e.code().as_str(), s.error, "{at}: {e}");
@@ -360,7 +405,7 @@ fn conformance() {
             .collect();
         for kind in ["async", "blocking"] {
             let server = start(&flags);
-            run(&file, &c, |key, n| {
+            run(&file, &c, &server.admin, |key, n| {
                 let o = Opts {
                     key: Some(server.keys[key].clone()),
                     page_size: n,

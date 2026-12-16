@@ -327,6 +327,42 @@ static void test_bodies(void) {
     fs_stop(s);
 }
 
+static std::string legacy_sent(const cJSON* o) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, "legacyAllowed");
+    return !v ? "unset" : cJSON_IsTrue(v) ? "true" : cJSON_IsFalse(v) ? "false" : "not a bool";
+}
+
+// Another system's decision is sent only when it was given: false is a
+// decision too, so an unset one must not go out as false.
+static void test_legacy_decision(void) {
+    fakeserver* s = fs_start(reply_json, (void*)"{\"result\":\"RESULT_HAS_PERMISSION\",\"results\":[{\"result\":\"RESULT_HAS_PERMISSION\"},"
+                                                "{\"result\":\"RESULT_HAS_PERMISSION\"},{\"result\":\"RESULT_HAS_PERMISSION\"}]}");
+    tupl::Client z(fs_url(s), nullptr, fast);
+    std::vector<tupl::CheckRequest> reqs{alice_edits.compared_with(true), alice_edits.compared_with(false), alice_edits};
+    const char* want[] = {"true", "false", "unset"};
+    for (const auto& r : reqs) {
+        CHECK(z.check(r), "a check with the server's yes was denied");
+    }
+    CHECK(z.check_all(reqs) == std::vector<bool>({true, true, true}), "check_all");
+    for (int i = 0; i < 4; i++) {
+        std::string b = body(s, i);
+        cJSON* o = cJSON_Parse(b.c_str());
+        if (i < 3) {
+            CHECK(legacy_sent(o) == want[i], "check %d sent %s: %s", i, legacy_sent(o).c_str(), b.c_str());
+        } else {
+            const cJSON* items = cJSON_GetObjectItemCaseSensitive(o, "items");
+            CHECK(cJSON_GetArraySize(items) == 3, "check_all sent %s", b.c_str());
+            for (int j = 0; j < 3 && j < cJSON_GetArraySize(items); j++) {
+                std::string got = legacy_sent(cJSON_GetArrayItem(items, j));
+                CHECK(got == want[j], "check_all item %d sent %s: %s", j, got.c_str(), b.c_str());
+            }
+        }
+        cJSON_Delete(o);
+    }
+    CHECK(!alice_edits.legacy_allowed, "compared_with changed the check it was called on");
+    fs_stop(s);
+}
+
 static void test_deny_unless_explicit(void) {
     fakeserver* s = fs_start(reply_json, (void*)"{\"allowed\":true,\"results\":[{\"allowed\":true},{\"result\":\"RESULT_HAS_PERMISSION\"}]}");
     tupl::Client z(fs_url(s), nullptr, fast);
@@ -493,6 +529,7 @@ int main() {
         T(test_deadlines),
         T(test_options),
         T(test_bodies),
+        T(test_legacy_decision),
         T(test_deny_unless_explicit),
         T(test_http_errors),
         T(test_shared_denials),

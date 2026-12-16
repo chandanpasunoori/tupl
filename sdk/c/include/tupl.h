@@ -3,7 +3,7 @@
  *
  *   tupl_error err;
  *   tupl_client *z = tupl_client_new("http://localhost:8080", getenv("TUPL_KEY"), NULL, &err);
- *   tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}};
+ *   tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE};
  *   bool allowed;
  *   if (tupl_check(z, NULL, &req, &allowed, &err) != TUPL_OK) { ... err.code, err.message ... }
  *   tupl_client_free(z);
@@ -105,10 +105,21 @@ typedef struct tupl_relationship {
     tupl_subject subject;
 } tupl_relationship;
 
+/* Another system's decision for the same question as a check, such as the
+ * system tupl replaces. The server compares its answer with it, counts the
+ * outcome and logs a disagreement; the answer doesn't change. NONE, a
+ * zero-initialised request's, sends nothing. */
+typedef enum tupl_legacy {
+    TUPL_LEGACY_NONE = 0,
+    TUPL_LEGACY_ALLOWED,
+    TUPL_LEGACY_DENIED
+} tupl_legacy;
+
 typedef struct tupl_check_request {
     tupl_object resource;
     const char *permission;
     tupl_subject subject;
+    tupl_legacy legacy;
 } tupl_check_request;
 
 typedef struct tupl_lookup_request {

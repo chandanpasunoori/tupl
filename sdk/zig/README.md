@@ -25,6 +25,18 @@ _ = z.check(req, .{ .diag = &diag }) catch |e| switch (e) {
 
 [examples/quickstart.zig](examples/quickstart.zig) is a full program; `make examples` runs it against a real server and checks what it prints.
 
+## Comparing with another system
+
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+
+```zig
+var req = tupl.user("alice").can("edit").on("document", "readme");
+req.legacy_allowed = legacy_allowed;
+const ok = try z.check(req, .{});
+```
+
+`checkAll` takes it on each request. `null`, the default, sends none.
+
 ## Build
 
 ```sh

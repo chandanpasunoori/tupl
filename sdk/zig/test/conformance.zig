@@ -71,7 +71,22 @@ fn filter(f: Value) tupl.Filter {
 }
 
 fn checkOf(o: Value) tupl.CheckRequest {
-    return .{ .resource = object(str(o, "resource")), .permission = str(o, "permission"), .subject = subject(str(o, "subject")) };
+    var r: tupl.CheckRequest = .{ .resource = object(str(o, "resource")), .permission = str(o, "permission"), .subject = subject(str(o, "subject")) };
+    if (o.object.get("legacy_allowed")) |l| r.legacy_allowed = l.bool;
+    return r;
+}
+
+/// The compared op, read by sdk/c's helper: the server's compared checks by
+/// outcome.
+fn compared(a: Allocator, where: []const u8, srv: *ct.test_server) !?Value {
+    var why: [512]u8 = undefined;
+    const text = ct.test_compared(srv, &why, why.len);
+    if (text == null) {
+        fail(where, "{s}", .{std.mem.sliceTo(&why, 0)});
+        return null;
+    }
+    defer std.c.free(text);
+    return try std.json.parseFromSliceLeaky(Value, a, std.mem.span(text), .{ .allocate = .alloc_always });
 }
 
 fn walkExplanation(e: tupl.Explanation, found: *std.StringHashMap(void)) !void {
@@ -283,7 +298,8 @@ fn run(a: Allocator, gpa: Allocator, file: []const u8, cs: Value, srv: *ct.test_
         var diag: tupl.Diagnostics = .{};
         var tok: tupl.Token = .{};
         const want_error = str(s, "error");
-        if (call(a, where, v, s, &tok, &diag)) |got| {
+        const result = if (std.mem.eql(u8, str(s, "op"), "compared")) compared(a, where, srv) else call(a, where, v, s, &tok, &diag);
+        if (result) |got| {
             if (want_error.len > 0) {
                 fail(where, "succeeded; want {s}", .{want_error});
             } else {

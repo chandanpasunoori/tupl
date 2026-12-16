@@ -59,11 +59,14 @@ final class Support {
     /** A running test server. close() stops it, and checks it stopped cleanly. */
     static final class Server implements AutoCloseable {
         final String url;
+        // The admin listener, which serves /metrics.
+        final String admin;
         final Map<String, String> keys;
         private final Process p;
 
-        Server(String url, Map<String, String> keys, Process p) {
+        Server(String url, String admin, Map<String, String> keys, Process p) {
             this.url = url;
+            this.admin = admin;
             this.keys = keys;
             this.p = p;
         }
@@ -103,7 +106,7 @@ final class Support {
         Map<String, String> keys = new HashMap<>();
         v.get("keys").properties().forEach(e -> keys.put(e.getKey(), e.getValue().stringValue()));
         keys.put("none", null);
-        return new Server(v.get("url").stringValue(), keys, p);
+        return new Server(v.get("url").stringValue(), v.get("admin").stringValue(), keys, p);
     }
 
     /** A reply from a fake server. */

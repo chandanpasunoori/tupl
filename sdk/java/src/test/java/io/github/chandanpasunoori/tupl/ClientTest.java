@@ -65,6 +65,38 @@ class ClientTest {
         }
     }
 
+    /** Another system's decision is sent only when it was given: false is a decision too, so an unset one must not go out as false. */
+    @Test
+    void legacyDecisionIsSentOnlyWhenSet() throws Exception {
+        String yes = "{\"result\":\"RESULT_HAS_PERMISSION\"}";
+        try (Fake f = new Fake((n, r) -> Reply.json(200, r.path().endsWith("/BulkCheck")
+                        ? "{\"results\":[" + String.join(",", java.util.Collections.nCopies(Support.JSON.readTree(r.body()).get("items").size(), yes)) + "]}"
+                        : yes));
+                Client z = client(f.url)) {
+            assertTrue(z.check(ALICE_EDITS.comparedWith(true)));
+            assertTrue(z.check(ALICE_EDITS.comparedWith(false)));
+            assertTrue(z.check(ALICE_EDITS));
+            assertEquals(List.of(true, true, true), z.checkAll(List.of(ALICE_EDITS.comparedWith(true), ALICE_EDITS.comparedWith(false), ALICE_EDITS)));
+            List<Object> sent = new ArrayList<>();
+            for (Support.Got g : f.got) {
+                JsonNode b = Support.JSON.readTree(g.body());
+                if (g.path().endsWith("/BulkCheck")) {
+                    List<Object> items = new ArrayList<>();
+                    b.get("items").forEach(it -> items.add(legacy(it)));
+                    sent.add(items);
+                } else {
+                    sent.add(legacy(b));
+                }
+            }
+            assertEquals(List.of(true, false, "unset", List.of(true, false, "unset")), sent);
+            assertNull(ALICE_EDITS.legacyAllowed(), "comparedWith changed the check it was called on");
+        }
+    }
+
+    static Object legacy(JsonNode b) {
+        return b.has("legacyAllowed") ? (Object) b.get("legacyAllowed").booleanValue() : "unset";
+    }
+
     /** The key appears in no printed form of a client, a builder or an error. */
     @Test
     void keyNeverPrinted() throws Exception {

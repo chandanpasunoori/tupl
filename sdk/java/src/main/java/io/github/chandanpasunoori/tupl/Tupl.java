@@ -88,11 +88,24 @@ public final class Tupl {
         }
     }
 
-    public record CheckRequest(ObjectRef resource, String permission, Subject subject) {
+    /** A check. {@code legacyAllowed} is another system's decision for the same question, or null to send none. */
+    public record CheckRequest(ObjectRef resource, String permission, Subject subject, Boolean legacyAllowed) {
         public CheckRequest {
             need(resource, "a check's resource");
             need(permission, "a check's permission");
             need(subject, "a check's subject");
+        }
+
+        public CheckRequest(ObjectRef resource, String permission, Subject subject) {
+            this(resource, permission, subject, null);
+        }
+
+        /**
+         * The check, carrying another system's decision for the same question, such as the system tupl replaces. The
+         * answer doesn't change: the server compares the two, counts the outcome and logs a disagreement.
+         */
+        public CheckRequest comparedWith(boolean allowed) {
+            return new CheckRequest(resource, permission, subject, allowed);
         }
     }
 

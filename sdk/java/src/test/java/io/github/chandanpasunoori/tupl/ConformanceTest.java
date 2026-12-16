@@ -3,6 +3,11 @@ package io.github.chandanpasunoori.tupl;
 import static io.github.chandanpasunoori.tupl.Tupl.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -10,8 +15,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BiFunction;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
@@ -32,12 +40,12 @@ class ConformanceTest {
             List<String> relationships, List<Step> steps) {}
 
     record Step(String op, String key, String consistency, boolean expiredDeadline, int pageSize, String error, String reason, String save,
-            JsonNode want, String resource, String permission, String subject, List<CheckJson> checks, List<String> relationships,
-            List<String> touch, List<String> create, List<String> delete, List<FilterJson> require, List<FilterJson> forbid,
-            List<FilterJson> ensure, List<FilterJson> ensureNone, FilterJson filter, String resourceType, String subjectType, String relation,
-            String schema, boolean force, boolean dryRun) {}
+            JsonNode want, Boolean legacyAllowed, String resource, String permission, String subject, List<CheckJson> checks,
+            List<String> relationships, List<String> touch, List<String> create, List<String> delete, List<FilterJson> require,
+            List<FilterJson> forbid, List<FilterJson> ensure, List<FilterJson> ensureNone, FilterJson filter, String resourceType,
+            String subjectType, String relation, String schema, boolean force, boolean dryRun) {}
 
-    record CheckJson(String resource, String permission, String subject) {}
+    record CheckJson(String resource, String permission, String subject, Boolean legacyAllowed) {}
 
     record FilterJson(String resourceType, String resourceId, String relation, SubjectJson subject) {}
 
@@ -71,9 +79,29 @@ class ConformanceTest {
         return new Filter(f.resourceType(), f.resourceId(), f.relation(), sub);
     }
 
-    static CheckRequest checkOf(String resource, String permission, String sub) {
+    static CheckRequest checkOf(String resource, String permission, String sub, Boolean legacy) {
         ObjectRef r = object(resource);
-        return subject(sub).can(permission).on(r.type(), r.id());
+        CheckRequest c = subject(sub).can(permission).on(r.type(), r.id());
+        return legacy == null ? c : c.comparedWith(legacy);
+    }
+
+    /** The server's tupl_compared_checks_total summed by outcome over its other labels, leaving out outcomes with no checks. */
+    static Map<String, Integer> compared(String admin) throws IOException, InterruptedException {
+        HttpResponse<String> r;
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            r = http.send(HttpRequest.newBuilder(URI.create(admin + "/metrics")).build(), HttpResponse.BodyHandlers.ofString());
+        }
+        assertEquals(200, r.statusCode(), "GET /metrics");
+        Pattern line = Pattern.compile("^tupl_compared_checks_total\\{.*outcome=\"([^\"]*)\".*\\s(\\S+)$");
+        Map<String, Integer> out = new TreeMap<>();
+        for (String l : r.body().split("\n")) {
+            if (!l.startsWith("tupl_compared_checks_total{")) continue;
+            Matcher m = line.matcher(l);
+            assertTrue(m.matches(), "a metrics line without an outcome and a count: " + l);
+            out.merge(m.group(1), (int) Double.parseDouble(m.group(2)), Integer::sum);
+        }
+        out.values().removeIf(n -> n == 0);
+        return out;
     }
 
     static <T> List<T> or(List<T> v) {
@@ -84,10 +112,11 @@ class ConformanceTest {
 
     static Got call(Client z, Step s) {
         return switch (s.op()) {
-            case "check" -> new Got(z.check(checkOf(s.resource(), s.permission(), s.subject())), "");
-            case "check_all" -> new Got(z.checkAll(s.checks().stream().map(c -> checkOf(c.resource(), c.permission(), c.subject())).toList()), "");
+            case "check" -> new Got(z.check(checkOf(s.resource(), s.permission(), s.subject(), s.legacyAllowed())), "");
+            case "check_all" -> new Got(z.checkAll(s.checks().stream()
+                    .map(c -> checkOf(c.resource(), c.permission(), c.subject(), c.legacyAllowed())).toList()), "");
             case "explain" -> {
-                Explained e = z.explain(checkOf(s.resource(), s.permission(), s.subject()));
+                Explained e = z.explain(checkOf(s.resource(), s.permission(), s.subject(), null));
                 TreeSet<String> found = new TreeSet<>();
                 walk(e.explanation(), found);
                 for (String r : or(s.relationships())) {
@@ -143,7 +172,7 @@ class ConformanceTest {
         t.children().forEach(c -> walk(c, found));
     }
 
-    static void run(String file, Case c, BiFunction<String, Integer, Client> make) {
+    static void run(String file, Case c, String adminUrl, BiFunction<String, Integer, Client> make) throws Exception {
         Map<String, String> tokens = new HashMap<>();
         Client admin = make.apply("admin", 0);
         if (c.schema() != null && !c.schema().isEmpty()) tokens.put("schema", admin.writeSchema(c.schema(), SchemaOptions.NONE).token());
@@ -167,7 +196,7 @@ class ConformanceTest {
             if (s.expiredDeadline()) z = z.withDeadline(Instant.now().minusSeconds(1));
             Got got;
             try {
-                got = call(z, s);
+                got = "compared".equals(s.op()) ? new Got(compared(adminUrl), "") : call(z, s);
             } catch (TuplException e) {
                 assertNotNull(s.error(), at + ": " + e.getMessage());
                 assertEquals(s.error(), e.code().toString(), at + ": " + e.getMessage());
@@ -197,7 +226,7 @@ class ConformanceTest {
             if (c.limits() != null) flags.putAll(c.limits());
             try (Support.Server server = Support.start(flags)) {
                 List<Client> clients = new ArrayList<>();
-                run(path.getFileName().toString(), c, (key, n) -> {
+                run(path.getFileName().toString(), c, server.admin, (key, n) -> {
                     Client z = Client.builder(server.url).key(server.keys.get(key)).pageSize(n).build();
                     clients.add(z);
                     return z;

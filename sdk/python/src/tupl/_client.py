@@ -163,6 +163,11 @@ def _subject_out(s: Subject) -> dict[str, str]:
     return out
 
 
+def _legacy_out(r: CheckRequest) -> dict[str, bool]:
+    # True and False are both decisions, so the field is there only when set.
+    return {} if r.legacy_allowed is None else {"legacyAllowed": r.legacy_allowed}
+
+
 def _object_out(o: ObjectRef) -> dict[str, str]:
     return {"type": o.type, "id": o.id}
 
@@ -371,6 +376,7 @@ class _Base:
             "permission": r.permission,
             "subject": _subject_out(r.subject),
             "explain": explain,
+            **_legacy_out(r),
         }
         m = yield _Request("read", "PermissionsService/Check", body)
         if explain:
@@ -382,7 +388,12 @@ class _Base:
             raise invalid("check_all takes a list of checks")
         rs = [coerce(CheckRequest, r) for r in reqs]
         items = [
-            {"resource": _object_out(r.resource), "permission": r.permission, "subject": _subject_out(r.subject)}
+            {
+                "resource": _object_out(r.resource),
+                "permission": r.permission,
+                "subject": _subject_out(r.subject),
+                **_legacy_out(r),
+            }
             for r in rs
         ]
         m = yield _Request(

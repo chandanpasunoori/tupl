@@ -102,6 +102,12 @@ struct CheckRequest {
     Object resource;
     std::string permission;
     Subject subject;
+    // Another system's decision for the same question; empty sends none.
+    std::optional<bool> legacy_allowed = std::nullopt;
+    // The check, carrying another system's decision for the same question,
+    // such as the system tupl replaces. The answer doesn't change: the
+    // server compares the two, counts the outcome and logs a disagreement.
+    CheckRequest compared_with(bool allowed) const;
 };
 
 struct LookupRequest {

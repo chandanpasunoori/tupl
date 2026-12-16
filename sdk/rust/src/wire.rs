@@ -410,10 +410,22 @@ fn tree_in(v: &Value) -> Tree {
 // The requests, and how their replies read.
 
 pub(crate) fn check(c: &Consistency, r: &CheckRequest, explain: bool) -> Value {
-    json!({
-        "consistency": consistency(c), "resource": object_out(&r.resource), "permission": r.permission,
-        "subject": subject_out(&r.subject), "explain": explain,
-    })
+    with_legacy(
+        json!({
+            "consistency": consistency(c), "resource": object_out(&r.resource), "permission": r.permission,
+            "subject": subject_out(&r.subject), "explain": explain,
+        }),
+        r,
+    )
+}
+
+// with_legacy adds a check's other decision: true and false are both
+// decisions, so the field is there only when it was set.
+fn with_legacy(mut v: Value, r: &CheckRequest) -> Value {
+    if let Some(allowed) = r.legacy_allowed {
+        v["legacyAllowed"] = json!(allowed);
+    }
+    v
 }
 
 pub(crate) fn explanation(m: &Map<String, Value>) -> Option<Explanation> {
@@ -424,7 +436,7 @@ pub(crate) fn explanation(m: &Map<String, Value>) -> Option<Explanation> {
 
 pub(crate) fn check_all(c: &Consistency, rs: &[CheckRequest]) -> Value {
     let items: Vec<Value> =
-        rs.iter().map(|r| json!({"resource": object_out(&r.resource), "permission": r.permission, "subject": subject_out(&r.subject)})).collect();
+        rs.iter().map(|r| with_legacy(json!({"resource": object_out(&r.resource), "permission": r.permission, "subject": subject_out(&r.subject)}), r)).collect();
     json!({"consistency": consistency(c), "items": items})
 }
 

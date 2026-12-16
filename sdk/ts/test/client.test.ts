@@ -305,6 +305,26 @@ test("errors carry the code, reason and request id", async (t) => {
   await assert.rejects(client(g.url).checkAll([aliceEdits]), (e: TuplError) => e.code === "invalid_argument" && e.reason === "invalid");
 });
 
+// Another system's decision is sent only when it was given: false is a
+// decision too, so an unset one must not go out as false.
+test("a check carries another system's decision only when given one", async (t) => {
+  const yes = { result: "RESULT_HAS_PERMISSION" };
+  const f = await fake(t, (_n, path, body) => ({ body: path.endsWith("/BulkCheck") ? { results: body.items.map(() => yes) } : yes }));
+  const c = client(f.url);
+  const plain = { resource: { type: "document", id: "readme" }, permission: "edit", subject: { type: "user", id: "alice" } };
+  await c.check(aliceEdits.comparedWith(true));
+  await c.check(aliceEdits.comparedWith(false));
+  await c.check(aliceEdits);
+  await c.check({ ...plain, legacyAllowed: false });
+  await c.check(plain);
+  assert.deepEqual(await c.checkAll([aliceEdits.comparedWith(true), aliceEdits.comparedWith(false), aliceEdits]), [true, true, true]);
+  await c.checkAll([{ ...plain, legacyAllowed: true }, plain]);
+  const legacy = (b: Record<string, unknown>) => ("legacyAllowed" in b ? b.legacyAllowed : "unset");
+  const sent = f.requests.map((r) => (r.path.endsWith("/BulkCheck") ? r.body.items.map(legacy) : legacy(r.body)));
+  assert.deepEqual(sent, [true, false, "unset", false, "unset", [true, false, "unset"], [true, "unset"]]);
+  assert.equal(aliceEdits.legacyAllowed, undefined, "comparedWith changed the check it was called on");
+});
+
 test("a reply with fewer results than checks is an error", async (t) => {
   const f = await fake(t, () => ({ body: { results: [{ result: "RESULT_HAS_PERMISSION" }] } }));
   await assert.rejects(client(f.url).checkAll([aliceEdits, aliceEdits]), (e: TuplError) => e.code === "internal");

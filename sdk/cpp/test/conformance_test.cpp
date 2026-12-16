@@ -77,7 +77,26 @@ static tupl::Filter filter(const cJSON* f) {
 }
 
 static tupl::CheckRequest check_of(const cJSON* o) {
-    return {object(str(o, "resource")), str(o, "permission"), subject(str(o, "subject"))};
+    tupl::CheckRequest r{object(str(o, "resource")), str(o, "permission"), subject(str(o, "subject"))};
+    const cJSON* legacy = cJSON_GetObjectItemCaseSensitive(o, "legacy_allowed");
+    if (legacy && !cJSON_IsBool(legacy)) {
+        fail("legacy_allowed isn't a bool");
+    }
+    return legacy ? r.compared_with(cJSON_IsTrue(legacy)) : r;
+}
+
+// The compared op, read by the C runners' helper: the server's compared
+// checks by outcome.
+static cJSON* compared(const test_server& srv) {
+    char why[512];
+    char* text = test_compared(&srv, why, sizeof why);
+    if (!text) {
+        fail(why);
+        return nullptr;
+    }
+    cJSON* got = cJSON_Parse(text);
+    std::free(text);
+    return got;
 }
 
 static void walk(const tupl::Explanation& e, std::set<std::string>& found) {
@@ -265,7 +284,7 @@ static void run(const std::string& file, const cJSON* c, const test_server& srv)
             if (flag(s, "expired_deadline")) {
                 v = v.with_deadline(std::chrono::steady_clock::now() - 1s);
             }
-            got = call(v, s, tok);
+            got = str(s, "op") == "compared" ? compared(srv) : call(v, s, tok);
             if (!want_error.empty()) {
                 fail("succeeded; want " + want_error);
             } else {

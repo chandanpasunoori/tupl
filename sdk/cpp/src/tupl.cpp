@@ -55,7 +55,8 @@ tupl_relationship c_relationship(const Relationship& r) {
 }
 
 tupl_check_request c_check(const CheckRequest& r) {
-    return {c_object(r.resource), cs(r.permission), c_subject(r.subject)};
+    tupl_legacy legacy = !r.legacy_allowed ? TUPL_LEGACY_NONE : *r.legacy_allowed ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED;
+    return {c_object(r.resource), cs(r.permission), c_subject(r.subject), legacy};
 }
 
 // A filter and its subject, which the filter points at: filled in place,
@@ -156,6 +157,12 @@ std::string Relationship::to_string() const {
 
 CheckRequest Asking::on(std::string_view type, std::string_view id) const {
     return {{std::string(type), std::string(id)}, permission_, subject_};
+}
+
+CheckRequest CheckRequest::compared_with(bool allowed) const {
+    CheckRequest c = *this;
+    c.legacy_allowed = allowed;
+    return c;
 }
 
 LookupRequest Asking::all(std::string_view resource_type) const {

@@ -11,10 +11,10 @@ Every SDK runs the JSON files in `cases/` against a real server, and the Go runn
 `testserver` (built by `make sdk-bin`, path in `$TUPL_TESTSERVER`) starts `tupl serve --datastore memory` on a random loopback port with a fresh key for each scope. It prints one line:
 
 ```json
-{"url":"http://127.0.0.1:53121","keys":{"check":"tupl_...","read":"tupl_...","write":"tupl_...","admin":"tupl_...","unknown":"tupl_..."}}
+{"url":"http://127.0.0.1:53121","admin":"http://127.0.0.1:53122","keys":{"check":"tupl_...","read":"tupl_...","write":"tupl_...","admin":"tupl_...","unknown":"tupl_..."}}
 ```
 
-`unknown` is well-formed but not on the server. The server stops when the helper's stdin closes. Start one helper per case, so every case starts from an empty store, and pass the case's `server` and `limits` entries as flags after `--`: `{"max-page-size": 2}` becomes `-- --max-page-size=2`. A runner skips only when `TUPL_TESTSERVER` is unset; `make` always sets it.
+`admin` is the base URL of the server's admin listener, which serves `/metrics` with no key. `unknown` is well-formed but not on the server. The server stops when the helper's stdin closes. Start one helper per case, so every case starts from an empty store, and pass the case's `server` and `limits` entries as flags after `--`: `{"max-page-size": 2}` becomes `-- --max-page-size=2`. A runner skips only when `TUPL_TESTSERVER` is unset; `make` always sets it.
 
 ## A case
 
@@ -44,12 +44,13 @@ Every step has an `op` and may have:
 - `page_size`: the page size of reads and lookups;
 - `error` and `reason`: the call must fail with this code (invalid_argument, failed_precondition, ...) and, when given, this reason (precondition, no_schema, orphans, bad_token, ...);
 - `save`: keep the call's token (writes and schema calls) under this name;
-- `want`: what the call returns, compared as JSON.
+- `want`: what the call returns, compared as JSON;
+- `legacy_allowed`, on a check and on each check of a check_all: true or false, another system's decision, which the runner sends with the SDK's option for it (`ComparedWith` in Go). When it is absent, the SDK sends nothing.
 
 | op | fields | want |
 |---|---|---|
-| check | resource, permission, subject | bool |
-| check_all | checks: [{resource, permission, subject}] | [bool] |
+| check | resource, permission, subject, legacy_allowed | bool |
+| check_all | checks: [{resource, permission, subject, legacy_allowed}] | [bool] |
 | explain | resource, permission, subject, relationships | bool. Every listed relationship must appear in the explanation tree. |
 | grant, revoke | relationships | (none) |
 | write | touch, create, delete; require, forbid (before) and ensure, ensure_none (after) filters | (none) |
@@ -59,6 +60,7 @@ Every step has an `op` and may have:
 | expand | resource, relation | the sorted set of subjects anywhere in the tree |
 | read_schema | | the schema text; without want, the case's schema |
 | write_schema | schema, force, dry_run | {"orphans": total stranded, "warnings": count} |
+| compared | | the checks the server compared, by outcome: `{"agree": 2, "tupl_allows": 1}`. The runner GETs `<admin>/metrics` and sums `tupl_compared_checks_total` by its `outcome` label over every other label, leaving out outcomes with a count of zero, so no comparisons is `{}`. Only a runner against a server can run it. |
 
 A filter is `{"resource_type", "resource_id", "relation", "subject": {"type", "id", "relation", "non_wildcard"}}`, with every field optional. Relationships, objects and subjects are strings: `document:readme#owner@user:alice`, `document:readme`, `team:eng#member`.
 
@@ -66,7 +68,9 @@ The Go runner refuses a case file that would check nothing on some step, so no r
 - an unknown field, op, code, reason or limit;
 - a read op (check, check_all, explain, read, lookup, lookup_subjects, expand) with neither `want` nor `error`;
 - `save` on an op that returns no token (only grant, revoke, write, read_schema and write_schema do);
-- a `reason` without an `error`, or an `error` step with `want` or `save`.
+- a `reason` without an `error`, or an `error` step with `want` or `save`;
+- a compared step without `want`, or with `error`;
+- `legacy_allowed` on a step whose op isn't check (a check_all carries it on its checks).
 
 ## Reasons no case can reach
 

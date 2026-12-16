@@ -12,11 +12,13 @@ import (
 	"time"
 )
 
-// Server is a test server the helper started: its URL, and a key for each
-// of check, read, write and admin, plus unknown, a key it doesn't accept.
+// Server is a test server the helper started: its URL, its admin
+// listener's URL (which serves /metrics), and a key for each of check,
+// read, write and admin, plus unknown, a key it doesn't accept.
 type Server struct {
-	URL  string            `json:"url"`
-	Keys map[string]string `json:"keys"`
+	URL   string            `json:"url"`
+	Admin string            `json:"admin"`
+	Keys  map[string]string `json:"keys"`
 }
 
 // Start runs the helper (sdk/conformance/testserver) for c, with c's

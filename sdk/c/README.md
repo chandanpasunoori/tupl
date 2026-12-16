@@ -15,7 +15,7 @@ tupl_grant(z, NULL, &bob, 1, &tok, &err);
 
 /* Read at least as fresh as the grant. */
 tupl_call fresh = {TUPL_AT_LEAST, tok.s, 0};
-tupl_check_request req = {{"document", "readme"}, "edit", {"user", "bob", NULL}};
+tupl_check_request req = {{"document", "readme"}, "edit", {"user", "bob", NULL}, TUPL_LEGACY_NONE};
 bool allowed;
 if (tupl_check(z, &fresh, &req, &allowed, &err) != TUPL_OK) { /* err.code, err.reason, err.message */ }
 
@@ -28,6 +28,18 @@ tupl_client_free(z);
 ```
 
 [examples/quickstart.c](examples/quickstart.c) is a full program; `make examples` runs it against a real server and checks what it prints.
+
+## Comparing with another system
+
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+
+```c
+tupl_check_request req = {{"document", "readme"}, "edit", {"user", "bob", NULL}, TUPL_LEGACY_NONE};
+req.legacy = legacy_allowed ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED;
+tupl_check(z, NULL, &req, &allowed, &err);
+```
+
+`tupl_check_all` takes it on each request. `TUPL_LEGACY_NONE`, which is zero, sends none, so a zero-initialised request carries no decision; any other value is `invalid_argument`.
 
 ## Build
 

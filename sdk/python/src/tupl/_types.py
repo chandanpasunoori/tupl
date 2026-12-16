@@ -74,6 +74,15 @@ class CheckRequest:
     resource: ObjectRef
     permission: str
     subject: Subject
+    # Another system's decision for the same question; None sends none.
+    legacy_allowed: bool | None = None
+
+    def compared_with(self, allowed: bool) -> CheckRequest:
+        """The check, carrying another system's decision for the same
+        question, such as the system tupl replaces. The answer doesn't
+        change: the server compares the two, counts the outcome and logs a
+        disagreement."""
+        return dataclasses.replace(self, legacy_allowed=allowed)
 
 
 @dataclass(frozen=True)
@@ -342,6 +351,9 @@ def coerce(cls: type, v: Any) -> Any:
         elif f.name == "non_wildcard":
             if not isinstance(x, bool):
                 raise invalid(f"{what}: non_wildcard must be a bool")
+        elif f.name == "legacy_allowed":
+            if x is not None and not isinstance(x, bool):
+                raise invalid(f"{what}: legacy_allowed must be a bool or None")
         elif f.name == "relation" and cls is SubjectFilter:
             if x is not None and not isinstance(x, str):
                 raise invalid(f"{what}: relation must be a str or None")

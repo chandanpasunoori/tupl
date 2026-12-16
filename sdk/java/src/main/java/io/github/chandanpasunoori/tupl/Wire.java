@@ -156,7 +156,15 @@ final class Wire {
         o.put("permission", r.permission());
         o.set("subject", subject(r.subject()));
         o.put("explain", explain);
+        legacy(o, r);
         return o;
+    }
+
+    // A check's other decision: true and false are both decisions, so the field is there only when it was set.
+    private static void legacy(ObjectNode o, CheckRequest r) {
+        if (r.legacyAllowed() != null) {
+            o.put("legacyAllowed", r.legacyAllowed().booleanValue());
+        }
     }
 
     static ObjectNode checkAll(Consistency c, List<CheckRequest> rs) {
@@ -168,6 +176,7 @@ final class Wire {
             it.set("resource", object(Tupl.need(r, "a check").resource()));
             it.put("permission", r.permission());
             it.set("subject", subject(r.subject()));
+            legacy(it, r);
             items.add(it);
         }
         return o;

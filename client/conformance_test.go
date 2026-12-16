@@ -49,15 +49,15 @@ func run(m *testing.M) (int, error) {
 
 // The SDK conformance cases against a real `tupl serve`.
 func TestConformance(t *testing.T) {
-	conformance.Run(t, conformance.Target{Name: "remote", Open: func(t *testing.T, c conformance.Case) func(string, int) tupl.API {
+	conformance.Run(t, conformance.Target{Name: "remote", Open: func(t *testing.T, c conformance.Case) conformance.Opened {
 		s := conformance.Start(t, helper, c)
-		return func(key string, n int) tupl.API {
+		return conformance.Opened{Admin: s.Admin, API: func(key string, n int) tupl.API {
 			k, ok := s.Keys[key]
 			if !ok {
 				t.Fatalf("%s: no key %q", c.File, key)
 			}
 			return client.New(s.URL, k, client.WithPageSize(n))
-		}
+		}}
 	}})
 }
 

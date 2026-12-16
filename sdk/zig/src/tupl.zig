@@ -210,6 +210,10 @@ pub const CheckRequest = struct {
     resource: Object,
     permission: []const u8,
     subject: Subject,
+    /// Another system's decision for the same question, such as the system
+    /// tupl replaces. The answer doesn't change: the server compares the
+    /// two, counts the outcome and logs a disagreement. null sends none.
+    legacy_allowed: ?bool = null,
 };
 
 pub const LookupRequest = struct {
@@ -689,7 +693,8 @@ pub const Client = struct {
     }
 
     fn cCheck(a: std.mem.Allocator, r: CheckRequest, d: ?*Diagnostics) Error!c.tupl_check_request {
-        return .{ .resource = try cObject(a, r.resource, d), .permission = try cstr(a, r.permission, d), .subject = try cSubject(a, r.subject, d) };
+        const legacy: c.tupl_legacy = if (r.legacy_allowed) |allowed| (if (allowed) c.TUPL_LEGACY_ALLOWED else c.TUPL_LEGACY_DENIED) else c.TUPL_LEGACY_NONE;
+        return .{ .resource = try cObject(a, r.resource, d), .permission = try cstr(a, r.permission, d), .subject = try cSubject(a, r.subject, d), .legacy = legacy };
     }
 
     /// A filter in the arena, so its subject's address stays put.

@@ -69,7 +69,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         abort();
     }
     tupl__set_transport(z, transport, &in);
-    tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}};
+    tupl_check_request req = {{"document", "readme"}, "edit", {"user", "alice", NULL}, TUPL_LEGACY_NONE};
     tupl_check_request reqs[3] = {req, req, req};
     tupl_relationship rel = {{"document", "readme"}, "editor", {"user", "bob", NULL}};
     bool allowed[3];

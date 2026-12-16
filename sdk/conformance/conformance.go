@@ -11,10 +11,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
+	"maps"
+	"net/http"
 	"path"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +66,8 @@ type Step struct {
 	// Save keeps the token of a write or a schema read under this name.
 	Save string          `json:"save"`
 	Want json.RawMessage `json:"want"`
+	// LegacyAllowed is another system's decision, sent with a check.
+	LegacyAllowed *bool `json:"legacy_allowed"`
 
 	Resource      string   `json:"resource"`
 	Permission    string   `json:"permission"`
@@ -86,9 +92,10 @@ type Step struct {
 
 // Check is one item of a check_all step.
 type Check struct {
-	Resource   string `json:"resource"`
-	Permission string `json:"permission"`
-	Subject    string `json:"subject"`
+	Resource      string `json:"resource"`
+	Permission    string `json:"permission"`
+	Subject       string `json:"subject"`
+	LegacyAllowed *bool  `json:"legacy_allowed"`
 }
 
 // Filter is a relationship filter.
@@ -164,8 +171,12 @@ func validate(c Case) error {
 	}
 	for i, s := range c.Steps {
 		switch {
-		case !reads[s.Op] && !tokenOps[s.Op]:
+		case !reads[s.Op] && !tokenOps[s.Op] && s.Op != "compared":
 			return fmt.Errorf("step %d: unknown op %q", i, s.Op)
+		case s.Op == "compared" && (s.Want == nil || s.Error != ""):
+			return fmt.Errorf("step %d (compared): give want, the counts by outcome, and no error", i)
+		case s.LegacyAllowed != nil && s.Op != "check":
+			return fmt.Errorf("step %d (%s): legacy_allowed goes on a check, or on the checks of a check_all", i, s.Op)
 		case reads[s.Op] && s.Want == nil && s.Error == "":
 			return fmt.Errorf("step %d (%s): it checks nothing; give want or error", i, s.Op)
 		case s.Save != "" && !tokenOps[s.Op]:
@@ -187,9 +198,18 @@ func validate(c Case) error {
 type Target struct {
 	// Name is what the cases' skip lists call it: remote or embedded.
 	Name string
-	// Open starts a fresh, empty store for c. It returns the API as each
-	// key sees it, with page size n (0 for the default).
-	Open func(t *testing.T, c Case) func(key string, n int) tupl.API
+	// Open starts a fresh, empty store for c.
+	Open func(t *testing.T, c Case) Opened
+}
+
+// Opened is the store Open started for a case.
+type Opened struct {
+	// API is the API as each key sees it, with page size n (0 for the
+	// default).
+	API func(key string, n int) tupl.API
+	// Admin is the base URL of the server's admin listener, which serves
+	// /metrics, or empty when there is no server. The compared op needs it.
+	Admin string
 }
 
 // Run runs every case against target, each in its own subtest.
@@ -203,7 +223,8 @@ func Run(t *testing.T, target Target) {
 			if why := c.Skip[target.Name]; why != "" {
 				t.Skip(why)
 			}
-			r := &run{t: t, c: c, api: target.Open(t, c), tokens: map[string]tupl.Token{}}
+			o := target.Open(t, c)
+			r := &run{t: t, c: c, api: o.API, admin: o.Admin, tokens: map[string]tupl.Token{}}
 			r.setup()
 			for i, s := range c.Steps {
 				r.step(i, s)
@@ -216,6 +237,7 @@ type run struct {
 	t      *testing.T
 	c      Case
 	api    func(key string, n int) tupl.API
+	admin  string
 	tokens map[string]tupl.Token
 }
 
@@ -277,7 +299,13 @@ func (r *run) step(i int, s Step) {
 		ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
 		defer cancel()
 	}
-	got, tok, err := r.call(ctx, api, s)
+	var got any
+	var tok tupl.Token
+	if s.Op == "compared" {
+		got, err = r.compared(ctx)
+	} else {
+		got, tok, err = r.call(ctx, api, s)
+	}
 	if s.Error != "" {
 		switch {
 		case err == nil:
@@ -344,7 +372,7 @@ func (r *run) consistency(s string) (tupl.Consistency, error) {
 func (r *run) call(ctx context.Context, api tupl.API, s Step) (any, tupl.Token, error) {
 	switch s.Op {
 	case "check":
-		c, err := checkOf(Check{s.Resource, s.Permission, s.Subject})
+		c, err := checkOf(Check{s.Resource, s.Permission, s.Subject, s.LegacyAllowed})
 		if err != nil {
 			return nil, "", err
 		}
@@ -362,7 +390,7 @@ func (r *run) call(ctx context.Context, api tupl.API, s Step) (any, tupl.Token, 
 		out, err := api.CheckAll(ctx, cs...)
 		return out, "", err
 	case "explain":
-		c, err := checkOf(Check{s.Resource, s.Permission, s.Subject})
+		c, err := checkOf(Check{Resource: s.Resource, Permission: s.Permission, Subject: s.Subject})
 		if err != nil {
 			return nil, "", err
 		}
@@ -510,7 +538,63 @@ func checkOf(c Check) (tupl.CheckRequest, error) {
 	if err != nil {
 		return tupl.CheckRequest{}, err
 	}
-	return tupl.Subject(sub).Can(c.Permission).On(res.Type, res.ID), nil
+	req := tupl.Subject(sub).Can(c.Permission).On(res.Type, res.ID)
+	if c.LegacyAllowed != nil {
+		req = req.ComparedWith(*c.LegacyAllowed)
+	}
+	return req, nil
+}
+
+// compared reads the server's tupl_compared_checks_total, by outcome.
+func (r *run) compared(ctx context.Context) (map[string]int, error) {
+	if r.admin == "" {
+		return nil, errors.New("the compared op reads a server's metrics, and this runner has no server; skip the case for it")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.admin+"/metrics", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET /metrics: %s", resp.Status)
+	}
+	return comparedCounts(string(body))
+}
+
+// comparedCounts sums tupl_compared_checks_total in Prometheus's text format
+// by its outcome label, over every other label, and leaves out outcomes
+// with a count of zero.
+func comparedCounts(text string) (map[string]int, error) {
+	out := map[string]int{}
+	for line := range strings.Lines(text) {
+		labels, ok := strings.CutPrefix(line, "tupl_compared_checks_total{")
+		if !ok {
+			continue
+		}
+		_, outcome, ok := strings.Cut(labels, `outcome="`)
+		if ok {
+			outcome, _, ok = strings.Cut(outcome, `"`)
+		}
+		fields := strings.Fields(line)
+		if !ok || len(fields) < 2 {
+			return nil, fmt.Errorf("a metrics line without an outcome and a count: %q", line)
+		}
+		n, err := strconv.ParseFloat(fields[len(fields)-1], 64)
+		if err != nil {
+			return nil, fmt.Errorf("a metrics line without a count: %q", line)
+		}
+		out[outcome] += int(n)
+	}
+	maps.DeleteFunc(out, func(_ string, n int) bool { return n == 0 })
+	return out, nil
 }
 
 func parseRels(ss []string) ([]tupl.Relationship, error) {

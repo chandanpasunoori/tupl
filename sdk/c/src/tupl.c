@@ -702,8 +702,23 @@ static bool add_consistency(cJSON *o, const tupl_call *call, tupl_error *err) {
     return false;
 }
 
-static bool add_check(cJSON *o, const tupl_check_request *r) {
-    return r && add_object(o, "resource", r->resource) && add_str(o, "permission", r->permission) && add_subject(o, "subject", r->subject);
+/* A check's other decision: true and false are both decisions, so the field
+ * is there only when it was set. */
+static bool add_legacy(cJSON *o, tupl_legacy legacy, tupl_error *err) {
+    switch (legacy) {
+    case TUPL_LEGACY_NONE:
+        return true;
+    case TUPL_LEGACY_ALLOWED:
+    case TUPL_LEGACY_DENIED:
+        return cJSON_AddBoolToObject(o, "legacyAllowed", legacy == TUPL_LEGACY_ALLOWED) != NULL;
+    }
+    invalid(err, "an unknown legacy decision");
+    return false;
+}
+
+static bool add_check(cJSON *o, const tupl_check_request *r, tupl_error *err) {
+    return r && add_object(o, "resource", r->resource) && add_str(o, "permission", r->permission) &&
+           add_subject(o, "subject", r->subject) && add_legacy(o, r->legacy, err);
 }
 
 /* A request that couldn't be built: a NULL where a value belongs, unless
@@ -1070,7 +1085,7 @@ static tupl_code check_call(tupl_client *z, const tupl_call *call, const tupl_ch
     }
     ok(err);
     cJSON *b = cJSON_CreateObject();
-    if (!b || !add_consistency(b, call, err) || !add_check(b, req) || !cJSON_AddBoolToObject(b, "explain", explain)) {
+    if (!b || !add_consistency(b, call, err) || !add_check(b, req, err) || !cJSON_AddBoolToObject(b, "explain", explain)) {
         cJSON_Delete(b);
         return bad_request(err);
     }
@@ -1127,7 +1142,7 @@ tupl_code tupl_check_all(tupl_client *z, const tupl_call *call, const tupl_check
     bool good = items && add_consistency(b, call, err);
     for (size_t i = 0; good && i < n; i++) {
         cJSON *it = cJSON_CreateObject();
-        good = it && cJSON_AddItemToArray(items, it) && add_check(it, &reqs[i]);
+        good = it && cJSON_AddItemToArray(items, it) && add_check(it, &reqs[i], err);
     }
     if (!good) {
         cJSON_Delete(b);

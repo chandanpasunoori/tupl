@@ -2,9 +2,10 @@
 // `tupl serve --datastore memory` on a random loopback port, with one fresh
 // key per scope. It prints one JSON line,
 //
-//	{"url":"http://127.0.0.1:N","keys":{"check":"...","read":"...","write":"...","admin":"...","unknown":"..."}}
+//	{"url":"http://127.0.0.1:N","admin":"http://127.0.0.1:M","keys":{"check":"...","read":"...","write":"...","admin":"...","unknown":"..."}}
 //
-// and stops the server when its stdin closes, so a runner that dies leaves
+// where admin is the admin listener's base URL, which serves /metrics. It
+// stops the server when its stdin closes, so a runner that dies leaves
 // nothing behind. Arguments after -- go to tupl serve, such as
 // --max-page-size=2. The tupl binary is the one next to this program, or
 // --tupl.
@@ -89,19 +90,21 @@ func run() error {
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 
-	// The server logs its real address once it listens. Until then the
+	// The server logs its real addresses once it listens. Until then the
 	// logs are kept, to explain a failed start.
-	url, early := make(chan string, 1), make(chan string, 1)
+	type addrs struct {
+		Msg   string `json:"msg"`
+		API   string `json:"api"`
+		Admin string `json:"admin"`
+	}
+	serving, early := make(chan addrs, 1), make(chan string, 1)
 	go func() {
 		var log strings.Builder
 		sc := bufio.NewScanner(logs)
 		for sc.Scan() {
-			var entry struct {
-				Msg string `json:"msg"`
-				API string `json:"api"`
-			}
+			var entry addrs
 			if json.Unmarshal(sc.Bytes(), &entry) == nil && entry.Msg == "tupl serving" {
-				url <- entry.API
+				serving <- entry
 				_, _ = io.Copy(io.Discard, logs)
 				return
 			}
@@ -110,8 +113,8 @@ func run() error {
 		early <- log.String()
 	}()
 	select {
-	case u := <-url:
-		out, _ := json.Marshal(map[string]any{"url": u, "keys": keys})
+	case a := <-serving:
+		out, _ := json.Marshal(map[string]any{"url": a.API, "admin": a.Admin, "keys": keys})
 		fmt.Println(string(out))
 	case log := <-early:
 		return fmt.Errorf("tupl serve exited (%w): %s", <-exited, log)

@@ -26,6 +26,16 @@ try {
 
 [examples/quickstart.cpp](examples/quickstart.cpp) is a full program; `make examples` runs it against a real server and checks what it prints.
 
+## Comparing with another system
+
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+
+```cpp
+bool ok = z.check(tupl::user("alice").can("edit").on("document", "readme").compared_with(legacy_allowed));
+```
+
+`check_all` takes it on each check. It is the request's `legacy_allowed`, a `std::optional<bool>`; empty, the default, sends none.
+
 ## Build
 
 ```sh

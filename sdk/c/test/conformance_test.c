@@ -113,7 +113,12 @@ static tupl_filter *filter(const cJSON *f) {
 
 static tupl_check_request check_of(const cJSON *o) {
     tupl_object r = object(str(o, "resource"));
-    return (tupl_check_request){r, str(o, "permission"), subject(str(o, "subject"))};
+    const cJSON *l = cJSON_GetObjectItemCaseSensitive(o, "legacy_allowed");
+    if (l && !cJSON_IsBool(l)) {
+        failf("legacy_allowed isn't a bool");
+    }
+    tupl_legacy legacy = !l ? TUPL_LEGACY_NONE : cJSON_IsTrue(l) ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED;
+    return (tupl_check_request){r, str(o, "permission"), subject(str(o, "subject")), legacy};
 }
 
 /* Ops. Each returns what the call gave, as JSON (NULL for nothing). */
@@ -379,7 +384,20 @@ static void run(const char *file, const cJSON *c, const test_server *srv) {
         }
         cJSON *got;
         tupl_token tok;
-        tupl_code code = call(z, &k, s, &got, &tok, &err);
+        tupl_code code;
+        if (strcmp(str(s, "op"), "compared") == 0) {
+            char why[512];
+            char *text = test_compared(srv, why, sizeof why);
+            if (!text) {
+                failf("%s", why);
+            }
+            got = text ? cJSON_Parse(text) : NULL;
+            free(text);
+            tok.s[0] = '\0';
+            code = TUPL_OK;
+        } else {
+            code = call(z, &k, s, &got, &tok, &err);
+        }
         const char *want_error = str(s, "error");
         if (code != TUPL_OK) {
             if (!*want_error) {

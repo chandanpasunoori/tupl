@@ -2,6 +2,7 @@
 
 #include "helper.h"
 
+#include <curl/curl.h>
 #include <dirent.h>
 #include <signal.h>
 #include <spawn.h>
@@ -72,10 +73,12 @@ bool test_server_start(test_server *s, const cJSON *c, char *why, size_t n) {
     close(out[0]);
     cJSON *v = cJSON_Parse(line);
     const cJSON *url = cJSON_GetObjectItemCaseSensitive(v, "url");
+    const cJSON *admin = cJSON_GetObjectItemCaseSensitive(v, "admin");
     snprintf(s->url, sizeof s->url, "%s", cJSON_IsString(url) ? url->valuestring : "");
+    snprintf(s->admin, sizeof s->admin, "%s", cJSON_IsString(admin) ? admin->valuestring : "");
     s->keys = cJSON_DetachItemFromObject(v, "keys");
     cJSON_Delete(v);
-    if (!s->url[0] || !s->keys) {
+    if (!s->url[0] || !s->admin[0] || !s->keys) {
         snprintf(why, n, "the test server printed %s", line);
         char ignored[256];
         test_server_stop(s, ignored, sizeof ignored);
@@ -123,6 +126,104 @@ const char *test_server_key(const test_server *s, const char *scope) {
     }
     const cJSON *k = cJSON_GetObjectItemCaseSensitive(s->keys, scope);
     return cJSON_IsString(k) ? k->valuestring : "";
+}
+
+typedef struct grow {
+    char *data;
+    size_t len;
+} grow;
+
+static size_t append(char *p, size_t size, size_t nmemb, void *arg) {
+    grow *g = arg;
+    size_t n = size * nmemb;
+    char *d = realloc(g->data, g->len + n + 1);
+    if (!d) {
+        return 0;
+    }
+    memcpy(d + g->len, p, n);
+    g->data = d;
+    g->len += n;
+    g->data[g->len] = '\0';
+    return n;
+}
+
+char *test_compared(const test_server *s, char *why, size_t n) {
+    char url[160];
+    snprintf(url, sizeof url, "%s/metrics", s->admin);
+    grow body = {NULL, 0};
+    long status = 0;
+    CURL *h = curl_easy_init();
+    CURLcode rc = CURLE_FAILED_INIT;
+    if (h) {
+        curl_easy_setopt(h, CURLOPT_URL, url);
+        curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, append);
+        curl_easy_setopt(h, CURLOPT_WRITEDATA, &body);
+        curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, 10000L);
+        rc = curl_easy_perform(h);
+        curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
+        curl_easy_cleanup(h);
+    }
+    if (rc != CURLE_OK || status != 200 || !body.data) {
+        snprintf(why, n, "GET %s: %s, status %ld", url, curl_easy_strerror(rc), status);
+        free(body.data);
+        return NULL;
+    }
+    const char *prefix = "tupl_compared_checks_total{";
+    char names[16][64];
+    double counts[16];
+    int k = 0;
+    bool good = true;
+    for (char *line = body.data; good && line && *line;) {
+        char *end = strchr(line, '\n');
+        if (end) {
+            *end = '\0';
+        }
+        if (strncmp(line, prefix, strlen(prefix)) == 0) {
+            const char *o = strstr(line, "outcome=\"");
+            const char *q = o ? strchr(o + 9, '"') : NULL;
+            const char *sp = strrchr(line, ' ');
+            good = q && sp && q - (o + 9) < 64;
+            if (!good) {
+                snprintf(why, n, "a metrics line without an outcome and a count: %s", line);
+                break;
+            }
+            char name[64];
+            snprintf(name, sizeof name, "%.*s", (int)(q - (o + 9)), o + 9);
+            int i = 0;
+            while (i < k && strcmp(names[i], name) != 0) {
+                i++;
+            }
+            if (i == k) {
+                if (k == 16) {
+                    snprintf(why, n, "more than 16 outcomes");
+                    good = false;
+                    break;
+                }
+                snprintf(names[k], sizeof names[k], "%s", name);
+                counts[k++] = 0;
+            }
+            counts[i] += strtod(sp + 1, NULL);
+        }
+        line = end ? end + 1 : NULL;
+    }
+    free(body.data);
+    if (!good) {
+        return NULL;
+    }
+    cJSON *out = cJSON_CreateObject();
+    for (int i = 0; i < k; i++) {
+        if (counts[i] != 0) {
+            cJSON_AddNumberToObject(out, names[i], counts[i]);
+        }
+    }
+    char *printed = cJSON_PrintUnformatted(out);
+    char *text = printed ? strdup(printed) : NULL;
+    cJSON_free(printed);
+    cJSON_Delete(out);
+    if (!text) {
+        snprintf(why, n, "out of memory");
+    }
+    return text;
 }
 
 char *test_slurp(const char *path) {

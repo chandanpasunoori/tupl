@@ -355,6 +355,43 @@ test "builders send what every SDK sends" {
     try testing.expectEqual(@as(c_int, 1), s.count());
 }
 
+fn legacySent(o: std.json.Value) []const u8 {
+    const v = o.object.get("legacyAllowed") orelse return "unset";
+    return if (v != .bool) "not a bool" else if (v.bool) "true" else "false";
+}
+
+test "another system's decision is sent only when it was given" {
+    // false is a decision too, so an unset one must not go out as false.
+    const yes = "{\"result\":\"RESULT_HAS_PERMISSION\"}";
+    const s = Server.start(&replyJson, body("{\"result\":\"RESULT_HAS_PERMISSION\",\"results\":[" ++ yes ++ "," ++ yes ++ "," ++ yes ++ "]}"));
+    defer s.stop();
+    var z = try client(s);
+    defer z.deinit();
+    var said_yes = alice_edits;
+    said_yes.legacy_allowed = true;
+    var said_no = alice_edits;
+    said_no.legacy_allowed = false;
+    const reqs = [_]tupl.CheckRequest{ said_yes, said_no, alice_edits };
+    const want = [_][]const u8{ "true", "false", "unset" };
+    for (reqs) |r| try testing.expect(try z.check(r, .{}));
+    var allowed: [3]bool = undefined;
+    try z.checkAll(&reqs, &allowed, .{});
+    try testing.expectEqual([3]bool{ true, true, true }, allowed);
+    for (0..4) |i| {
+        const sent = try s.body(@intCast(i));
+        defer testing.allocator.free(sent);
+        const b = try std.json.parseFromSlice(std.json.Value, testing.allocator, sent, .{});
+        defer b.deinit();
+        if (i < 3) {
+            try testing.expectEqualStrings(want[i], legacySent(b.value));
+        } else {
+            const items = b.value.object.get("items").?.array.items;
+            try testing.expectEqual(@as(usize, 3), items.len);
+            for (items, want) |it, w| try testing.expectEqualStrings(w, legacySent(it));
+        }
+    }
+}
+
 fn readTable(name: []const u8) !std.json.Parsed(std.json.Value) {
     var path: [128]u8 = undefined;
     const p = try std.fmt.bufPrint(&path, "../conformance/{s}", .{name});

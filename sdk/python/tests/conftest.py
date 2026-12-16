@@ -36,6 +36,8 @@ def helper(tmp_path_factory: pytest.TempPathFactory) -> str:
 class Server:
     url: str
     keys: dict[str, str]
+    # The admin listener, which serves /metrics.
+    admin: str = ""
 
 
 @pytest.fixture
@@ -56,7 +58,7 @@ def start(helper: str) -> Iterator[Callable[..., Server]]:
             p.wait(10)
             raise RuntimeError(f"the test server exited before printing its address: {''.join(stderr)}")
         s = json.loads(line)
-        return Server(s["url"], {**s["keys"], "none": ""})
+        return Server(s["url"], {**s["keys"], "none": ""}, s["admin"])
 
     yield run
     for p, stderr in procs:
