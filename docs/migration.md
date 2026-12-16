@@ -9,6 +9,41 @@ Moving an application's access control from another system to tupl is safe when 
 
 Replay and compare run on a snapshot in memory: a validation file, a listing, or a server's schema and relationships read at one revision. They never put their work on a production server.
 
+## The steps
+
+A migration that never surprises anyone goes in this order. Until the last step, the old system still decides, so going back is always a configuration change.
+
+1. **Model.** Write the old system's rules as a schema. Write a [validation file](schema.md#validation-files) with the cases you know: who must and mustn't have access, and why. `tupl validate` runs it, and the [playground](https://chandanpasunoori.github.io/tupl/playground/) lets you try changes.
+2. **Translate.** Turn the old system's grants into relationships, a line each. Export from the old system a listing of all the access it gives, a line per access, for the types and permissions you're moving.
+3. **Plan the import.** `tupl rel import translated.txt --dry-run --legacy listing.txt` shows what the import would give and take away, and whether anything widens beyond the listing. Fix the translation or the schema until nothing does. See [importing and backfilling](#importing-and-backfilling).
+4. **Import, and keep it current.** Import with `--legacy`, which refuses the import if anything widens. From then on, the application writes every change to both systems.
+5. **Replay.** Check a file of the old system's recent decisions against tupl, offline: `tupl replay decisions.txt server`. See [replay](#replay).
+6. **Compare everything.** `tupl compare listing.txt server` lists every access only one side gives, grouped by cause. Repeat steps 3 to 6 until the differences are ones you meant. See [compare](#compare).
+7. **Shadow.** In production, send the old system's decision with each check, as `legacy_allowed` ([below](#shadow-mode-from-each-sdk)). tupl counts how the answers compare and logs each disagreement with its cause, and the application still acts on the old answer. Alert on any `tupl_allows`. Watch `tupl_denies` fall to zero, or to the differences you meant.
+8. **Switch.** Act on tupl's answer. Keep sending the old system's decision for as long as it runs, so a regression shows up in the same counter.
+9. **Retire.** Stop writing to the old system, then stop sending its decision.
+
+Every step before 8 is safe to repeat, and none of them change what users can do.
+
+## Shadow mode from each SDK
+
+Send the old system's decision with each check you already make. tupl answers as usual, and counts how the two compare in `tupl_compared_checks_total`. See [comparing with another system](server.md#comparing-with-another-system) for the outcomes, the decision log and the alert to set.
+
+Go:
+
+```go
+allowed, err := z.Check(ctx, tupl.User("alice").Can("view").On("document", "readme").ComparedWith(legacyAllowed))
+```
+
+Over HTTP, as JSON:
+
+```
+POST /tupl.v1.PermissionsService/Check
+{"resource":{"type":"document","id":"readme"},"permission":"view","subject":{"type":"user","id":"alice"},"legacyAllowed":true}
+```
+
+In a BulkCheck, each item takes its own `legacyAllowed`. Leave it out of a check the old system didn't decide: a check without it isn't compared.
+
 ## Replay
 
 ```
