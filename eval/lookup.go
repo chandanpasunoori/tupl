@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/chandanpasunoori/tupl/datastore"
+	"github.com/chandanpasunoori/tupl/schema"
 	"github.com/chandanpasunoori/tupl/tuple"
 )
 
@@ -98,7 +99,7 @@ func (e *Evaluator) LookupSubjects(ctx context.Context, res tuple.Object, permis
 	if err := res.Validate(); err != nil {
 		return nil, "", datastore.Invalid("resource %s: %v", res, err)
 	}
-	known, err := e.KnownSubjects(ctx, subjectType)
+	known, err := e.subjectCandidates(ctx, res, permission, subjectType)
 	if err != nil {
 		return nil, "", err
 	}
@@ -117,6 +118,107 @@ func (e *Evaluator) LookupSubjects(ctx context.Context, res tuple.Object, permis
 		}
 	}
 	return ids, "", nil
+}
+
+// subjectCandidates returns, sorted, the ids of type subjectType that could
+// have permission on res: those named by a relationship on a node a walk
+// forward from res#permission reaches, through computed relations, subject
+// sets and arrows, leaving out the subtracted side of each exclusion, which
+// only takes away. Every subject a check allows is among them, so each is
+// then checked. A wildcard of the type on the way means everyone, and a walk
+// past reachWork times MaxWork nodes stops; either way it falls back to
+// every known subject, which is always enough.
+func (e *Evaluator) subjectCandidates(ctx context.Context, res tuple.Object, permission, subjectType string) ([]string, error) {
+	type node struct {
+		obj tuple.Object
+		rel string
+	}
+	seen := map[node]bool{}
+	ids := map[string]bool{}
+	everyone := false
+	var visit func(n node) error
+	var walk func(obj tuple.Object, x schema.Expr) error
+	visit = func(n node) error {
+		if everyone || seen[n] {
+			return nil
+		}
+		if len(seen) >= reachWork*e.opts.MaxWork {
+			everyone = true
+			return nil
+		}
+		seen[n] = true
+		m := e.schema.Member(n.obj.Type, n.rel)
+		switch {
+		case m == nil:
+			return nil
+		case m.Kind == schema.Permission:
+			return walk(n.obj, m.Expr)
+		}
+		for r, err := range e.reader.Query(ctx, datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel}, datastore.Page{}) {
+			if err != nil {
+				return err
+			}
+			s := r.Subject
+			switch {
+			case s.Relation != "":
+				if err := visit(node{s.Object(), s.Relation}); err != nil {
+					return err
+				}
+			case s.Type != subjectType:
+			case s.IsWildcard():
+				everyone = true
+				return nil
+			default:
+				ids[s.ID] = true
+			}
+		}
+		return nil
+	}
+	walk = func(obj tuple.Object, x schema.Expr) error {
+		switch x := x.(type) {
+		case *schema.Ref:
+			return visit(node{obj, x.Name})
+		case *schema.Union:
+			for _, it := range x.Items {
+				if err := walk(obj, it); err != nil {
+					return err
+				}
+			}
+		case *schema.Intersect:
+			for _, it := range x.Items {
+				if err := walk(obj, it); err != nil {
+					return err
+				}
+			}
+		case *schema.Exclude:
+			return walk(obj, x.Base)
+		case *schema.Arrow:
+			for r, err := range e.reader.Query(ctx, datastore.Filter{ResourceType: obj.Type, ResourceID: obj.ID, Relation: x.Left}, datastore.Page{}) {
+				if err != nil {
+					return err
+				}
+				if r.Subject.IsWildcard() || e.schema.Member(r.Subject.Type, x.Right) == nil {
+					continue
+				}
+				if err := visit(node{r.Subject.Object(), x.Right}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := visit(node{res, permission}); err != nil {
+		return nil, err
+	}
+	if everyone {
+		return e.KnownSubjects(ctx, subjectType)
+	}
+	out := make([]string, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // KnownSubjects returns, sorted, every id of type typ the store mentions as

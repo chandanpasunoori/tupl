@@ -105,3 +105,67 @@ func BenchmarkLookupTarget(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkLookupSubjectsTarget lists who can view a document at the
+// target size, in pages of 1000: with the forward walk ("walk"), and as it
+// was done before, checking every user the store mentions ("known"), to
+// show what the walk saves. Both must find the same users.
+func BenchmarkLookupSubjectsTarget(b *testing.B) {
+	s, err := schema.Load(workload.Schema)
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, how := range []string{"walk", "known"} {
+		b.Run("memory/"+how, func(b *testing.B) {
+			ds := loadTarget(b, "memory")
+			head, err := ds.Head(ctx)
+			if err != nil {
+				b.Fatal(err)
+			}
+			reader := ds.At(head)
+			var times []time.Duration
+			found := 0
+			b.ResetTimer()
+			for i := range b.N {
+				res := tuple.Object{Type: "document", ID: fmt.Sprintf("d%d", (i*7919)%workload.Target.Documents)}
+				start := time.Now()
+				ev := New(s, reader, Options{})
+				if how == "walk" {
+					for after := ""; ; {
+						ids, next, err := ev.LookupSubjects(ctx, res, "view", "user", after, 1000)
+						if err != nil {
+							b.Fatal(err)
+						}
+						found += len(ids)
+						if next == "" {
+							break
+						}
+						after = next
+					}
+				} else {
+					known, err := ev.KnownSubjects(ctx, "user")
+					if err != nil {
+						b.Fatal(err)
+					}
+					for _, id := range known {
+						r, err := ev.Check(ctx, Request{Resource: res, Permission: "view", Subject: tuple.Subject{Type: "user", ID: id}})
+						if err != nil {
+							b.Fatal(err)
+						}
+						if r == Allowed {
+							found++
+						}
+					}
+				}
+				times = append(times, time.Since(start))
+			}
+			b.StopTimer()
+			slices.Sort(times)
+			ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+			b.ReportMetric(ms(times[len(times)/2]), "p50-ms")
+			b.ReportMetric(ms(times[min(len(times)-1, len(times)*99/100)]), "p99-ms")
+			b.ReportMetric(float64(found)/float64(b.N), "users/lookup")
+		})
+	}
+}

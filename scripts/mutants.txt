@@ -991,3 +991,9 @@ c explanation drops conditional @@ sdk/c/src/tupl.c @@ c @@ e->conditional = rd_
 c explanation takes a conditional of the wrong type @@ sdk/c/src/tupl.c @@ c @@ e->conditional = rd_bool(r, o, "conditional"); @@ e->conditional = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "conditional"));
 cpp explanation drops conditional @@ sdk/cpp/src/tupl.cpp @@ cpp @@ e.note, {}, e.more, e.conditional}; @@ e.note, {}, e.more, false};
 zig explanation drops conditional @@ sdk/zig/src/tupl.zig @@ zig @@ return e.raw.conditional; @@ return e.raw.conditional and false;
+subject lookup skips subject sets @@ eval/lookup.go @@ ./eval @@ if err := visit(node{s.Object(), s.Relation}); err != nil { @@ if err := error(nil); err != nil {
+subject lookup skips arrows @@ eval/lookup.go @@ ./eval @@ if err := visit(node{r.Subject.Object(), x.Right}); err != nil { @@ if err := error(nil); err != nil {
+subject lookup ignores a wildcard @@ eval/lookup.go @@ ./eval @@ case s.IsWildcard():<NL><TAB><TAB><TAB><TAB>everyone = true @@ case s.IsWildcard():<NL><TAB><TAB><TAB><TAB>everyone = false
+subject lookup walks a union's first item @@ eval/lookup.go @@ ./eval @@ case *schema.Union:<NL><TAB><TAB><TAB>for _, it := range x.Items { @@ case *schema.Union:<NL><TAB><TAB><TAB>for _, it := range x.Items[:1] {
+subject lookup walks the subtracted side @@ eval/lookup.go @@ ./eval @@ return walk(obj, x.Base) @@ return walk(obj, x.Sub)
+subject lookup skips computed relations @@ eval/lookup.go @@ ./eval @@ case *schema.Ref:<NL><TAB><TAB><TAB>return visit(node{obj, x.Name}) @@ case *schema.Ref:<NL><TAB><TAB><TAB>return visit(node{obj, x.Name + "!"})
