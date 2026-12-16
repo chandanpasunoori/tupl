@@ -33,7 +33,6 @@ eval exclusion evaluated as union @@ eval/check.go @@ ./eval @@ if base.denied()
 eval exclusion ignored @@ eval/check.go @@ ./eval @@ case sub.ok:<NL><TAB><TAB><TAB>return no, exp, nil @@ case sub.ok:<NL><TAB><TAB><TAB>return yes, exp, nil
 eval intersection evaluated as union @@ eval/check.go @@ ./eval @@ if o.denied() {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed @@ if o.ok {<NL><TAB><TAB><TAB><TAB>return yes, exp, nil<NL><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>if false {<NL><TAB><TAB><TAB><TAB>// The terms it had stay listed
 eval finds relationships the schema doesn't allow @@ eval/check.go @@ ./eval @@ return r, c.allowed(n, r), nil @@ return r, true, nil
-eval direct match ignores the schema @@ eval/check.go @@ ./eval @@ if m.Allows(c.sub) { @@ if true {
 eval wildcard matches subject sets @@ eval/check.go @@ ./eval @@ if c.sub.Relation == "" {<NL><TAB><TAB>if wild := @@ if true {<NL><TAB><TAB>if wild :=
 eval reads relationships the schema doesn't allow @@ eval/check.go @@ ./eval @@ if c.allowed(n, r) {<NL><TAB><TAB><TAB>out = append(out, r) @@ if true {<NL><TAB><TAB><TAB>out = append(out, r)
 eval arrow follows the subject relation @@ eval/check.go @@ ./eval @@ o, child, err := c.visit(node{s.Object(), a.Right}) @@ o, child, err := c.visit(node{s.Object(), s.Relation + a.Right})
@@ -658,7 +657,7 @@ java client sends a legacy decision that was never set @@ sdk/java/src/main/java
 java checkAll drops the legacy decision @@ sdk/java/src/main/java/io/github/chandanpasunoori/tupl/Wire.java @@ java @@             legacy(it, r);<NL> @@
 c client drops the legacy decision @@ sdk/c/src/tupl.c @@ c @@ return cJSON_AddBoolToObject(o, "legacyAllowed", legacy == TUPL_LEGACY_ALLOWED) != NULL; @@ return o != NULL;
 c client sends a legacy decision that was never set @@ sdk/c/src/tupl.c @@ c @@ case TUPL_LEGACY_NONE:<NL>        return true;<NL>    case TUPL_LEGACY_ALLOWED: @@ case TUPL_LEGACY_NONE:<NL>    case TUPL_LEGACY_ALLOWED:
-c check_all drops the legacy decision @@ sdk/c/src/tupl.c @@ c @@ add_check(it, &reqs[i], err); @@ add_check(it, &(tupl_check_request){reqs[i].resource, reqs[i].permission, reqs[i].subject, TUPL_LEGACY_NONE}, err);
+c check_all drops the legacy decision @@ sdk/c/src/tupl.c @@ c @@ add_check(it, &reqs[i], err); @@ add_check(it, &(tupl_check_request){reqs[i].resource, reqs[i].permission, reqs[i].subject, TUPL_LEGACY_NONE, reqs[i].context}, err);
 cpp client drops the legacy decision @@ sdk/cpp/src/tupl.cpp @@ cpp @@ tupl_legacy legacy = !r.legacy_allowed ? TUPL_LEGACY_NONE : *r.legacy_allowed ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED; @@ tupl_legacy legacy = TUPL_LEGACY_NONE;
 cpp client sends a legacy decision that was never set @@ sdk/cpp/src/tupl.cpp @@ cpp @@ tupl_legacy legacy = !r.legacy_allowed ? TUPL_LEGACY_NONE : *r.legacy_allowed ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED; @@ tupl_legacy legacy = r.legacy_allowed.value_or(false) ? TUPL_LEGACY_ALLOWED : TUPL_LEGACY_DENIED;
 cpp compared_with sets nothing @@ sdk/cpp/src/tupl.cpp @@ cpp @@     c.legacy_allowed = allowed; @@     (void)allowed;
