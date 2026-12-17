@@ -295,3 +295,90 @@ func TestReachReadsALevelAtATime(t *testing.T) {
 		t.Errorf("the walk read %d filters in %d round trips", filters, trips)
 	}
 }
+
+// bulkRequests is a check of view on every document for every subject,
+// under each context.
+func bulkRequests() []Request {
+	var reqs []Request
+	for _, context := range []map[string]any{nil, {"user_ip": "10.1.2.3"}} {
+		for _, sub := range prefetchSubjects {
+			for _, d := range docs(40) {
+				reqs = append(reqs, Request{Resource: d, Permission: "view", Subject: sub, Context: context})
+			}
+		}
+	}
+	// One that fails validation, which the prefetch leaves out.
+	return append(reqs, Request{Resource: tuple.Object{Type: "nope", ID: "x"}, Permission: "view", Subject: prefetchSubjects[0]})
+}
+
+// BulkCheck on a store that batches prefetches: it answers as one that
+// doesn't, item by item, in far fewer round trips, and leaves the cache
+// empty.
+func TestBulkCheckWithPrefetchAgrees(t *testing.T) {
+	e, r1, r2 := prefetchWorld(t)
+	ctx := context.Background()
+	for _, rev := range []datastore.Revision{r1, r2} {
+		reqs := bulkRequests()
+		want := New(e.schema, e.ds.At(rev), Options{Now: prefetchNow}).BulkCheck(ctx, reqs)
+		b := &batching{Reader: e.ds.At(rev)}
+		pre := New(e.schema, b, Options{Now: prefetchNow})
+		got := pre.BulkCheck(ctx, reqs)
+		for i := range reqs {
+			if got[i].Result != want[i].Result || fmt.Sprint(got[i].Err) != fmt.Sprint(want[i].Err) {
+				t.Errorf("at %d, %s: got %v, %v; want %v, %v", rev, reqs[i], got[i].Result, got[i].Err, want[i].Result, want[i].Err)
+			}
+		}
+		plain := &batching{Reader: e.ds.At(rev)}
+		unbatched := New(e.schema, plain, Options{Now: prefetchNow})
+		unbatched.cache.batches = false
+		unbatched.BulkCheck(ctx, reqs)
+		with, without := b.batches+b.queries, plain.batches+plain.queries
+		t.Logf("at %d: %d checks in %d round trips, %d without the prefetch", rev, len(reqs), with, without)
+		if with > 10 || without < 10*with {
+			t.Errorf("at %d: %d round trips with the prefetch, %d without", rev, with, without)
+		}
+		if len(pre.cache.rows) != 0 {
+			t.Errorf("at %d: the cache still holds %d filters", rev, len(pre.cache.rows))
+		}
+	}
+}
+
+// Evaluators that share a Prefetched, one per check as the server makes
+// them, answer and note what fresh ones do, each its own: what it read,
+// not what the batch read. One made at another revision is ignored.
+func TestSharedPrefetchKeepsEachChecksNotes(t *testing.T) {
+	e, r1, r2 := prefetchWorld(t)
+	ctx := context.Background()
+	reqs := bulkRequests()
+	b := &batching{Reader: e.ds.At(r2)}
+	shared := Prefetch(ctx, e.schema, b, Options{Now: prefetchNow}, reqs)
+	if shared == nil || len(shared.rows) == 0 || b.queries != 0 {
+		t.Fatalf("the prefetch read nothing in batches: %v, %d single queries", shared, b.queries)
+	}
+	ahead := b.batches
+	for _, rev := range []datastore.Revision{r2, r1} {
+		for _, q := range reqs {
+			plain := New(e.schema, e.ds.At(rev), Options{Now: prefetchNow})
+			want, werr := plain.Decide(ctx, q)
+			b := &batching{Reader: e.ds.At(rev)}
+			ev := New(e.schema, b, Options{Now: prefetchNow, Prefetched: shared})
+			got, gerr := ev.Decide(ctx, q)
+			what := fmt.Sprintf("at %d, %s", rev, q)
+			if got.Result != want.Result || fmt.Sprint(got.Missing) != fmt.Sprint(want.Missing) || fmt.Sprint(gerr) != fmt.Sprint(werr) {
+				t.Errorf("%s: got %v, %v; want %v, %v", what, got, gerr, want, werr)
+			}
+			if ev.Until() != plain.Until() || ev.TouchedCaveat() != plain.TouchedCaveat() {
+				t.Errorf("%s: noted %v and caveat %v, want %v and %v", what, ev.Until(), ev.TouchedCaveat(), plain.Until(), plain.TouchedCaveat())
+			}
+			// At the revision it was made, a valid check finds everything
+			// it reads prefetched; at another, it reads the store.
+			if rev == r2 && werr == nil && b.queries+b.batches != 0 {
+				t.Errorf("%s: read the store %d times despite the prefetch", what, b.queries+b.batches)
+			}
+			if rev == r1 && werr == nil && b.queries+b.batches == 0 {
+				t.Errorf("%s: answered from a prefetch made at another revision", what)
+			}
+		}
+	}
+	t.Logf("%d checks prefetched in %d round trips", len(reqs), ahead)
+}

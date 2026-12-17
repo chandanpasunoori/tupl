@@ -56,7 +56,7 @@ An explanation node has a `kind`, `allowed`, `conditional` (when it is neither a
 
 ### BulkCheck
 
-Several checks at one revision. Scope `check`.
+Several checks at one revision. Scope `check`. Items the check cache doesn't hold are read ahead together, a hop at a time in one batched read per hop where the datastore batches, so a thousand items cost a few round trips rather than a few for each; each is still answered, and cached, on its own.
 
 | Request | |
 | :-- | :-- |

@@ -212,6 +212,25 @@ func (s *Snapshot) EvaluatorFor(now time.Time, context map[string]any) *eval.Eva
 	return eval.New(s.loaded.schema, s.reader, opts)
 }
 
+// Prefetch reads ahead, at the snapshot, what checks of reqs judged at now
+// will read, for EvaluatorUsing to share: a hop at a time, in one batched
+// read per hop on a datastore that batches. It is nil when there's nothing
+// to save.
+func (s *Snapshot) Prefetch(ctx context.Context, now time.Time, reqs []eval.Request) *eval.Prefetched {
+	opts := s.z.opts
+	opts.Now = now
+	return eval.Prefetch(ctx, s.loaded.schema, s.reader, opts, reqs)
+}
+
+// EvaluatorUsing is EvaluatorAt reading first from pre, which Prefetch made
+// at this snapshot. Each check of a batch gets its own, so that what one
+// notes, its expirations and caveats, is its own.
+func (s *Snapshot) EvaluatorUsing(now time.Time, pre *eval.Prefetched) *eval.Evaluator {
+	opts := s.z.opts
+	opts.Now, opts.Prefetched = now, pre
+	return eval.New(s.loaded.schema, s.reader, opts)
+}
+
 type nowKey struct{}
 
 // WithNow returns a context in which the engine judges expirations at now

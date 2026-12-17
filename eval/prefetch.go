@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"iter"
+	"slices"
 
 	"github.com/chandanpasunoori/tupl/datastore"
 	"github.com/chandanpasunoori/tupl/schema"
@@ -24,6 +25,9 @@ type readCache struct {
 	// limit is how many relationships it may hold before a prefetch
 	// stops: maxPrefetched.
 	limit int
+	// shared is what Prefetch read ahead for a batch of checks at this
+	// revision, which every evaluator of the batch reads from.
+	shared *Prefetched
 }
 
 func (c *readCache) Revision() datastore.Revision { return c.r.Revision() }
@@ -48,7 +52,7 @@ func (c *readCache) Query(ctx context.Context, f datastore.Filter, p datastore.P
 // QueryEach answers the filters it holds and reads the others from the
 // store together.
 func (c *readCache) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
-	if len(c.rows) == 0 {
+	if len(c.rows) == 0 && c.shared == nil {
 		return datastore.QueryEach(ctx, c.r, fs)
 	}
 	out := make([][]tuple.Relationship, len(fs))
@@ -76,11 +80,64 @@ func (c *readCache) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]t
 }
 
 func (c *readCache) get(f datastore.Filter) ([]tuple.Relationship, bool) {
-	if len(c.rows) == 0 {
+	if len(c.rows) == 0 && c.shared == nil {
 		return nil, false
 	}
-	rels, ok := c.rows[f.Key()]
-	return rels, ok
+	k := f.Key()
+	if rels, ok := c.rows[k]; ok {
+		return rels, true
+	}
+	if c.shared != nil {
+		rels, ok := c.shared.rows[k]
+		return rels, ok
+	}
+	return nil, false
+}
+
+// Prefetched is what Prefetch read ahead for a batch of checks at one
+// revision. Evaluators at that revision given it in their Options read
+// from it first, as they would from the store, and each still notes what
+// it reads. It is read-only once made, so the evaluators of a batch share
+// it, one per check, to keep each check's notes its own.
+type Prefetched struct {
+	rev  datastore.Revision
+	rows map[datastore.FilterKey][]tuple.Relationship
+}
+
+// Prefetch reads ahead from r what checks of reqs will read, a hop at a
+// time in one batched read per hop, for evaluators of s at r's revision to
+// share. A request that isn't valid is left out: its check fails anyway.
+// It returns nil when r doesn't read several filters at once, so there's
+// nothing to save, or when it read nothing.
+func Prefetch(ctx context.Context, s *schema.Schema, r datastore.Reader, opts Options, reqs []Request) *Prefetched {
+	opts.Prefetched = nil
+	e := New(s, r, opts)
+	e.prefetchStarts(ctx, e.startsOf(reqs))
+	if len(e.cache.rows) == 0 {
+		return nil
+	}
+	return &Prefetched{rev: r.Revision(), rows: e.cache.rows}
+}
+
+// startsOf is where checks of reqs begin, leaving out those that aren't
+// valid.
+func (e *Evaluator) startsOf(reqs []Request) []start {
+	var out []start
+	for _, q := range reqs {
+		if e.validate(q) != nil {
+			continue
+		}
+		context := q.Context
+		if context == nil {
+			context = e.opts.Context
+		}
+		k, err := contextKey(context)
+		if err != nil {
+			continue
+		}
+		out = append(out, start{node{q.Resource, q.Permission}, q.Subject, k})
+	}
+	return out
 }
 
 func (c *readCache) reset() { c.rows, c.held = nil, 0 }
@@ -90,17 +147,34 @@ func (c *readCache) reset() { c.rows, c.held = nil, 0 }
 // store as they need it.
 const maxPrefetched = 100_000
 
+// start is where a prefetch begins for one check: its node, subject and
+// context, as the memo keys them.
+type start struct {
+	n      node
+	sub    tuple.Subject
+	ctxKey string
+}
+
 // prefetch empties the read cache and fills it with what checks of
-// permission on objs for sub will read, as far as it can tell without
-// deciding caveats or stopping where a check would: one hop from object to
-// object at a time, each hop's reads in one QueryEach, which a store that
-// batches answers in a round trip or a few. It reads the same filters a
-// check does, so a check finds them; what it didn't read, a check reads
-// from the store as it would have. A failed read only ends the prefetch: a
-// check that needs that read meets the failure itself. ctxKey is the
-// checks' context, for the memo: a node a check has already decided needs
-// no reads.
+// permission on objs for sub will read; see prefetchStarts.
 func (e *Evaluator) prefetch(ctx context.Context, objs []tuple.Object, permission string, sub tuple.Subject, ctxKey string) {
+	starts := make([]start, len(objs))
+	for i, o := range objs {
+		starts[i] = start{node{o, permission}, sub, ctxKey}
+	}
+	e.prefetchStarts(ctx, starts)
+}
+
+// prefetchStarts empties the read cache and fills it with what checks from
+// starts will read, as far as it can tell without deciding caveats or
+// stopping where a check would: one hop from object to object at a time,
+// each hop's reads in one QueryEach, which a store that batches answers in
+// a round trip or a few. It reads the same filters a check does, so a check
+// finds them; what it didn't read, a check reads from the store as it would
+// have. A failed read only ends the prefetch: a check that needs that read
+// meets the failure itself. A node a check has already decided, in the
+// memo, needs no reads.
+func (e *Evaluator) prefetchStarts(ctx context.Context, starts []start) {
 	c := e.cache
 	c.reset()
 	if !c.batches {
@@ -111,14 +185,15 @@ func (e *Evaluator) prefetch(ctx context.Context, objs []tuple.Object, permissio
 	// for an arrow, right on each subject.
 	type follow struct {
 		key   datastore.FilterKey
-		from  node
+		from  start
 		right string
 	}
-	seen := map[node]bool{}
-	wave := make([]node, len(objs))
-	for i, o := range objs {
-		wave[i] = node{o, permission}
+	type at struct {
+		n   node
+		sub tuple.Subject
 	}
+	seen := map[at]bool{}
+	wave := slices.Clone(starts)
 	for hop := 0; len(wave) > 0 && hop < e.opts.MaxDepth && c.held < c.limit; hop++ {
 		var fs []datastore.Filter
 		var follows []follow
@@ -131,14 +206,15 @@ func (e *Evaluator) prefetch(ctx context.Context, objs []tuple.Object, permissio
 			}
 			return k
 		}
-		var visit func(n node)
-		var walk func(obj tuple.Object, x schema.Expr)
-		visit = func(n node) {
-			if seen[n] || n.obj.Type == sub.Type && n.obj.ID == sub.ID && n.rel == sub.Relation {
+		var visit func(s start)
+		var walk func(s start, x schema.Expr)
+		visit = func(s start) {
+			n, sub := s.n, s.sub
+			if seen[at{n, sub}] || n.obj.Type == sub.Type && n.obj.ID == sub.ID && n.rel == sub.Relation {
 				return
 			}
-			seen[n] = true
-			if _, ok := e.memo[memoKey{n, sub, ctxKey}]; ok {
+			seen[at{n, sub}] = true
+			if _, ok := e.memo[memoKey{n, sub, s.ctxKey}]; ok {
 				return
 			}
 			m := e.schema.Member(n.obj.Type, n.rel)
@@ -146,38 +222,39 @@ func (e *Evaluator) prefetch(ctx context.Context, objs []tuple.Object, permissio
 			case m == nil:
 				return
 			case m.Kind == schema.Permission:
-				walk(n.obj, m.Expr)
+				walk(s, m.Expr)
 				return
 			}
 			dfs, _, _, first := directFilters(n, m, sub)
 			for i, f := range dfs {
 				if k := read(f); i >= first {
-					follows = append(follows, follow{key: k, from: n})
+					follows = append(follows, follow{key: k, from: s})
 				}
 			}
 		}
-		walk = func(obj tuple.Object, x schema.Expr) {
+		walk = func(s start, x schema.Expr) {
+			obj := s.n.obj
 			switch x := x.(type) {
 			case *schema.Ref:
-				visit(node{obj, x.Name})
+				visit(start{node{obj, x.Name}, s.sub, s.ctxKey})
 			case *schema.Union:
 				for _, it := range x.Items {
-					walk(obj, it)
+					walk(s, it)
 				}
 			case *schema.Intersect:
 				for _, it := range x.Items {
-					walk(obj, it)
+					walk(s, it)
 				}
 			case *schema.Exclude:
-				walk(obj, x.Base)
-				walk(obj, x.Sub)
+				walk(s, x.Base)
+				walk(s, x.Sub)
 			case *schema.Arrow:
-				from := node{obj, x.Left}
-				follows = append(follows, follow{key: read(relFilter(from, nil)), from: from, right: x.Right})
+				from := start{node{obj, x.Left}, s.sub, s.ctxKey}
+				follows = append(follows, follow{key: read(relFilter(from.n, nil)), from: from, right: x.Right})
 			}
 		}
-		for _, n := range wave {
-			visit(n)
+		for _, s := range wave {
+			visit(s)
 		}
 		if len(fs) > 0 {
 			got, err := datastore.QueryEach(ctx, c.r, fs)
@@ -194,7 +271,7 @@ func (e *Evaluator) prefetch(ctx context.Context, objs []tuple.Object, permissio
 		}
 		wave = wave[:0]
 		for _, fl := range follows {
-			m := e.schema.Member(fl.from.obj.Type, fl.from.rel)
+			m := e.schema.Member(fl.from.n.obj.Type, fl.from.n.rel)
 			if m == nil {
 				continue
 			}
@@ -209,8 +286,8 @@ func (e *Evaluator) prefetch(ctx context.Context, objs []tuple.Object, permissio
 					}
 					next.rel = fl.right
 				}
-				if !seen[next] {
-					wave = append(wave, next)
+				if !seen[at{next, fl.from.sub}] {
+					wave = append(wave, start{next, fl.from.sub, fl.from.ctxKey})
 				}
 			}
 		}

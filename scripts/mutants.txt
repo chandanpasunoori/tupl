@@ -1020,9 +1020,9 @@ datastore split skips filters that name neither resource nor subject @@ datastor
 sql batched read pages from the wrong key @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ after = keys[len(keys)-1]<NL><TAB><TAB>}<NL><TAB>} @@ after = keys[len(keys)-2]<NL><TAB><TAB>}<NL><TAB>}
 sql batched read keeps a row two statements found twice @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ <TAB><TAB>all = slices.CompactFunc(all, func(a, b found) bool { return a.key == b.key })<NL> @@ 
 mongo batched read keeps a version two aggregations found twice @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ <TAB><TAB>all = slices.CompactFunc(all, func(a, b relDoc) bool { return a.ID == b.ID })<NL> @@ 
-eval read cache answers a filter it never read @@ eval/prefetch.go @@ ./eval @@ rels, ok := c.rows[f.Key()] @@ rels, ok := c.rows[f.Key()], true
+eval read cache answers a filter it never read @@ eval/prefetch.go @@ ./eval @@ <TAB>if rels, ok := c.rows[k]; ok {<NL><TAB><TAB>return rels, true<NL><TAB>} @@ <TAB>if rels := c.rows[k]; true {<NL><TAB><TAB>return rels, true<NL><TAB>}
 eval prefetch keeps an answer under the wrong filter @@ eval/prefetch.go @@ ./eval @@ c.rows[f.Key()] = got[i] @@ c.rows[f.Key()] = got[0]
-eval prefetch never follows a hop @@ eval/prefetch.go @@ ./eval @@ <TAB><TAB><TAB><TAB><TAB>wave = append(wave, next)<NL> @@ 
+eval prefetch never follows a hop @@ eval/prefetch.go @@ ./eval @@ <TAB><TAB><TAB><TAB><TAB>wave = append(wave, start{next, fl.from.sub, fl.from.ctxKey})<NL> @@ 
 eval lookup prefetches its first chunk only @@ eval/lookup.go @@ ./eval @@ if i%size == 0 && kerr == nil { @@ if i == 0 && kerr == nil {
 eval lookup keeps its read cache @@ eval/lookup.go @@ ./eval @@ <TAB>defer e.cache.reset()<NL> @@ 
 datastore split looks subjects up by the resource id @@ datastore/datastore.go @@ ./datastore/sqlite @@ bySub[sub{r.Subject.Type, r.Subject.ID}] @@ bySub[sub{r.Subject.Type, r.Resource.ID}]
@@ -1032,3 +1032,8 @@ sql batched read matches subject ids as resource ids @@ datastore/internal/sqlst
 mongo batched read matches subject ids as resource ids @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ key = "si" @@ key = "ri"
 reach reads its levels one filter at a time @@ eval/reach.go @@ ./eval @@ got, err := e.reader.QueryEach(ctx, fs) @@ got, err := datastore.QueryOneByOne(ctx, e.reader, fs)
 reach gives every answer to the first filter @@ eval/reach.go @@ ./eval @@ fns[i](r) @@ fns[i-i](r)
+eval prefetch follows a node with the first start's subject @@ eval/prefetch.go @@ ./eval @@ start{next, fl.from.sub, fl.from.ctxKey} @@ start{next, starts[0].sub, fl.from.ctxKey}
+eval evaluator takes a prefetch made at another revision @@ eval/eval.go @@ ./eval @@ p != nil && p.rev == r.Revision() { @@ p != nil {
+eval read cache ignores the shared prefetch @@ eval/prefetch.go @@ ./eval ./server @@ <TAB>if c.shared != nil {<NL><TAB><TAB>rels, ok := c.shared.rows[k] @@ <TAB>if false {<NL><TAB><TAB>rels, ok := c.shared.rows[k]
+eval bulk check never prefetches @@ eval/eval.go @@ ./eval @@ <TAB><TAB>e.prefetchStarts(ctx, e.startsOf(chunk))<NL> @@ 
+server bulk check never prefetches @@ server/handlers.go @@ ./server @@ pre = snap.Prefetch(ctx, now, misses) @@ _ = snap

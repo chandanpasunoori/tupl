@@ -67,22 +67,38 @@ func (p *permissions) Check(ctx context.Context, req *connect.Request[tuplv1.Che
 // keeps only answers that read no caveat: those hold whatever the request's
 // context, so its key leaves the context out.
 func (s *Server) check(ctx context.Context, rev datastore.Revision, er eval.Request, explain bool) (d eval.Decision, exp *eval.Explanation, cached bool, err error) {
-	key, now := er.String(), tupl.NowOf(ctx)
 	if !explain {
-		if a, ok := s.cache.get(rev, key, now); ok {
-			s.metrics.cacheRequests.WithLabelValues("hit").Inc()
-			if a {
-				return eval.Decision{Result: eval.Allowed}, nil, true, nil
-			}
-			return eval.Decision{Result: eval.Denied}, nil, true, nil
+		if d, ok := s.cached(rev, er, tupl.NowOf(ctx)); ok {
+			return d, nil, true, nil
 		}
-		s.metrics.cacheRequests.WithLabelValues("miss").Inc()
 	}
+	return s.evaluate(ctx, rev, er, explain, nil)
+}
+
+// cached answers er from the check cache, if it holds it.
+func (s *Server) cached(rev datastore.Revision, er eval.Request, now time.Time) (eval.Decision, bool) {
+	a, ok := s.cache.get(rev, er.String(), now)
+	if !ok {
+		s.metrics.cacheRequests.WithLabelValues("miss").Inc()
+		return eval.Decision{Result: eval.Denied}, false
+	}
+	s.metrics.cacheRequests.WithLabelValues("hit").Inc()
+	if a {
+		return eval.Decision{Result: eval.Allowed}, true
+	}
+	return eval.Decision{Result: eval.Denied}, true
+}
+
+// evaluate answers er with an evaluator of its own, reading first from pre
+// when a batch prefetched, and keeps the answer in the check cache when it
+// may.
+func (s *Server) evaluate(ctx context.Context, rev datastore.Revision, er eval.Request, explain bool, pre *eval.Prefetched) (d eval.Decision, exp *eval.Explanation, cached bool, err error) {
+	key, now := er.String(), tupl.NowOf(ctx)
 	snap, err := s.engine.At(ctx, rev)
 	if err != nil {
 		return eval.Decision{Result: eval.Denied}, nil, false, err
 	}
-	ev := snap.EvaluatorAt(now)
+	ev := snap.EvaluatorUsing(now, pre)
 	if explain {
 		d, exp, err = ev.ExplainDecision(ctx, er)
 	} else {
@@ -177,14 +193,49 @@ func (p *permissions) BulkCheck(ctx context.Context, req *connect.Request[tuplv1
 		return nil, s.toConnect(ctx, err)
 	}
 	resp := &tuplv1.BulkCheckResponse{CheckedAt: s.tokens.encode(rev)}
-	for _, it := range m.GetItems() {
+	// The items the check cache doesn't answer are prefetched together, so
+	// their checks, each with an evaluator of its own, read little from the
+	// store.
+	type item struct {
+		er      eval.Request
+		err     error
+		d       eval.Decision
+		cached  bool
+		elapsed time.Duration
+	}
+	now := tupl.NowOf(ctx)
+	items := make([]item, len(m.GetItems()))
+	var misses []eval.Request
+	for i, it := range m.GetItems() {
 		start := time.Now()
 		cctx, err := contextIn(it.GetContext())
-		er := eval.Request{Resource: objectIn(it.GetResource()), Permission: it.GetPermission(), Subject: subjectIn(it.GetSubject()), Context: cctx}
-		var d eval.Decision
-		cached := false
+		x := &items[i]
+		x.er = eval.Request{Resource: objectIn(it.GetResource()), Permission: it.GetPermission(), Subject: subjectIn(it.GetSubject()), Context: cctx}
+		x.err = err
 		if err == nil {
-			d, _, cached, err = s.check(ctx, rev, er, false)
+			if x.d, x.cached = s.cached(rev, x.er, now); !x.cached {
+				misses = append(misses, x.er)
+			}
+		}
+		x.elapsed = time.Since(start)
+	}
+	var pre *eval.Prefetched
+	var share time.Duration
+	if len(misses) > 1 {
+		if snap, err := s.engine.At(ctx, rev); err == nil {
+			// Each check it serves is timed with an equal share of it.
+			began := time.Now()
+			pre = snap.Prefetch(ctx, now, misses)
+			share = time.Since(began) / time.Duration(len(misses))
+		}
+	}
+	for i, it := range m.GetItems() {
+		x := &items[i]
+		start := time.Now().Add(-x.elapsed)
+		er, d, cached, err := x.er, x.d, x.cached, x.err
+		if err == nil && !cached {
+			start = start.Add(-share)
+			d, _, _, err = s.evaluate(ctx, rev, er, false, pre)
 		}
 		allowed := d.Result == eval.Allowed && err == nil
 		s.observe(ctx, start, rev, er, allowed, cached, err, it.LegacyAllowed)

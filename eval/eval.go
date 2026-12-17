@@ -74,6 +74,10 @@ type Options struct {
 	// Context supplies caveats' parameters to lookups, and to checks whose
 	// Request has none.
 	Context map[string]any
+	// Prefetched, if set, is what Prefetch read ahead at this snapshot for
+	// a batch of checks, which the evaluator reads from first. One made at
+	// another revision is ignored.
+	Prefetched *Prefetched
 }
 
 // Decision is a check's answer: Allowed, Denied, or Conditional, when a
@@ -162,6 +166,9 @@ func New(s *schema.Schema, r datastore.Reader, opts Options) *Evaluator {
 	}
 	_, batches := r.(datastore.BatchReader)
 	c := &readCache{r: r, batches: batches, limit: maxPrefetched}
+	if p := opts.Prefetched; p != nil && p.rev == r.Revision() {
+		c.shared = p
+	}
 	return &Evaluator{schema: s, reader: datastore.Live(c, opts.Now), cache: c, opts: opts, memo: map[memoKey]memoVal{}}
 }
 
@@ -227,11 +234,17 @@ type Outcome struct {
 }
 
 // BulkCheck answers many requests. They share the evaluator's memo, and each
-// has its own error.
+// has its own error. Each chunk of maxChunk requests is prefetched first,
+// so their checks find most of what they read in the read cache.
 func (e *Evaluator) BulkCheck(ctx context.Context, reqs []Request) []Outcome {
 	out := make([]Outcome, len(reqs))
-	for i, r := range reqs {
-		out[i].Result, out[i].Err = e.Check(ctx, r)
+	defer e.cache.reset()
+	for i := 0; i < len(reqs); i += maxChunk {
+		chunk := reqs[i:min(i+maxChunk, len(reqs))]
+		e.prefetchStarts(ctx, e.startsOf(chunk))
+		for j, r := range chunk {
+			out[i+j].Result, out[i+j].Err = e.Check(ctx, r)
+		}
 	}
 	return out
 }
