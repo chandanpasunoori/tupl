@@ -315,7 +315,8 @@ class ClientTest {
 
     /**
      * A backoff that isn't positive is refused; a huge one waits at most 2s, not overflows. 1L << 62 overflows only
-     * when doubled, at the second wait; the first wait is at most 2s, so a 2.5s timeout always reaches it.
+     * when doubled, at the second wait; the first wait is at most 2s, so a 2.5s timeout always reaches it. An overflow
+     * fails with another exception, not a code.
      */
     @Test
     void retryBackoffs() throws Exception {
@@ -325,7 +326,10 @@ class ClientTest {
         try (Fake f = new Fake((n, r) -> unavailable())) {
             for (Duration d : List.of(Duration.ofNanos(1L << 62), Duration.ofDays(400L * 365), Duration.ofSeconds(Long.MAX_VALUE))) {
                 Client z = Client.builder(f.url).timeout(Duration.ofMillis(2500)).retryBackoff(d).build();
-                assertEquals(Code.UNAVAILABLE, fails(() -> z.check(ALICE_EDITS)).code(), d.toString());
+                // A wait can leave too little time for the next try: then
+                // deadline_exceeded is as right as unavailable.
+                Code c = fails(() -> z.check(ALICE_EDITS)).code();
+                assertTrue(c == Code.UNAVAILABLE || c == Code.DEADLINE_EXCEEDED, d + ": " + c);
             }
         }
     }
