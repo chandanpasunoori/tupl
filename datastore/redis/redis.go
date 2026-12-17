@@ -46,6 +46,8 @@ var (
 	schemaLua string
 	//go:embed query.lua
 	queryLua string
+	//go:embed queryeach.lua
+	queryEachLua string
 	//go:embed schemaread.lua
 	schemaReadLua string
 	//go:embed changes.lua
@@ -65,6 +67,7 @@ var (
 	deleteScript     = script(deleteLua)
 	schemaScript     = script(schemaLua)
 	queryScript      = script(queryLua)
+	queryEachScript  = script(queryEachLua)
 	schemaReadScript = script(schemaReadLua)
 	changesScript    = script(changesLua)
 	compactScript    = script(compactLua)
@@ -469,10 +472,19 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 	}
 }
 
-// QueryEach sends a query script for every filter in fs in one pipeline.
-// The filters whose scripts stopped early, at a batch or at their scan
-// budget, are read on from where each stopped, together in the next
-// pipeline, until none is left.
+// eachFilters is how many filters one call of the batched read script
+// reads.
+const eachFilters = 100
+
+// eachBudget is how many keys one such call may look at, in all, so that it
+// doesn't block the server for long. Tests lower it.
+var eachBudget = 5000
+
+// QueryEach reads every filter in fs with calls of a script that reads
+// eachFilters of them at once, all the calls in one pipeline. The filters a
+// call didn't finish, at a batch, at its budget, or not reached, are read
+// on from where each stopped, together in the next pipeline, until none is
+// left.
 func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
 	if err := r.s.open(ctx); err != nil {
 		return nil, err
@@ -490,31 +502,44 @@ func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tupl
 	for i := range fs {
 		left[i] = i
 	}
-	send := func() ([]*goredis.Cmd, error) {
-		cmds := make([]*goredis.Cmd, len(left))
+	// calls splits left into the calls of one pipeline.
+	calls := func() [][]int {
+		var cs [][]int
+		for i := 0; i < len(left); i += eachFilters {
+			cs = append(cs, left[i:min(i+eachFilters, len(left))])
+		}
+		return cs
+	}
+	send := func(cs [][]int) ([]*goredis.Cmd, error) {
+		cmds := make([]*goredis.Cmd, len(cs))
 		_, err := r.s.client.Pipelined(ctx, func(p goredis.Pipeliner) error {
-			for j, i := range left {
-				cmds[j] = queryScript.EvalSha(ctx, p, r.s.keys, args[i], uint64(r.rev), after[i], queryBatch, scanBudget)
+			for j, c := range cs {
+				fjs, afters := make([]string, len(c)), make([]string, len(c))
+				for k, i := range c {
+					fjs[k], afters[k] = args[i], after[i]
+				}
+				cmds[j] = queryEachScript.EvalSha(ctx, p, r.s.keys, "["+strings.Join(fjs, ",")+"]", jsonString(afters),
+					uint64(r.rev), queryBatch, eachBudget)
 			}
 			return nil
 		})
 		return cmds, err
 	}
 	for len(left) > 0 {
-		cmds, err := send()
+		cs := calls()
+		cmds, err := send(cs)
 		if goredis.HasErrorPrefix(err, "NOSCRIPT") {
 			// The server hasn't seen the script, or has dropped it since.
-			if err := queryScript.Load(ctx, r.s.client).Err(); err != nil {
+			if err := queryEachScript.Load(ctx, r.s.client).Err(); err != nil {
 				return nil, err
 			}
-			cmds, err = send()
+			cmds, err = send(cs)
 		}
 		if err != nil {
 			return nil, err
 		}
 		var more []int
 		for j, cmd := range cmds {
-			i := left[j]
 			res, err := cmd.Slice()
 			if err != nil {
 				return nil, err
@@ -523,16 +548,25 @@ func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tupl
 			if err := readable(r.rev, head, oldest); err != nil {
 				return nil, err
 			}
-			for _, v := range res[4:] {
-				rel, err := relOf(v.(string))
+			at := 2
+			for _, i := range cs[j] {
+				ended, last := res[at].(string) == "1", res[at+1].(string)
+				n, err := strconv.Atoi(res[at+2].(string))
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("redis: a batched read's count: %w", err)
 				}
-				out[i] = append(out[i], rel)
-			}
-			if res[2].(string) != "1" {
-				after[i] = res[3].(string)
-				more = append(more, i)
+				for _, v := range res[at+3 : at+3+n] {
+					rel, err := relOf(v.(string))
+					if err != nil {
+						return nil, err
+					}
+					out[i] = append(out[i], rel)
+				}
+				at += 3 + n
+				if !ended {
+					after[i] = last
+					more = append(more, i)
+				}
 			}
 		}
 		left = more

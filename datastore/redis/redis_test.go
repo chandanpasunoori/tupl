@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -299,5 +300,59 @@ func TestUnreachableServerFails(t *testing.T) {
 	defer cancel()
 	if _, err := Open(ctx, "redis://127.0.0.1:1/0"); err == nil {
 		t.Fatal("Open of an unreachable server succeeded")
+	}
+}
+
+// A batched read whose calls run out of budget, so that some filters are
+// read in part and some not reached at all, goes on in further rounds and
+// gives each filter what reading it alone does.
+func TestBatchedReadUnderASmallBudget(t *testing.T) {
+	url, prefix := freshPrefix(t)
+	s := open(t, url, WithPrefix(prefix))
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	var ups []datastore.Update
+	for i := range 60 {
+		ups = append(ups, datastore.Update{Op: datastore.Touch, Rel: tuple.MustParse(fmt.Sprintf("doc:%02d#viewer@user:u%d", i%12, i))})
+	}
+	rev, err := s.Write(ctx, datastore.WriteRequest{Updates: ups})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := eachBudget
+	eachBudget = 7
+	t.Cleanup(func() { eachBudget = old })
+	var fs []datastore.Filter
+	for i := range 12 {
+		fs = append(fs, datastore.Filter{ResourceType: "doc", ResourceID: fmt.Sprintf("%02d", i), Relation: "viewer"},
+			datastore.Filter{ResourceType: "doc", ResourceID: fmt.Sprintf("%02d", i), Relation: "viewer",
+				Subject: &datastore.SubjectFilter{Type: "user", ID: fmt.Sprintf("u%d", i), Relation: new("")}})
+	}
+	fs = append(fs, datastore.Filter{ResourceType: "doc"}, datastore.Filter{Subject: &datastore.SubjectFilter{Type: "user", ID: "u5"}})
+	r := s.At(rev)
+	got, err := r.(datastore.BatchReader).QueryEach(ctx, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for i, f := range fs {
+		var want []string
+		for rel, err := range r.Query(ctx, f, datastore.Page{}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, rel.String())
+		}
+		var have []string
+		for _, rel := range got[i] {
+			have = append(have, rel.String())
+		}
+		if !slices.Equal(have, want) {
+			t.Errorf("filter %d, %v: got %v, want %v", i, f, have, want)
+		}
+		total += len(want)
+	}
+	if total < 60 {
+		t.Fatalf("the filters matched only %d relationships", total)
 	}
 }
