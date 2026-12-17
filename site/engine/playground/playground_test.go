@@ -106,7 +106,9 @@ func TestSchemaLimits(t *testing.T) {
 		if err != nil || c.Error != "" {
 			t.Fatalf("%v %s", err, c.Error)
 		}
-		if took := time.Since(start); took > 100*time.Millisecond || len(b) > 1<<20 {
+		// A chain like this blown up takes seconds or more; a loaded machine
+		// running the tests with -race can take a fifth of one.
+		if took := time.Since(start); took > time.Second || len(b) > 1<<20 {
 			t.Errorf("%s: %v, %d bytes", who, took, len(b))
 		}
 	}
