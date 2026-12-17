@@ -12,7 +12,7 @@ Status: done are the schema language, type checker and formatter; Check, BulkChe
 
 ## Install
 
-The server and CLI: `go install github.com/chandanpasunoori/tupl/cmd/tupl@latest`. The engine, to embed in a Go program: `go get github.com/chandanpasunoori/tupl`.
+The server and CLI: download the archive for your system, Linux, macOS or Windows on Intel or ARM, from the [releases](https://github.com/chandanpasunoori/tupl/releases), or run `go install github.com/chandanpasunoori/tupl/cmd/tupl@latest`, which builds it without the [playground](docs/server.md#the-playground). Each release lists the archives' SHA-256 checksums, and `gh attestation verify FILE --repo chandanpasunoori/tupl` checks that GitHub's release workflow built a file. On macOS, a binary downloaded with a browser is blocked until you allow it in System Settings, under Privacy & Security; one fetched with curl is not. The engine, to embed in a Go program: `go get github.com/chandanpasunoori/tupl`.
 
 Clients for other languages:
 

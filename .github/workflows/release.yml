@@ -1,0 +1,72 @@
+# Builds the tupl server and CLI for a release and attaches the archives to
+# it: Linux, macOS and Windows, each for amd64 and arm64, as make tupl builds
+# it (with the playground), a checksums file, and a signed build provenance
+# attestation for each file (gh attestation verify FILE --repo
+# chandanpasunoori/tupl). It runs when a release is published, and by hand
+# for one published before this workflow existed:
+# gh workflow run release.yml -f tag=v0.1.1.
+#
+# scripts/release.sh does the building. It comes from this workflow's
+# commit and the code from the tag, so a run by hand works for a tag older
+# than the script. tupl is pure Go, its SQLite included, so one Linux runner
+# builds all six. Actions are pinned to the commits of their releases.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as v0.1.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # attach the archives to the release
+      id-token: write # sign the attestations
+      attestations: write
+      artifact-metadata: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+      # The whole history and its tags, so the build finds the tag on HEAD
+      # and stamps the binaries with it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - name: Build
+        working-directory: src
+        run: ../tools/scripts/release.sh "$TAG" "$RUNNER_TEMP/dist"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/dist/tupl_*
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/tupl_* --clobber --repo "$GITHUB_REPOSITORY"
