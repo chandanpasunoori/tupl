@@ -121,9 +121,24 @@ func (e *Evaluator) LookupSubjects(ctx context.Context, res tuple.Object, permis
 	if err != nil {
 		return nil, "", err
 	}
-	for _, id := range known {
-		if id <= after {
-			continue
+	from, _ := slices.BinarySearch(known, after)
+	if from < len(known) && known[from] == after {
+		from++
+	}
+	// Each chunk of candidates, as many as the limit up to maxChunk, is
+	// prefetched: one start per subject, on res.
+	ctxKey, kerr := contextKey(e.opts.Context)
+	defer e.cache.reset()
+	rest := known[from:]
+	size := min(limit, maxChunk)
+	for i, id := range rest {
+		if i%size == 0 && kerr == nil {
+			chunk := rest[i:min(i+size, len(rest))]
+			starts := make([]start, len(chunk))
+			for j, sid := range chunk {
+				starts[j] = start{node{res, permission}, tuple.Subject{Type: subjectType, ID: sid}, ctxKey}
+			}
+			e.prefetchStarts(ctx, starts)
 		}
 		r, err := e.Check(ctx, Request{Resource: res, Permission: permission, Subject: tuple.Subject{Type: subjectType, ID: id}})
 		if err != nil {
@@ -143,9 +158,10 @@ func (e *Evaluator) LookupSubjects(ctx context.Context, res tuple.Object, permis
 // forward from res#permission reaches, through computed relations, subject
 // sets and arrows, leaving out the subtracted side of each exclusion, which
 // only takes away. Every subject a check allows is among them, so each is
-// then checked. A wildcard of the type on the way means everyone, and a walk
-// past reachWork times MaxWork nodes stops; either way it falls back to
-// every known subject, which is always enough.
+// then checked. The walk reads a level at a time, in one QueryEach. A
+// wildcard of the type on the way means everyone, and a walk past reachWork
+// times MaxWork nodes stops; either way it falls back to every known
+// subject, which is always enough.
 func (e *Evaluator) subjectCandidates(ctx context.Context, res tuple.Object, permission, subjectType string) ([]string, error) {
 	type node struct {
 		obj tuple.Object
@@ -154,79 +170,103 @@ func (e *Evaluator) subjectCandidates(ctx context.Context, res tuple.Object, per
 	seen := map[node]bool{}
 	ids := map[string]bool{}
 	everyone := false
-	var visit func(n node) error
-	var walk func(obj tuple.Object, x schema.Expr) error
-	visit = func(n node) error {
+	// enter marks n seen, and says whether to walk it: not when it was
+	// seen already, nor once the walk means everyone.
+	enter := func(n node) bool {
 		if everyone || seen[n] {
-			return nil
+			return false
 		}
 		if len(seen) >= reachWork*e.opts.MaxWork {
 			everyone = true
-			return nil
+			return false
 		}
 		seen[n] = true
+		return true
+	}
+	var next []node
+	push := func(n node) {
+		if enter(n) {
+			next = append(next, n)
+		}
+	}
+	// A level's reads: each filter, and what to do with each relationship
+	// it finds.
+	var fs []datastore.Filter
+	var fns []func(tuple.Relationship)
+	read := func(f datastore.Filter, fn func(tuple.Relationship)) {
+		fs = append(fs, f)
+		fns = append(fns, fn)
+	}
+	var visit func(n node)
+	var walk func(obj tuple.Object, x schema.Expr)
+	visit = func(n node) {
 		m := e.schema.Member(n.obj.Type, n.rel)
 		switch {
 		case m == nil:
-			return nil
+			return
 		case m.Kind == schema.Permission:
-			return walk(n.obj, m.Expr)
+			walk(n.obj, m.Expr)
+			return
 		}
-		for r, err := range e.reader.Query(ctx, datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel}, datastore.Page{}) {
-			if err != nil {
-				return err
-			}
+		read(datastore.Filter{ResourceType: n.obj.Type, ResourceID: n.obj.ID, Relation: n.rel}, func(r tuple.Relationship) {
 			s := r.Subject
 			switch {
 			case s.Relation != "":
-				if err := visit(node{s.Object(), s.Relation}); err != nil {
-					return err
-				}
+				push(node{s.Object(), s.Relation})
 			case s.Type != subjectType:
 			case s.IsWildcard():
 				everyone = true
-				return nil
 			default:
 				ids[s.ID] = true
 			}
-		}
-		return nil
+		})
 	}
-	walk = func(obj tuple.Object, x schema.Expr) error {
+	walk = func(obj tuple.Object, x schema.Expr) {
 		switch x := x.(type) {
 		case *schema.Ref:
-			return visit(node{obj, x.Name})
+			// The same object: walked now, in this level.
+			if n := (node{obj, x.Name}); enter(n) {
+				visit(n)
+			}
 		case *schema.Union:
 			for _, it := range x.Items {
-				if err := walk(obj, it); err != nil {
-					return err
-				}
+				walk(obj, it)
 			}
 		case *schema.Intersect:
 			for _, it := range x.Items {
-				if err := walk(obj, it); err != nil {
-					return err
-				}
+				walk(obj, it)
 			}
 		case *schema.Exclude:
-			return walk(obj, x.Base)
+			walk(obj, x.Base)
 		case *schema.Arrow:
-			for r, err := range e.reader.Query(ctx, datastore.Filter{ResourceType: obj.Type, ResourceID: obj.ID, Relation: x.Left}, datastore.Page{}) {
-				if err != nil {
-					return err
+			right := x.Right
+			read(datastore.Filter{ResourceType: obj.Type, ResourceID: obj.ID, Relation: x.Left}, func(r tuple.Relationship) {
+				if r.Subject.IsWildcard() || e.schema.Member(r.Subject.Type, right) == nil {
+					return
 				}
-				if r.Subject.IsWildcard() || e.schema.Member(r.Subject.Type, x.Right) == nil {
-					continue
-				}
-				if err := visit(node{r.Subject.Object(), x.Right}); err != nil {
-					return err
+				push(node{r.Subject.Object(), right})
+			})
+		}
+	}
+	push(node{res, permission})
+	for len(next) > 0 && !everyone {
+		level := next
+		next = nil
+		for _, n := range level {
+			visit(n)
+		}
+		if len(fs) > 0 {
+			got, err := e.reader.QueryEach(ctx, fs)
+			if err != nil {
+				return nil, err
+			}
+			for i, rels := range got {
+				for _, r := range rels {
+					fns[i](r)
 				}
 			}
 		}
-		return nil
-	}
-	if err := visit(node{res, permission}); err != nil {
-		return nil, err
+		fs, fns = nil, nil
 	}
 	if everyone {
 		return e.KnownSubjects(ctx, subjectType)

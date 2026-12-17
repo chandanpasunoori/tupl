@@ -144,19 +144,24 @@ func TestLookupsMatchReference(t *testing.T) {
 							undef = true
 						}
 					}
-					got, err := pages(func(after string) ([]string, string, error) {
-						return ev.LookupSubjects(ctx, o, m.Name, d.Name, after, 2)
-					})
+					slices.Sort(want)
+					for _, l := range []struct {
+						ev    *Evaluator
+						limit int
+					}{{ev, 2}, {evb, 3}} {
+						got, err := pages(func(after string) ([]string, string, error) {
+							return l.ev.LookupSubjects(ctx, o, m.Name, d.Name, after, l.limit)
+						})
+						if undef {
+							if !errors.Is(err, ErrCycle) {
+								fail("LookupSubjects(%s#%s, %s), limit %d: got %v, %v; want ErrCycle", o, m.Name, d.Name, l.limit, got, err)
+							}
+						} else if err != nil || !slices.Equal(got, want) {
+							fail("LookupSubjects(%s#%s, %s), limit %d: got %v, %v; want %v", o, m.Name, d.Name, l.limit, got, err, want)
+						}
+					}
 					if undef {
 						undefined++
-						if !errors.Is(err, ErrCycle) {
-							fail("LookupSubjects(%s#%s, %s): got %v, %v; want ErrCycle", o, m.Name, d.Name, got, err)
-						}
-					} else {
-						slices.Sort(want)
-						if err != nil || !slices.Equal(got, want) {
-							fail("LookupSubjects(%s#%s, %s): got %v, %v; want %v", o, m.Name, d.Name, got, err, want)
-						}
 					}
 					fresh := model(tuple.Subject{Type: d.Name, ID: "never-mentioned"})[node]
 					everyone, err := ev.EveryoneElse(ctx, o, m.Name, d.Name)

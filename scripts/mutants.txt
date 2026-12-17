@@ -134,7 +134,7 @@ sql empty batch skips the range check @@ datastore/internal/sqlstore/sqlstore.go
 sql batch order not restored @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ slices.SortFunc(out, func(a, b found) int { return strings.Compare(a.key, b.key) }) @@ slices.SortFunc(out, func(a, b found) int { return strings.Compare(b.key, a.key) })
 sql schema read skips the range check @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ if err := readable(r.rev, head, oldest); err != nil {<NL><TAB><TAB>return datastore.StoredSchema{}, err @@ if err := error(nil); err != nil {<NL><TAB><TAB>return datastore.StoredSchema{}, err
 
-lookup subjects ignores the cursor @@ eval/lookup.go @@ ./eval @@ if id <= after { @@ if false {
+lookup subjects ignores the cursor @@ eval/lookup.go @@ ./eval @@ rest := known[from:] @@ rest := known
 lookup subjects ignores objects that are only resources @@ eval/lookup.go @@ ./eval @@ e.reader.Query(ctx, datastore.Filter{ResourceType: typ}, datastore.Page{}) { @@ e.reader.Query(ctx, datastore.Filter{ResourceType: "zz"}, datastore.Page{}) {
 lookup everyone else uses a mentioned subject @@ eval/lookup.go @@ ./eval @@ id := "tupl-unseen-" + rand.Text() @@ id := "u1" + rand.Text()[:0]
 lookup cursor forgets its revision @@ server/handlers.go @@ ./server @@ resp.NextCursor = s.cursorOut(rev, next)<NL><TAB>}<NL><TAB>return connect.NewResponse(resp), nil<NL>}<NL><NL>func (p *permissions) LookupSubjects @@ resp.NextCursor = s.cursorOut(rev+1, next)<NL><TAB>}<NL><TAB>return connect.NewResponse(resp), nil<NL>}<NL><NL>func (p *permissions) LookupSubjects
@@ -615,7 +615,7 @@ walk cache never refreshes an entry @@ eval/walkcache.go @@ ./eval @@ 	c.hits++<
 walk cache evicts at most one entry per put @@ eval/walkcache.go @@ ./eval @@ for c.used+size > c.budget { @@ if c.used+size > c.budget {
 walk cache keeps the entry an older walk replaces @@ eval/walkcache.go @@ ./eval @@ c.order.Remove(el)<NL><TAB><TAB>delete(c.entries, k)<NL><TAB><TAB>c.used -= e.size @@ _ = el
 walk cache counts only id bytes @@ eval/walkcache.go @@ ./eval @@ size += int64(16 + len(id)) @@ size += int64(len(id))
-lookup page repeats the cursor's id @@ eval/lookup.go @@ ./eval @@ 		from++ @@ 		from += 0
+lookup page repeats the cursor's id @@ eval/lookup.go @@ ./eval @@ if from < len(candidates) && after != "" && candidates[from] == after {<NL><TAB><TAB>from++ @@ if from < len(candidates) && after != "" && candidates[from] == after {<NL><TAB><TAB>from += 0
 server never uses its walk cache @@ server/server.go @@ ./server @@ 		opts = append(opts, tupl.WithWalkCache(walks)) @@ 		_ = walks
 serve ignores TUPL_WALK_CACHE_BYTES @@ cmd/tupl/serve.go @@ ./cmd/tupl @@ 			cfg.WalkCacheBytes, err = strconv.ParseInt(v, 10, 64) @@ 			_, err = strconv.ParseInt(v, 10, 64)
 expiry reader keeps expired relationships @@ datastore/expiry.go @@ ./datastore ./eval @@ if r.Expiration.Expired(u.now) {<NL><TAB><TAB><TAB><TAB><TAB>continue @@ if false {<NL><TAB><TAB><TAB><TAB><TAB>continue
@@ -990,12 +990,12 @@ c explanation drops conditional @@ sdk/c/src/tupl.c @@ c @@ e->conditional = rd_
 c explanation takes a conditional of the wrong type @@ sdk/c/src/tupl.c @@ c @@ e->conditional = rd_bool(r, o, "conditional"); @@ e->conditional = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "conditional"));
 cpp explanation drops conditional @@ sdk/cpp/src/tupl.cpp @@ cpp @@ e.note, {}, e.more, e.conditional}; @@ e.note, {}, e.more, false};
 zig explanation drops conditional @@ sdk/zig/src/tupl.zig @@ zig @@ return e.raw.conditional; @@ return e.raw.conditional and false;
-subject lookup skips subject sets @@ eval/lookup.go @@ ./eval @@ if err := visit(node{s.Object(), s.Relation}); err != nil { @@ if err := error(nil); err != nil {
-subject lookup skips arrows @@ eval/lookup.go @@ ./eval @@ if err := visit(node{r.Subject.Object(), x.Right}); err != nil { @@ if err := error(nil); err != nil {
+subject lookup skips subject sets @@ eval/lookup.go @@ ./eval @@ push(node{s.Object(), s.Relation}) @@ _ = node{s.Object(), s.Relation}
+subject lookup skips arrows @@ eval/lookup.go @@ ./eval @@ push(node{r.Subject.Object(), right}) @@ _ = node{r.Subject.Object(), right}
 subject lookup ignores a wildcard @@ eval/lookup.go @@ ./eval @@ case s.IsWildcard():<NL><TAB><TAB><TAB><TAB>everyone = true @@ case s.IsWildcard():<NL><TAB><TAB><TAB><TAB>everyone = false
 subject lookup walks a union's first item @@ eval/lookup.go @@ ./eval @@ case *schema.Union:<NL><TAB><TAB><TAB>for _, it := range x.Items { @@ case *schema.Union:<NL><TAB><TAB><TAB>for _, it := range x.Items[:1] {
-subject lookup walks the subtracted side @@ eval/lookup.go @@ ./eval @@ return walk(obj, x.Base) @@ return walk(obj, x.Sub)
-subject lookup skips computed relations @@ eval/lookup.go @@ ./eval @@ case *schema.Ref:<NL><TAB><TAB><TAB>return visit(node{obj, x.Name}) @@ case *schema.Ref:<NL><TAB><TAB><TAB>return visit(node{obj, x.Name + "!"})
+subject lookup walks the subtracted side @@ eval/lookup.go @@ ./eval @@ <TAB><TAB><TAB>walk(obj, x.Base)<NL><TAB><TAB>case *schema.Arrow:<NL><TAB><TAB><TAB>right := x.Right @@ <TAB><TAB><TAB>walk(obj, x.Sub)<NL><TAB><TAB>case *schema.Arrow:<NL><TAB><TAB><TAB>right := x.Right
+subject lookup skips computed relations @@ eval/lookup.go @@ ./eval @@ if n := (node{obj, x.Name}); enter(n) { @@ if n := (node{obj, x.Name + "!"}); enter(n) {
 datastore never batches @@ datastore/datastore.go @@ ./datastore ./eval @@ if b, ok := r.(BatchReader); ok && len(fs) > 1 { @@ if b, ok := r.(BatchReader); ok && false {
 datastore split gives a relationship to its first filter only @@ datastore/datastore.go @@ ./datastore/sqlite @@ <TAB><TAB><TAB><TAB>if fs[i].Matches(r) {<NL><TAB><TAB><TAB><TAB><TAB>out[i] = append(out[i], r)<NL><TAB><TAB><TAB><TAB>} @@ <TAB><TAB><TAB><TAB>if fs[i].Matches(r) {<NL><TAB><TAB><TAB><TAB><TAB>out[i] = append(out[i], r)<NL><TAB><TAB><TAB><TAB><TAB>break<NL><TAB><TAB><TAB><TAB>}
 datastore one-by-one reads only the first filter @@ datastore/datastore.go @@ ./datastore/memory @@ for i, f := range fs {<NL><TAB><TAB>for rel, err := range r.Query(ctx, f, Page{}) { @@ for i, f := range fs[:1] {<NL><TAB><TAB>for rel, err := range r.Query(ctx, f, Page{}) {
@@ -1025,8 +1025,12 @@ mongo batched read keeps a version two aggregations found twice @@ datastore/mon
 eval read cache answers a filter it never read @@ eval/prefetch.go @@ ./eval @@ <TAB>if rels, ok := c.rows[k]; ok {<NL><TAB><TAB>return rels, true<NL><TAB>} @@ <TAB>if rels := c.rows[k]; true {<NL><TAB><TAB>return rels, true<NL><TAB>}
 eval prefetch keeps an answer under the wrong filter @@ eval/prefetch.go @@ ./eval @@ c.rows[f.Key()] = got[i] @@ c.rows[f.Key()] = got[0]
 eval prefetch never follows a hop @@ eval/prefetch.go @@ ./eval @@ <TAB><TAB><TAB><TAB><TAB>wave = append(wave, start{next, fl.from.sub, fl.from.ctxKey})<NL> @@ 
-eval lookup prefetches its first chunk only @@ eval/lookup.go @@ ./eval @@ if i%size == 0 && kerr == nil { @@ if i == 0 && kerr == nil {
-eval lookup keeps its read cache @@ eval/lookup.go @@ ./eval @@ <TAB>defer e.cache.reset()<NL> @@ 
+eval lookup prefetches its first chunk only @@ eval/lookup.go @@ ./eval @@ if i%size == 0 && kerr == nil {<NL><TAB><TAB><TAB>chunk := rest[i:min(i+size, len(rest))]<NL><TAB><TAB><TAB>objs := @@ if i == 0 && kerr == nil {<NL><TAB><TAB><TAB>chunk := rest[i:min(i+size, len(rest))]<NL><TAB><TAB><TAB>objs :=
+eval lookup keeps its read cache @@ eval/lookup.go @@ ./eval @@ <TAB>defer e.cache.reset()<NL><TAB>rest := candidates[from:] @@ <TAB>rest := candidates[from:]
+lookup subjects page repeats the cursor's id @@ eval/lookup.go @@ ./eval @@ if from < len(known) && known[from] == after {<NL><TAB><TAB>from++ @@ if from < len(known) && known[from] == after {<NL><TAB><TAB>from += 0
+eval lookup subjects never prefetches @@ eval/lookup.go @@ ./eval @@ <TAB><TAB><TAB>e.prefetchStarts(ctx, starts)<NL> @@ 
+eval lookup subjects keeps its read cache @@ eval/lookup.go @@ ./eval @@ <TAB>defer e.cache.reset()<NL><TAB>rest := known[from:] @@ <TAB>rest := known[from:]
+subject walk gives every answer to the first filter @@ eval/lookup.go @@ ./eval @@ fns[i](r) @@ fns[i-i](r)
 datastore split looks subjects up by the resource id @@ datastore/datastore.go @@ ./datastore/sqlite @@ bySub[sub{r.Subject.Type, r.Subject.ID}] @@ bySub[sub{r.Subject.Type, r.Resource.ID}]
 datastore coalesce keeps every subject id apart @@ datastore/shapes.go @@ ./datastore/sqlite @@ <TAB><TAB><TAB>k.SubjectID = ""<NL> @@ <TAB><TAB><TAB>_ = k<NL>
 datastore shape sets the resource id of a subject shape @@ datastore/shapes.go @@ ./datastore ./datastore/sqlite @@ <TAB>if s.BySubject {<NL><TAB><TAB>sub := *f.Subject @@ <TAB>if false {<NL><TAB><TAB>sub := *f.Subject

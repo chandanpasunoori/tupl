@@ -382,3 +382,42 @@ func TestSharedPrefetchKeepsEachChecksNotes(t *testing.T) {
 	}
 	t.Logf("%d checks prefetched in %d round trips", len(reqs), ahead)
 }
+
+// LookupSubjects through a store that batches walks forward a level at a
+// time and prefetches its candidates' checks: it answers as through one
+// that doesn't, in a few round trips rather than some for each subject.
+func TestLookupSubjectsBatches(t *testing.T) {
+	rels := []string{"doc:d#parent@folder:f", "folder:f#viewer@team:all#member", "team:all#member@team:t#member", "doc:d#viewer@user:solo"}
+	for i := range 120 {
+		rels = append(rels, fmt.Sprintf("team:t#member@user:u%03d", i))
+		if i%10 == 0 {
+			rels = append(rels, fmt.Sprintf("doc:d#banned@user:u%03d", i))
+		}
+	}
+	e := newEnv(t, prefetchSchema, rels...)
+	ctx, d := context.Background(), tuple.Object{Type: "doc", ID: "d"}
+	want, _, err := New(e.schema, e.ds.At(e.head()), Options{Now: prefetchNow}).LookupSubjects(ctx, d, "view", "user", "", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &batching{Reader: e.ds.At(e.head())}
+	ev := New(e.schema, b, Options{Now: prefetchNow})
+	got, _, err := ev.LookupSubjects(ctx, d, "view", "user", "", 1000)
+	if err != nil || !slices.Equal(got, want) || len(got) != 109 {
+		t.Fatalf("got %d subjects, %v; want the %d the plain store gives, 109", len(got), err, len(want))
+	}
+	if len(ev.cache.rows) != 0 {
+		t.Errorf("the cache still holds %d filters after the lookup", len(ev.cache.rows))
+	}
+	plain := &batching{Reader: e.ds.At(e.head())}
+	unbatched := New(e.schema, plain, Options{Now: prefetchNow})
+	unbatched.cache.batches = false
+	if _, _, err := unbatched.LookupSubjects(ctx, d, "view", "user", "", 1000); err != nil {
+		t.Fatal(err)
+	}
+	with, without := b.batches+b.queries, plain.batches+plain.queries
+	t.Logf("%d subjects in %d round trips, %d without the prefetch", len(got), with, without)
+	if with > 12 || without < 10*with {
+		t.Errorf("%d round trips with the prefetch, %d without", with, without)
+	}
+}
