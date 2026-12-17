@@ -1,5 +1,7 @@
 package datastore
 
+import "github.com/chandanpasunoori/tupl/tuple"
+
 // FilterKey is a filter in comparable form: two filters with the same key
 // are the same filter.
 type FilterKey struct {
@@ -51,9 +53,12 @@ func (s Shape) With(id string) Filter {
 // Coalesce groups fs by shape, so that a store can read the filters of one
 // shape with one condition on the resource id, or on the subject id, and
 // packs the shapes into batches of at most size filters each, splitting a
-// shape too big for one. A filter is grouped by its resource id when it has
-// one, else by its subject id when it has one and doesn't exclude the
-// wildcard. A filter given twice is read once.
+// shape too big for one. A filter with only one of the two ids is grouped by
+// it; one with both, such as a check's probe for its subject, joins the
+// larger of its two groups: by resource id when one subject is asked about
+// many objects, by subject id when many subjects are asked about one. A
+// filter for the wildcard subject, or one that excludes it, is never grouped
+// by its subject id. A filter given twice is read once.
 func Coalesce(fs []Filter, size int) [][]Shape {
 	size = max(size, 1)
 	type group struct {
@@ -64,14 +69,39 @@ func Coalesce(fs []Filter, size int) [][]Shape {
 	byRes := map[FilterKey]*group{}
 	bySub := map[FilterKey]*group{}
 	seen := map[FilterKey]bool{}
+	// A wildcard probe isn't grouped by subject id, so a check's subject
+	// and wildcard probes on one object stay two lookups of one key each.
+	subjectOK := func(f Filter) bool {
+		return f.Subject != nil && f.Subject.ID != "" && f.Subject.ID != tuple.Wildcard && !f.Subject.NonWildcard
+	}
+	resKey := func(k FilterKey) FilterKey { k.ResourceID = ""; return k }
+	subKey := func(k FilterKey) FilterKey { k.SubjectID = ""; return k }
+	// How many distinct filters each group would get, for the filters
+	// with both ids to pick the larger.
+	resCount, subCount := map[FilterKey]int{}, map[FilterKey]int{}
+	counted := map[FilterKey]bool{}
+	for _, f := range fs {
+		k := f.Key()
+		if counted[k] {
+			continue
+		}
+		counted[k] = true
+		if f.ResourceID != "" {
+			resCount[resKey(k)]++
+		}
+		if subjectOK(f) {
+			subCount[subKey(k)]++
+		}
+	}
 	for _, f := range fs {
 		k := f.Key()
 		if seen[k] {
 			continue
 		}
 		seen[k] = true
+		bySubject := subjectOK(f) && (f.ResourceID == "" || subCount[subKey(k)] > resCount[resKey(k)])
 		switch {
-		case f.ResourceID != "":
+		case f.ResourceID != "" && !bySubject:
 			k.ResourceID = ""
 			g := byRes[k]
 			if g == nil {
@@ -81,7 +111,7 @@ func Coalesce(fs []Filter, size int) [][]Shape {
 				groups = append(groups, g)
 			}
 			g.ids = append(g.ids, f.ResourceID)
-		case f.Subject != nil && f.Subject.ID != "" && !f.Subject.NonWildcard:
+		case bySubject:
 			k.SubjectID = ""
 			g := bySub[k]
 			if g == nil {

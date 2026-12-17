@@ -301,5 +301,10 @@ func testQueryEachBulk(t *testing.T, b Backend) {
 	fs = append(fs, WaveFilters(30)...)
 	fs = append(fs, WalkFilters(30)...)
 	fs = append(fs, datastore.Filter{ResourceType: "doc", Relation: "viewer"})
+	// Probes for many subjects on one object, as LookupSubjects makes.
+	for i := range 40 {
+		fs = append(fs, datastore.Filter{ResourceType: "doc", ResourceID: "0007", Relation: "viewer",
+			Subject: &datastore.SubjectFilter{Type: "user", ID: fmt.Sprintf("u%d", i), Relation: new("")}})
+	}
 	wantEach(t, ds.At(head(t, ds)), fs)
 }

@@ -82,3 +82,21 @@ func TestCoalesce(t *testing.T) {
 		}
 	}
 }
+
+// Probes for many subjects on one object, as LookupSubjects makes, are read
+// by subject id: one shape that keeps the object.
+func TestCoalesceManySubjectsOnOneObject(t *testing.T) {
+	var fs []Filter
+	for i := range 50 {
+		fs = append(fs, Filter{ResourceType: "doc", ResourceID: "d", Relation: "viewer",
+			Subject: &SubjectFilter{Type: "user", ID: fmt.Sprintf("u%02d", i), Relation: new("")}})
+	}
+	b := Coalesce(fs, 4000)
+	if len(b) != 1 || len(b[0]) != 1 {
+		t.Fatalf("coalesced into %v, want one shape", b)
+	}
+	s := b[0][0]
+	if !s.BySubject || s.Filter.ResourceID != "d" || len(s.IDs) != 50 || s.With("u07").Key() != fs[7].Key() {
+		t.Errorf("shape %+v with %d ids, want by subject id, on d, with all 50", s.Filter, len(s.IDs))
+	}
+}
