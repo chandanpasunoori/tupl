@@ -373,9 +373,13 @@ class ClientTest {
 
     @Test
     void userAgent() throws Exception {
+        // Maven passes the pom's version, which the client must report.
+        String pom = System.getProperty("tupl.pomVersion");
+        assertNotNull(pom, "run by Maven, which sets tupl.pomVersion");
+        assertEquals(pom, Client.VERSION);
         try (Fake f = new Fake((n, r) -> Reply.json(200, "{}")); Client z = client(f.url)) {
             z.check(ALICE_EDITS);
-            assertEquals("tupl-java/0.0.0", f.got.getFirst().header("User-Agent"));
+            assertEquals("tupl-java/" + pom, f.got.getFirst().header("User-Agent"));
         }
     }
 

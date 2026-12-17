@@ -2,7 +2,7 @@
 
 A client for a tupl server, over its HTTP/JSON API, on `java.net.http`. Java 21 and later; the one dependency is Jackson (databind 3). The client is synchronous: on Java 21, a blocking call per virtual thread is cheap.
 
-Nothing is published yet. The coordinates will be `io.github.chandanpasunoori.tupl:tupl`; the build has no `distributionManagement` until then.
+On Maven Central as `io.github.chandanpasunoori.tupl:tupl`.
 
 ```java
 import static io.github.chandanpasunoori.tupl.Tupl.*;

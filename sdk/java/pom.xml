@@ -4,19 +4,39 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <!-- Placeholder coordinates: nothing is published, and there is no
-       distributionManagement. -->
   <groupId>io.github.chandanpasunoori.tupl</groupId>
   <artifactId>tupl</artifactId>
-  <version>0.0.0</version>
+  <version>0.1.0</version>
   <name>tupl</name>
   <description>Java client for tupl, a relationship-based access control server</description>
+  <url>https://chandanpasunoori.github.io/tupl/</url>
 
   <licenses>
     <license>
       <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+      <distribution>repo</distribution>
     </license>
   </licenses>
+
+  <developers>
+    <developer>
+      <id>chandanpasunoori</id>
+      <name>Chandan Pasunoori</name>
+      <url>https://github.com/chandanpasunoori</url>
+    </developer>
+  </developers>
+
+  <scm>
+    <connection>scm:git:https://github.com/chandanpasunoori/tupl.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/chandanpasunoori/tupl.git</developerConnection>
+    <url>https://github.com/chandanpasunoori/tupl/tree/main/sdk/java</url>
+  </scm>
+
+  <issueManagement>
+    <system>GitHub</system>
+    <url>https://github.com/chandanpasunoori/tupl/issues</url>
+  </issueManagement>
 
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
@@ -38,6 +58,17 @@
   </dependencies>
 
   <build>
+    <resources>
+      <!-- The license and notice, in the jar. -->
+      <resource>
+        <directory>${project.basedir}/../..</directory>
+        <targetPath>META-INF</targetPath>
+        <includes>
+          <include>LICENSE</include>
+          <include>NOTICE</include>
+        </includes>
+      </resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -74,6 +105,10 @@
           <environmentVariables>
             <TUPL_JAVA_HOME>${java.home}</TUPL_JAVA_HOME>
           </environmentVariables>
+          <!-- The version the client must report. -->
+          <systemPropertyVariables>
+            <tupl.pomVersion>${project.version}</tupl.pomVersion>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
       <plugin>
@@ -91,9 +126,74 @@
         <artifactId>maven-deploy-plugin</artifactId>
         <version>3.2.0</version>
         <configuration>
+          <!-- Only the release profile publishes. -->
           <skip>true</skip>
         </configuration>
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!-- mvn deploy -P release: sources and javadoc jars, every file signed
+         with gpg, uploaded to the Central Portal as a deployment that waits
+         there to be published by hand. The portal's user token is the
+         "central" server in ~/.m2/settings.xml. -->
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>3.4.0</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>3.12.0</version>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.8</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.12.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>false</autoPublish>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
