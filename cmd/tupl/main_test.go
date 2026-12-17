@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -217,5 +218,15 @@ func TestSchemaValidate(t *testing.T) {
 	}
 	if code, out, _ := tupl(t, "", "schema", "validate", bad, good); code != 1 || !strings.Contains(out, bad+":2:20: unknown type \"usr\"") || !strings.Contains(out, "ok   "+good) {
 		t.Fatalf("bad: %d %s", code, out)
+	}
+}
+
+// tupl version names the build: the module version, and the Go version.
+func TestVersion(t *testing.T) {
+	for _, arg := range []string{"version", "--version"} {
+		code, out, errOut := tupl(t, "", arg)
+		if code != 0 || errOut != "" || !strings.HasPrefix(out, "tupl ") || !strings.Contains(out, runtime.Version()) {
+			t.Errorf("tupl %s: exit %d, stdout %q, stderr %q", arg, code, out, errOut)
+		}
 	}
 }

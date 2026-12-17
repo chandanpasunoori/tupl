@@ -45,7 +45,7 @@
 extern "C" {
 #endif
 
-#define TUPL_VERSION "0.0.0"
+#define TUPL_VERSION "0.1.0"
 
 /* The kind of an error, as the server reports it. */
 typedef enum tupl_code {

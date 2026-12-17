@@ -2,6 +2,8 @@
 
 Every SDK has the same concepts and names, idiomatic to its language, and runs the same conformance cases (`sdk/conformance`) against a real server. Go, TypeScript and JavaScript for Node.js, Bun, Deno and browsers ([sdk/ts](../sdk/ts/README.md), as ES modules or CommonJS; a browser page reaches tupl on its own origin), Python ([sdk/python](../sdk/python/README.md)), Rust ([sdk/rust](../sdk/rust/README.md)), Java ([sdk/java](../sdk/java/README.md)), C ([sdk/c](../sdk/c/README.md)), and C++ ([sdk/cpp](../sdk/cpp/README.md)) and Zig ([sdk/zig](../sdk/zig/README.md)), both wrappers over C, are done.
 
+The Go client is in this module (`go get github.com/chandanpasunoori/tupl`). The others are published as `tupl-client` on npm, PyPI and crates.io (imported as `tupl` in Python and Rust), and as `io.github.chandanpasunoori.tupl:tupl` on Maven Central. The C, C++ and Zig SDKs are built from this repository.
+
 ## Go: one interface, embedded or remote
 
 `tupl.API` has two implementations. `*tupl.Engine` runs in your process over a datastore, and `*client.Client` talks to a server. Code written against `tupl.API` can switch between them:

@@ -10,6 +10,20 @@ You describe your types, relations and permissions in a schema, store relationsh
 
 Status: done are the schema language, type checker and formatter; Check, BulkCheck, Explain, Expand and the lookups; the embedded Go API and the Go client, one interface over both; memory, SQLite, PostgreSQL, MongoDB and Redis datastores (Redis tested on Valkey 9.2, using only commands Redis 7.2 also has); the server (gRPC and HTTP/JSON, API keys, consistency tokens, a watch-driven cache, metrics, decision logs); the `tupl` CLI, locally and against a server; SDKs for TypeScript, Python, Rust, Java, C, C++ and Zig; the website, with a playground that runs the engine in the browser and in the `tupl` binary; migration tools (shadow mode, replay, exhaustive compare and a guarded import); expiring relationships and caveats (conditions in CEL, with SpiceDB's syntax), on every datastore and in every SDK; and benchmarks at the target size.
 
+## Install
+
+The server and CLI: `go install github.com/chandanpasunoori/tupl/cmd/tupl@latest`. The engine, to embed in a Go program: `go get github.com/chandanpasunoori/tupl`.
+
+Clients for other languages:
+
+| Language | Package | Install |
+| :-- | :-- | :-- |
+| TypeScript, JavaScript | [`tupl-client`](https://www.npmjs.com/package/tupl-client) on npm | `npm install tupl-client` |
+| Python | [`tupl-client`](https://pypi.org/project/tupl-client/) on PyPI, imported as `tupl` | `pip install tupl-client` |
+| Rust | [`tupl-client`](https://crates.io/crates/tupl-client) on crates.io, imported as `tupl` | `cargo add tupl-client` |
+| Java | [`io.github.chandanpasunoori.tupl:tupl`](https://central.sonatype.com/artifact/io.github.chandanpasunoori.tupl/tupl) on Maven Central | see [sdk/java](sdk/java/README.md) |
+| C, C++, Zig | from this repository | see [sdk/c](sdk/c/README.md), [sdk/cpp](sdk/cpp/README.md), [sdk/zig](sdk/zig/README.md) |
+
 ## Quick start
 
 ```go
@@ -71,7 +85,7 @@ _, err = z.Write(ctx,
 ## Server
 
 ```
-go install ./cmd/tupl   # from a checkout
+go install github.com/chandanpasunoori/tupl/cmd/tupl@latest
 
 tupl key new --scope admin --name ops   # prints a key once, and the line for the keys file
 tupl serve --datastore sqlite:tupl.db --keys-file keys

@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -29,6 +31,7 @@ Usage:
   tupl replay <records> <source>                   replay another system's decisions against tupl (tupl replay --help)
   tupl compare <a> <b>                             compare all the access two sources give (tupl compare --help)
   tupl playground [--addr host:port] [file.yaml]   serve the browser playground from this binary (built with make tupl)
+  tupl version                                     print the version tupl was built at
 
 Exit status: 0 when everything passes, 1 on any failure, 2 on bad usage.
 
@@ -84,6 +87,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
+		return 0
+	case "version", "--version":
+		fmt.Fprintln(stdout, version())
 		return 0
 	}
 	fmt.Fprintf(stderr, "tupl: unknown command %q\n\n%s", strings.Join(args, " "), usage)
@@ -307,4 +313,39 @@ func keyNew(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "key (shown once; give it to the client and keep it secret):\n  %s\n", secret)
 	fmt.Fprintf(stdout, "keys file line (the server keeps only this hash):\n  %s\n", line)
 	return 0
+}
+
+// version says what tupl was built at: the module version go install
+// records, and the commit when it was built from a checkout, with the Go
+// version.
+func version() string {
+	out := "tupl"
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return out + " (no build information) " + runtime.Version()
+	}
+	out += " " + info.Main.Version
+	var rev, at string
+	modified := false
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.time":
+			at = s.Value
+		case "vcs.modified":
+			modified = s.Value == "true"
+		}
+	}
+	if rev != "" {
+		out += " (commit " + rev[:min(12, len(rev))]
+		if at != "" {
+			out += ", " + at
+		}
+		if modified {
+			out += ", with uncommitted changes"
+		}
+		out += ")"
+	}
+	return out + " " + runtime.Version()
 }
