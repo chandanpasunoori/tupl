@@ -224,3 +224,52 @@ func testQueryEachWave(t *testing.T, b Backend) {
 		t.Fatalf("the overlapping filter got %d parents, want %d", n, docs)
 	}
 }
+
+// WalkFilters is what a walk back from a subject reads of n groups g0000,
+// g0001, ... and n folders f0000, f0001, ... at once: the subject sets that
+// name each group's members, and the documents whose parent is each folder.
+func WalkFilters(n int) []datastore.Filter {
+	var fs []datastore.Filter
+	for i := range n {
+		fs = append(fs,
+			datastore.Filter{Subject: &datastore.SubjectFilter{Type: "group", ID: fmt.Sprintf("g%04d", i), Relation: new("member")}},
+			datastore.Filter{ResourceType: "doc", Relation: "parent", Subject: &datastore.SubjectFilter{Type: "folder", ID: fmt.Sprintf("f%04d", i)}})
+	}
+	return fs
+}
+
+// testQueryEachWalk: a walk's level, thousands of filters that differ only
+// in their subject ids, matching thousands of relationships, comes back as
+// each filter read alone would.
+func testQueryEachWalk(t *testing.T, b Backend) {
+	ds := open(t, b)
+	const n = 1100
+	var ups []datastore.Update
+	add := func(k string) {
+		ups = append(ups, datastore.Update{Op: datastore.Touch, Rel: rel(k)})
+		if len(ups) == 1000 {
+			write(t, ds, ups)
+			ups = nil
+		}
+	}
+	for i := range n {
+		g := fmt.Sprintf("group:g%04d#member", i)
+		add(fmt.Sprintf("team:t%02d#member@%s", i%50, g))
+		add(fmt.Sprintf("doc:d%04d#viewer@%s", i, g))
+		for j := range 3 {
+			add(fmt.Sprintf("doc:w%04d_%d#parent@folder:f%04d", i, j, i))
+		}
+	}
+	add("doc:other#viewer@group:g0001")
+	write(t, ds, ups)
+	r := ds.At(head(t, ds))
+	fs := WalkFilters(n)
+	wantEach(t, r, fs)
+	got, err := eachFull(r, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got[0]) != 2 || len(got[1]) != 3 {
+		t.Fatalf("group g0000 got %d subject sets and folder f0000 %d documents, want 2 and 3", len(got[0]), len(got[1]))
+	}
+}

@@ -219,6 +219,12 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 	if !strings.Contains(got, "rel_forward") || strings.Contains(got, "Seq Scan on relationships") {
 		t.Errorf("wave plan %q, want a search of rel_forward and no scan of the table", got)
 	}
+	// A walk's level: an IN list of subject ids for each shape.
+	walk := datastore.Coalesce(conformance.WalkFilters(50), 4000)
+	got = plan(sqlstore.QueryEachSQL(walk[0], 1, "", 5001))
+	if !strings.Contains(got, "rel_reverse") || strings.Contains(got, "Seq Scan on relationships") {
+		t.Errorf("walk plan %q, want a search of rel_reverse and no scan of the table", got)
+	}
 }
 
 // Notifications sent while the listener is disconnected are lost. The

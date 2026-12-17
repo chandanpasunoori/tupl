@@ -551,7 +551,7 @@ serve ignores TUPL_MISMATCH_LOG_PER_SECOND @@ cmd/tupl/serve.go @@ ./cmd/tupl @@
 engine CheckAll stops reporting at an error @@ tupl.go @@ . @@ 			first = o.Err<NL><TAB><TAB>} @@ 			first = o.Err<NL><TAB><TAB><TAB>break<NL><TAB><TAB>}
 unknown subject ignores the subject relation @@ eval/cause.go @@ ./eval @@ Relation: &rel}}, CauseUnknownSubject}, @@ Relation: map[bool]*string{true: nil, false: &rel}[true]}}, CauseUnknownSubject},
 reach skips wildcards @@ eval/reach.go @@ ./eval @@ 	if sub.ID != tuple.Wildcard { @@ 	if sub.ID != tuple.Wildcard && false {
-reach skips subject sets @@ eval/reach.go @@ ./eval @@ Relation: &r}}, direct); err != nil { @@ Relation: &r}}, func(tuple.Relationship) {}); err != nil {
+reach skips subject sets @@ eval/reach.go @@ ./eval @@ Relation: &r}}, direct) @@ Relation: &r}}, func(tuple.Relationship) {})
 reach skips self @@ eval/reach.go @@ ./eval @@ 		push(node{sub.Object(), sub.Relation}) @@ 		_ = node{sub.Object(), sub.Relation}
 reach follows arrows one step only @@ eval/reach.go @@ ./eval @@ func(r tuple.Relationship) { push(node{r.Resource, perm}) } @@ func(r tuple.Relationship) {<NL><TAB><TAB><TAB><TAB>if k := (node{r.Resource, perm}); !seen[k] {<NL><TAB><TAB><TAB><TAB><TAB>seen[k] = true<NL><TAB><TAB><TAB><TAB><TAB>found(r.Resource, perm)<NL><TAB><TAB><TAB><TAB>}<NL><TAB><TAB><TAB>}
 reach skips arrows @@ eval/reach.go @@ ./eval @@ for _, a := range u.arrows[member{n.obj.Type, n.rel}] { @@ for _, a := range u.arrows[member{n.obj.Type, n.rel}][:0] {
@@ -1016,7 +1016,7 @@ datastore coalesce keeps only the first id of a shape @@ datastore/shapes.go @@ 
 datastore coalesce drops an id where it splits a shape @@ datastore/shapes.go @@ ./datastore ./datastore/sqlite @@ ids = ids[take:] @@ ids = ids[min(take+1, len(ids)):]
 datastore filter key ignores the resource id @@ datastore/shapes.go @@ ./datastore/sqlite ./eval @@ ResourceType: f.ResourceType, ResourceID: f.ResourceID, Relation: f.Relation} @@ ResourceType: f.ResourceType, Relation: f.Relation}
 datastore filter key ignores the subject id @@ datastore/shapes.go @@ ./datastore/sqlite ./eval @@ k.Subject, k.SubjectType, k.SubjectID, k.NonWildcard = true, s.Type, s.ID, s.NonWildcard @@ k.Subject, k.SubjectType, k.NonWildcard = true, s.Type, s.NonWildcard
-datastore split skips filters that leave the resource open @@ datastore/datastore.go @@ ./datastore/sqlite @@ range [][]int{byRes[res{r.Resource.Type, r.Resource.ID, r.Relation}], open} { @@ range [][]int{byRes[res{r.Resource.Type, r.Resource.ID, r.Relation}]} {
+datastore split skips filters that name neither resource nor subject @@ datastore/datastore.go @@ ./datastore/sqlite @@ bySub[sub{r.Subject.Type, r.Subject.ID}], open} { @@ bySub[sub{r.Subject.Type, r.Subject.ID}]} {
 sql batched read pages from the wrong key @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ after = keys[len(keys)-1]<NL><TAB><TAB>}<NL><TAB>} @@ after = keys[len(keys)-2]<NL><TAB><TAB>}<NL><TAB>}
 sql batched read keeps a row two statements found twice @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ <TAB><TAB>all = slices.CompactFunc(all, func(a, b found) bool { return a.key == b.key })<NL> @@ 
 mongo batched read keeps a version two aggregations found twice @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ <TAB><TAB>all = slices.CompactFunc(all, func(a, b relDoc) bool { return a.ID == b.ID })<NL> @@ 
@@ -1025,3 +1025,10 @@ eval prefetch keeps an answer under the wrong filter @@ eval/prefetch.go @@ ./ev
 eval prefetch never follows a hop @@ eval/prefetch.go @@ ./eval @@ <TAB><TAB><TAB><TAB><TAB>wave = append(wave, next)<NL> @@ 
 eval lookup prefetches its first chunk only @@ eval/lookup.go @@ ./eval @@ if i%size == 0 && kerr == nil { @@ if i == 0 && kerr == nil {
 eval lookup keeps its read cache @@ eval/lookup.go @@ ./eval @@ <TAB>defer e.cache.reset()<NL> @@ 
+datastore split looks subjects up by the resource id @@ datastore/datastore.go @@ ./datastore/sqlite @@ bySub[sub{r.Subject.Type, r.Subject.ID}] @@ bySub[sub{r.Subject.Type, r.Resource.ID}]
+datastore coalesce keeps every subject id apart @@ datastore/shapes.go @@ ./datastore/sqlite @@ <TAB><TAB><TAB>k.SubjectID = ""<NL> @@ <TAB><TAB><TAB>_ = k<NL>
+datastore shape sets the resource id of a subject shape @@ datastore/shapes.go @@ ./datastore ./datastore/sqlite @@ <TAB>if s.BySubject {<NL><TAB><TAB>sub := *f.Subject @@ <TAB>if false {<NL><TAB><TAB>sub := *f.Subject
+sql batched read matches subject ids as resource ids @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ col = "subj_id" @@ col = "res_id"
+mongo batched read matches subject ids as resource ids @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ key = "si" @@ key = "ri"
+reach reads its levels one filter at a time @@ eval/reach.go @@ ./eval @@ got, err := e.reader.QueryEach(ctx, fs) @@ got, err := datastore.QueryOneByOne(ctx, e.reader, fs)
+reach gives every answer to the first filter @@ eval/reach.go @@ ./eval @@ fns[i](r) @@ fns[i-i](r)

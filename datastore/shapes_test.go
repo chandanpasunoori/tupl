@@ -24,14 +24,24 @@ func TestCoalesce(t *testing.T) {
 			fs = append(fs, Filter{ResourceType: "folder", ResourceID: id, Relation: "viewer", Subject: sub("user", "alice", nil)})
 		}
 	}
+	// What a walk back from a user reads: the subject sets naming each group
+	// it reached, and the documents whose parent is each folder.
+	for i := range 11 {
+		g, f := fmt.Sprintf("g%02d", i), fmt.Sprintf("f%02d", i)
+		fs = append(fs,
+			Filter{Subject: sub("group", g, new("member"))},
+			Filter{ResourceType: "doc", Relation: "parent", Subject: sub("folder", f, nil)})
+	}
 	fs = append(fs, fs[3], fs[7], Filter{ResourceType: "doc", Relation: "parent"}, Filter{All: true},
-		Filter{Subject: sub("user", "alice", nil)}, Filter{ResourceType: "doc", Relation: "parent"})
+		Filter{Subject: sub("user", "alice", nil)}, Filter{ResourceType: "doc", Relation: "parent"},
+		Filter{Subject: &SubjectFilter{Type: "user", ID: "bob", NonWildcard: true}})
 	want := map[FilterKey]bool{}
 	for _, f := range fs {
 		want[f.Key()] = true
 	}
 	for _, size := range []int{0, 1, 2, 3, 7, 22, 23, 24, 100, 4000} {
 		got := map[FilterKey]int{}
+		byResource, bySubject := 0, 0
 		for _, b := range Coalesce(fs, size) {
 			n := 0
 			for _, s := range b {
@@ -40,13 +50,16 @@ func TestCoalesce(t *testing.T) {
 					n++
 					continue
 				}
-				if len(s.IDs) < 2 || s.Filter.ResourceID != "" {
+				if len(s.IDs) < 2 || s.Filter.ResourceID != "" || s.BySubject && s.Filter.Subject.ID != "" {
 					t.Fatalf("size %d: shape %v with ids %v", size, s.Filter, s.IDs)
 				}
 				for _, id := range s.IDs {
-					f := s.Filter
-					f.ResourceID = id
-					got[f.Key()]++
+					got[s.With(id).Key()]++
+				}
+				if s.BySubject {
+					bySubject++
+				} else {
+					byResource++
 				}
 				n += len(s.IDs)
 			}
@@ -63,6 +76,9 @@ func TestCoalesce(t *testing.T) {
 			if got[k] == 0 {
 				t.Errorf("size %d: %+v never read", size, k)
 			}
+		}
+		if size == 4000 && (byResource != 5 || bySubject != 2) {
+			t.Errorf("size %d: %d shapes by resource id and %d by subject id, want 5 and 2", size, byResource, bySubject)
 		}
 	}
 }

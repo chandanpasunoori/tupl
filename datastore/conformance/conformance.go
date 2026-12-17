@@ -77,6 +77,7 @@ func Run(t *testing.T, b Backend) {
 		{"QueryEach", testQueryEach},
 		{"QueryEachLarge", testQueryEachLarge},
 		{"QueryEachWave", testQueryEachWave},
+		{"QueryEachWalk", testQueryEachWalk},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, b) })

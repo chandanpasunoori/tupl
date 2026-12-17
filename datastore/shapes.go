@@ -26,50 +26,76 @@ func (f Filter) Key() FilterKey {
 	return k
 }
 
-// Shape is filters of a batch that differ only in their resource ids:
-// Filter, without a resource id, and IDs, theirs. A filter alone in its
-// shape is Filter as given, with IDs nil.
+// Shape is filters of a batch that differ only in their resource ids, or
+// only in their subject ids, as BySubject says: Filter, without that id, and
+// IDs, theirs. A filter alone in its shape is Filter as given, with IDs nil.
 type Shape struct {
-	Filter Filter
-	IDs    []string
+	Filter    Filter
+	IDs       []string
+	BySubject bool
+}
+
+// With returns the shape's filter for one of its ids.
+func (s Shape) With(id string) Filter {
+	f := s.Filter
+	if s.BySubject {
+		sub := *f.Subject
+		sub.ID = id
+		f.Subject = &sub
+	} else {
+		f.ResourceID = id
+	}
+	return f
 }
 
 // Coalesce groups fs by shape, so that a store can read the filters of one
-// shape with one condition on the resource id, and packs the shapes into
-// batches of at most size filters each, splitting a shape too big for
-// one. A filter given twice is read once.
+// shape with one condition on the resource id, or on the subject id, and
+// packs the shapes into batches of at most size filters each, splitting a
+// shape too big for one. A filter is grouped by its resource id when it has
+// one, else by its subject id when it has one and doesn't exclude the
+// wildcard. A filter given twice is read once.
 func Coalesce(fs []Filter, size int) [][]Shape {
 	size = max(size, 1)
 	type group struct {
-		f   Filter
-		ids []string
+		shape Shape
+		ids   []string
 	}
 	var groups []*group
-	whole := map[FilterKey]bool{}
-	byShape := map[FilterKey]*group{}
+	byRes := map[FilterKey]*group{}
+	bySub := map[FilterKey]*group{}
 	seen := map[FilterKey]bool{}
 	for _, f := range fs {
 		k := f.Key()
-		if f.ResourceID == "" {
-			if !whole[k] {
-				whole[k] = true
-				groups = append(groups, &group{f: f})
-			}
-			continue
-		}
 		if seen[k] {
 			continue
 		}
 		seen[k] = true
-		k.ResourceID = ""
-		g := byShape[k]
-		if g == nil {
-			g = &group{f: f}
-			g.f.ResourceID = ""
-			byShape[k] = g
-			groups = append(groups, g)
+		switch {
+		case f.ResourceID != "":
+			k.ResourceID = ""
+			g := byRes[k]
+			if g == nil {
+				g = &group{shape: Shape{Filter: f}}
+				g.shape.Filter.ResourceID = ""
+				byRes[k] = g
+				groups = append(groups, g)
+			}
+			g.ids = append(g.ids, f.ResourceID)
+		case f.Subject != nil && f.Subject.ID != "" && !f.Subject.NonWildcard:
+			k.SubjectID = ""
+			g := bySub[k]
+			if g == nil {
+				sub := *f.Subject
+				sub.ID = ""
+				g = &group{shape: Shape{Filter: f, BySubject: true}}
+				g.shape.Filter.Subject = &sub
+				bySub[k] = g
+				groups = append(groups, g)
+			}
+			g.ids = append(g.ids, f.Subject.ID)
+		default:
+			groups = append(groups, &group{shape: Shape{Filter: f}})
 		}
-		g.ids = append(g.ids, f.ResourceID)
 	}
 	var out [][]Shape
 	var cur []Shape
@@ -84,7 +110,7 @@ func Coalesce(fs []Filter, size int) [][]Shape {
 	}
 	for _, g := range groups {
 		if g.ids == nil {
-			put(Shape{Filter: g.f}, 1)
+			put(g.shape, 1)
 			continue
 		}
 		for ids := g.ids; len(ids) > 0; {
@@ -95,11 +121,11 @@ func Coalesce(fs []Filter, size int) [][]Shape {
 			part := ids[:take]
 			ids = ids[take:]
 			if len(part) == 1 {
-				f := g.f
-				f.ResourceID = part[0]
-				put(Shape{Filter: f}, 1)
+				put(Shape{Filter: g.shape.With(part[0])}, 1)
 			} else {
-				put(Shape{Filter: g.f, IDs: part}, len(part))
+				s := g.shape
+				s.IDs = part
+				put(s, len(part))
 			}
 		}
 	}

@@ -290,14 +290,19 @@ func QuerySQL(f datastore.Filter, rev datastore.Revision, after string, limit in
 // QueryEachSQL returns the statement that reads, at rev, the first limit
 // relationships after the key after that match any filter of a batch from
 // datastore.Coalesce, in one round trip like QuerySQL's. The filters of a
-// shape share one condition, with their resource ids in an IN list.
+// shape share one condition, with their resource or subject ids in an IN
+// list.
 func QueryEachSQL(batch []datastore.Shape, rev datastore.Revision, after string, limit int) (string, []any) {
 	conds := make([]string, len(batch))
 	var args []any
 	for i, s := range batch {
 		c, a := Where(s.Filter)
 		if len(s.IDs) > 0 {
-			c += " AND res_id IN (?" + strings.Repeat(", ?", len(s.IDs)-1) + ")"
+			col := "res_id"
+			if s.BySubject {
+				col = "subj_id"
+			}
+			c += " AND " + col + " IN (?" + strings.Repeat(", ?", len(s.IDs)-1) + ")"
 			for _, id := range s.IDs {
 				a = append(a, id)
 			}

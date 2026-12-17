@@ -342,7 +342,11 @@ func eachPipeline(batch []datastore.Shape, rev datastore.Revision) mdb.Pipeline 
 	for i, s := range batch {
 		q := match(s.Filter)
 		if len(s.IDs) > 0 {
-			q = append(q, bson.E{Key: "ri", Value: bson.D{{Key: "$in", Value: s.IDs}}})
+			key := "ri"
+			if s.BySubject {
+				key = "si"
+			}
+			q = append(q, bson.E{Key: key, Value: bson.D{{Key: "$in", Value: s.IDs}}})
 		}
 		or[i] = q
 	}

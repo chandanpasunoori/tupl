@@ -196,6 +196,12 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 	if !strings.Contains(text, `"indexName": "rt_1_ri_1_rl_1_st_1_sr_1_si_1_d_1"`) || strings.Contains(text, `"indexName": "_id_"`) || strings.Contains(text, "COLLSCAN") {
 		t.Errorf("the wave's plan doesn't scan only the resource index:\n%s", text)
 	}
+	// A walk's level: $in on subject ids. It must search the subject index.
+	walk := datastore.Coalesce(conformance.WalkFilters(50), 4000)
+	text = explain(eachPipeline(walk[0], 1))
+	if !strings.Contains(text, `"indexName": "st_1_si_1_rt_1_d_1"`) || strings.Contains(text, `"indexName": "_id_"`) || strings.Contains(text, "COLLSCAN") {
+		t.Errorf("the walk's plan doesn't search the subject index:\n%s", text)
+	}
 }
 
 // Polling, not the change stream, makes Watch correct: with the stream

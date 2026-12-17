@@ -92,27 +92,44 @@ func usesOf(s *schema.Schema) *uses {
 // was found, and the objects whose arrows lead to what was found. Exclusions
 // and intersections are not weighed, so what it finds is a superset of what
 // sub has, and each still needs a check; what it doesn't find, sub doesn't
-// have. It stops with ErrMaxWork once it has found reachWork times MaxWork
-// nodes: finding one costs a query, far less than a check.
+// have. It walks a level at a time, the level's reads in one QueryEach,
+// which a store that batches answers in a round trip or a few. It stops with
+// ErrMaxWork once it has found reachWork times MaxWork nodes: finding one
+// costs a query, far less than a check.
 func (e *Evaluator) Reach(ctx context.Context, sub tuple.Subject, found func(obj tuple.Object, rel string)) error {
 	if e.uses == nil {
 		e.uses = usesOf(e.schema)
 	}
 	u := e.uses
 	seen := map[node]bool{}
-	var queue []node
+	var next []node
 	push := func(n node) {
 		if !seen[n] {
 			seen[n] = true
-			queue = append(queue, n)
+			next = append(next, n)
 		}
 	}
-	each := func(f datastore.Filter, fn func(tuple.Relationship)) error {
-		for r, err := range e.reader.Query(ctx, f, datastore.Page{}) {
-			if err != nil {
-				return err
+	// A level's reads: each filter, and what to do with each relationship
+	// it finds.
+	var fs []datastore.Filter
+	var fns []func(tuple.Relationship)
+	read := func(f datastore.Filter, fn func(tuple.Relationship)) {
+		fs = append(fs, f)
+		fns = append(fns, fn)
+	}
+	readAll := func() error {
+		defer func() { fs, fns = nil, nil }()
+		if len(fs) == 0 {
+			return nil
+		}
+		got, err := e.reader.QueryEach(ctx, fs)
+		if err != nil {
+			return err
+		}
+		for i, rels := range got {
+			for _, r := range rels {
+				fns[i](r)
 			}
-			fn(r)
 		}
 		return nil
 	}
@@ -122,37 +139,37 @@ func (e *Evaluator) Reach(ctx context.Context, sub tuple.Subject, found func(obj
 		push(node{sub.Object(), sub.Relation})
 	}
 	rel := sub.Relation
-	if err := each(datastore.Filter{Subject: &datastore.SubjectFilter{Type: sub.Type, ID: sub.ID, Relation: &rel}}, direct); err != nil {
+	read(datastore.Filter{Subject: &datastore.SubjectFilter{Type: sub.Type, ID: sub.ID, Relation: &rel}}, direct)
+	if sub.ID != tuple.Wildcard {
+		read(datastore.Filter{Subject: &datastore.SubjectFilter{Type: sub.Type, ID: tuple.Wildcard}}, direct)
+	}
+	if err := readAll(); err != nil {
 		return err
 	}
-	if sub.ID != tuple.Wildcard {
-		if err := each(datastore.Filter{Subject: &datastore.SubjectFilter{Type: sub.Type, ID: tuple.Wildcard}}, direct); err != nil {
+	for len(next) > 0 {
+		level := next
+		next = nil
+		for _, n := range level {
+			if len(seen) > reachWork*e.opts.MaxWork {
+				return ErrMaxWork
+			}
+			found(n.obj, n.rel)
+			for _, p := range u.computed[member{n.obj.Type, n.rel}] {
+				push(node{n.obj, p})
+			}
+			if u.sets[member{n.obj.Type, n.rel}] {
+				r := n.rel
+				read(datastore.Filter{Subject: &datastore.SubjectFilter{Type: n.obj.Type, ID: n.obj.ID, Relation: &r}}, direct)
+			}
+			for _, a := range u.arrows[member{n.obj.Type, n.rel}] {
+				// An arrow follows a subject's object, whatever its relation.
+				perm := a.perm
+				read(datastore.Filter{ResourceType: a.typ, Relation: a.left, Subject: &datastore.SubjectFilter{Type: n.obj.Type, ID: n.obj.ID}},
+					func(r tuple.Relationship) { push(node{r.Resource, perm}) })
+			}
+		}
+		if err := readAll(); err != nil {
 			return err
-		}
-	}
-	for len(queue) > 0 {
-		n := queue[0]
-		queue = queue[1:]
-		if len(seen) > reachWork*e.opts.MaxWork {
-			return ErrMaxWork
-		}
-		found(n.obj, n.rel)
-		for _, p := range u.computed[member{n.obj.Type, n.rel}] {
-			push(node{n.obj, p})
-		}
-		if u.sets[member{n.obj.Type, n.rel}] {
-			r := n.rel
-			if err := each(datastore.Filter{Subject: &datastore.SubjectFilter{Type: n.obj.Type, ID: n.obj.ID, Relation: &r}}, direct); err != nil {
-				return err
-			}
-		}
-		for _, a := range u.arrows[member{n.obj.Type, n.rel}] {
-			// An arrow follows a subject's object, whatever its relation.
-			f := datastore.Filter{ResourceType: a.typ, Relation: a.left, Subject: &datastore.SubjectFilter{Type: n.obj.Type, ID: n.obj.ID}}
-			perm := a.perm
-			if err := each(f, func(r tuple.Relationship) { push(node{r.Resource, perm}) }); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

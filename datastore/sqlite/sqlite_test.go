@@ -108,6 +108,16 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 	if !strings.Contains(got, "MULTI-INDEX OR") || strings.Count(got, "USING INDEX") != 4 || strings.Contains(got, "SCAN relationships") {
 		t.Errorf("wave plan %q, want four index searches, ORed, and no scan", got)
 	}
+
+	// A walk's level: an IN list of subject ids for each of its two shapes.
+	walk := datastore.Coalesce(conformance.WalkFilters(50), 4000)
+	if len(walk) != 1 || len(walk[0]) != 2 || !walk[0][0].BySubject || !walk[0][1].BySubject {
+		t.Fatalf("a walk's level coalesced into %v, want two shapes by subject id", walk)
+	}
+	got = plan(sqlstore.QueryEachSQL(walk[0], 1, "", 5001))
+	if strings.Count(got, "USING INDEX rel_reverse") != 2 || strings.Contains(got, "SCAN relationships") {
+		t.Errorf("walk plan %q, want two searches of rel_reverse and no scan", got)
+	}
 }
 
 // checkFilters is what a check reads of one relation: the subject, its

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -258,5 +259,39 @@ func TestLookupPrefetchRoundTrips(t *testing.T) {
 	}
 	if with, without := paged(true), paged(false); 2*with > without {
 		t.Errorf("pages of three for cat took %d round trips with the prefetch and %d without", with, without)
+	}
+}
+
+// A walk back from a subject reads a level at a time: through a store that
+// batches, it finds what it finds through one that doesn't, in a round trip
+// per level rather than one per node.
+func TestReachReadsALevelAtATime(t *testing.T) {
+	e := newEnv(t, prefetchSchema, "team:t#member@user:u")
+	var rels []string
+	for i := range 30 {
+		f := fmt.Sprintf("folder:f%02d", i)
+		rels = append(rels, f+"#viewer@team:t#member")
+		for j := range 5 {
+			rels = append(rels, fmt.Sprintf("doc:d%02d_%d#parent@%s", i, j, f))
+		}
+	}
+	e.write(datastore.Touch, rels...)
+	ctx, u := context.Background(), tuple.Subject{Type: "user", ID: "u"}
+	walk := func(r datastore.Reader) map[string]bool {
+		found := map[string]bool{}
+		if err := New(e.schema, r, Options{Now: prefetchNow}).Reach(ctx, u, func(o tuple.Object, rel string) { found[o.String()+"#"+rel] = true }); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	b := &batching{Reader: e.ds.At(e.head())}
+	got, want := walk(b), walk(e.ds.At(e.head()))
+	if !maps.Equal(got, want) || !got["doc:d29_4#view"] {
+		t.Fatalf("through a batching store the walk found %d nodes, through a plain one %d", len(got), len(want))
+	}
+	trips, filters := b.batches+b.queries, len(b.asked)+b.queries
+	t.Logf("%d nodes, %d filters, %d round trips", len(got), filters, trips)
+	if filters < 30 || trips > 6 {
+		t.Errorf("the walk read %d filters in %d round trips", filters, trips)
 	}
 }
