@@ -1,13 +1,27 @@
 [project]
 name = "tupl"
-version = "0.0.0"
+version = "0.1.0"
 description = "Python client for tupl, a relationship-based access control server"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
 dependencies = ["httpx>=0.28"]
-# PyPI refuses this classifier, so the package can't be published by mistake.
-classifiers = ["Private :: Do Not Upload"]
+keywords = ["authorization", "access-control", "rebac", "zanzibar", "permissions"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://chandanpasunoori.github.io/tupl/"
+Repository = "https://github.com/chandanpasunoori/tupl"
+Documentation = "https://github.com/chandanpasunoori/tupl/tree/main/sdk/python"
+Issues = "https://github.com/chandanpasunoori/tupl/issues"
 
 [dependency-groups]
 dev = ["pytest", "ruff"]

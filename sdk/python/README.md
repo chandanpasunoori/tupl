@@ -49,7 +49,7 @@ with Client("http://localhost:8080", key=os.environ["TUPL_KEY"]) as z:
 
 ## Comparing with another system
 
-While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/server.md#comparing-with-another-system)).
 
 ```python
 ok = z.check(user("alice").can("edit").on("document", "readme").compared_with(legacy_allowed))
@@ -59,7 +59,7 @@ ok = z.check(user("alice").can("edit").on("document", "readme").compared_with(le
 
 ## Expiring relationships
 
-A relationship can stop counting at a set time, where the schema lists its subject type `with expiration` ([schema docs](../../docs/schema.md#expiring-relationships)). `until` takes a timezone-aware `datetime`:
+A relationship can stop counting at a set time, where the schema lists its subject type `with expiration` ([schema docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/schema.md#expiring-relationships)). `until` takes a timezone-aware `datetime`:
 
 ```python
 from datetime import UTC, datetime, timedelta
@@ -71,7 +71,7 @@ A `Relationship` holds it as `expires_at`, a dict as `"expires_at"`. A naive `da
 
 ## Caveats
 
-A relationship can hold only under a condition: a caveat the schema declares in CEL and allows on the subject type `with` its name ([schema docs](../../docs/schema.md#caveats)). `caveated` takes the caveat's name and, optionally, a context stored with it, a dict of some of its parameters. A check gives the rest with `with_` (the underscore as in `as_`):
+A relationship can hold only under a condition: a caveat the schema declares in CEL and allows on the subject type `with` its name ([schema docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/schema.md#caveats)). `caveated` takes the caveat's name and, optionally, a context stored with it, a dict of some of its parameters. A check gives the rest with `with_` (the underscore as in `as_`):
 
 ```python
 z.grant(user("alice").as_("viewer").on("document", "readme").caveated("on_net", {"cidr": "10.0.0.0/8"}))
