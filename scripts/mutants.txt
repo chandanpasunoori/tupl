@@ -1035,7 +1035,7 @@ datastore split looks subjects up by the resource id @@ datastore/datastore.go @
 datastore coalesce keeps every subject id apart @@ datastore/shapes.go @@ ./datastore/sqlite @@ <TAB><TAB><TAB>k.SubjectID = ""<NL> @@ <TAB><TAB><TAB>_ = k<NL>
 datastore coalesce never groups a probe by its subject @@ datastore/shapes.go @@ ./datastore @@ subCount[subKey(k)] > resCount[resKey(k)] @@ false && subCount[subKey(k)] > resCount[resKey(k)]
 datastore coalesce picks the smaller group @@ datastore/shapes.go @@ ./datastore @@ subCount[subKey(k)] > resCount[resKey(k)] @@ subCount[subKey(k)] < resCount[resKey(k)]
-datastore coalesce groups wildcard probes by subject @@ datastore/shapes.go @@ ./datastore/sqlite @@ f.Subject.ID != "" && f.Subject.ID != tuple.Wildcard && !f.Subject.NonWildcard @@ f.Subject.ID != "" && !f.Subject.NonWildcard
+datastore coalesce groups wildcard probes by subject @@ datastore/shapes.go @@ ./datastore/sqlite @@ f.Subject.ID != "" && f.Subject.ID != tuple.Wildcard && !f.Subject.NonWildcard @@ f.Subject.ID != "" && f.Subject.ID != tuple.Wildcard+"!" && !f.Subject.NonWildcard
 datastore shape sets the resource id of a subject shape @@ datastore/shapes.go @@ ./datastore ./datastore/sqlite @@ <TAB>if s.BySubject {<NL><TAB><TAB>sub := *f.Subject @@ <TAB>if false {<NL><TAB><TAB>sub := *f.Subject
 sql batched read matches subject ids as resource ids @@ datastore/internal/sqlstore/sqlstore.go @@ ./datastore/sqlite ./datastore/postgres @@ col = "subj_id" @@ col = "res_id"
 mongo batched read matches subject ids as resource ids @@ datastore/mongo/mongo.go @@ ./datastore/mongo @@ key = "si" @@ key = "ri"
