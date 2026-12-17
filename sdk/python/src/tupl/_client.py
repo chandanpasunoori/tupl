@@ -52,7 +52,7 @@ from ._types import (
     touch,
 )
 
-__version__ = "0.0.0"
+__version__ = "0.1.0"
 
 ATTEMPTS = 3
 

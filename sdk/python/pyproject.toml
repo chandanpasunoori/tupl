@@ -1,5 +1,5 @@
 [project]
-name = "tupl"
+name = "tupl-client"
 version = "0.1.0"
 description = "Python client for tupl, a relationship-based access control server"
 readme = "README.md"
@@ -29,6 +29,11 @@ dev = ["pytest", "ruff"]
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
+
+# Published as tupl-client, since PyPI counts tupl as the same name as tupi;
+# imported as tupl.
+[tool.uv.build-backend]
+module-name = "tupl"
 
 [tool.ruff]
 line-length = 120

@@ -4,6 +4,7 @@ the sync client and the async one (the make fixture)."""
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import json
 import pprint
 import socket
@@ -325,6 +326,10 @@ def test_user_agent(make: Any) -> None:
     fake = Fake(lambda *_: reply({}))
     client(make, fake).check(ALICE_EDITS)
     assert fake.requests[0].headers["user-agent"] == f"tupl-python/{tupl.__version__}"
+
+
+def test_version_is_the_package_version() -> None:
+    assert tupl.__version__ == importlib.metadata.version("tupl-client")
 
 
 def test_error_fields(make: Any) -> None:

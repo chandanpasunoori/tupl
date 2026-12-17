@@ -2,7 +2,7 @@
 
 A client for a tupl server, sync (`Client`) and async (`AsyncClient`), over the server's HTTP/JSON API. Python 3.12 and later; the one dependency is httpx.
 
-The package isn't published yet. It will be `tupl` on PyPI; until then the `Private :: Do Not Upload` classifier makes PyPI refuse it.
+Install it with `pip install tupl-client` or `uv add tupl-client`, and import it as `tupl`: PyPI counts `tupl` as the same name as an existing project.
 
 ```python
 import os
