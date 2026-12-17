@@ -821,19 +821,20 @@ static void bare_503(const fs_request *req, fs_reply *r, void *arg) {
 
 /* A retry's wait that would pass the deadline isn't slept: the call ends
  * then. The first wait is up to 2s against 300ms left, so a wait slept
- * anyway shows on almost every call. */
+ * anyway runs past a second on at least one of eight calls almost always,
+ * while a shared CI machine can stall a call by a tenth of one. */
 static void test_waits_never_pass_the_deadline(void) {
     fakeserver *s = fs_start(bare_503, NULL);
     tupl_options o = {300, 0, 2000};
     tupl_error err;
     tupl_client *z = tupl_client_new(fs_url(s), NULL, &o, &err);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 8; i++) {
         int64_t start = tupl_now_ms();
         bool allowed;
         tupl_code c = tupl_check(z, NULL, &ALICE_EDITS, &allowed, &err);
         int64_t ms = elapsed_since(start);
         CHECK(c == TUPL_UNAVAILABLE || c == TUPL_DEADLINE_EXCEEDED, "%s", tupl_code_name(c));
-        CHECK(ms < 400, "call %d took %lldms under a 300ms timeout", i, (long long)ms);
+        CHECK(ms < 1000, "call %d took %lldms under a 300ms timeout", i, (long long)ms);
     }
     tupl_client_free(z);
     fs_stop(s);

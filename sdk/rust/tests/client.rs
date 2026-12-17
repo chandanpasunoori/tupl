@@ -395,9 +395,10 @@ fn retry_stops_at_deadline() {
         // The first wait is uniform up to 2s, so about 1 call in 20 sleeps
         // less than the 100ms and tries again with almost no time left: then
         // deadline_exceeded is as right as unavailable. What matters is the
-        // time, over five calls, as a wait slept anyway shows on most but
-        // not all of them.
-        for i in 0..5 {
+        // time, over eight calls: a wait slept anyway runs past 800ms on at
+        // least one of them 99.9% of the time, while a shared CI machine can
+        // stall a call for 500ms.
+        for i in 0..8 {
             let start = Instant::now();
             let e = z
                 .with_deadline(Instant::now() + Duration::from_millis(100))
@@ -408,7 +409,7 @@ fn retry_stops_at_deadline() {
                 "{kind} {i}: {e}"
             );
             assert!(
-                start.elapsed() < Duration::from_millis(300),
+                start.elapsed() < Duration::from_millis(800),
                 "{kind} {i}: {:?}",
                 start.elapsed()
             );

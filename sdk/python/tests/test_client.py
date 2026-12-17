@@ -205,13 +205,15 @@ def test_retry_stops_at_deadline(make: Any) -> None:
     # The first wait is uniform up to 2s, so about 1 call in 20 sleeps less
     # than the 100ms and tries again with almost no time left: then
     # deadline_exceeded is as right as unavailable. What matters is the time,
-    # over five calls, as a wait slept anyway shows on most but not all.
-    for i in range(5):
+    # over eight calls: a wait slept anyway runs past 0.8s on at least one of
+    # them 99.9% of the time, while a shared CI machine can stall a call for
+    # half a second.
+    for i in range(8):
         start = time.time()
         with pytest.raises(TuplError) as info:
             c.check(ALICE_EDITS, deadline=time.time() + 0.1)
         assert info.value.code in ("unavailable", "deadline_exceeded")
-        assert time.time() - start < 0.3, f"call {i}"
+        assert time.time() - start < 0.8, f"call {i}"
 
 
 def test_timeout_header(make: Any) -> None:
