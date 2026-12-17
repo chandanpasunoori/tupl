@@ -273,3 +273,33 @@ func testQueryEachWalk(t *testing.T, b Backend) {
 		t.Fatalf("group g0000 got %d subject sets and folder f0000 %d documents, want 2 and 3", len(got[0]), len(got[1]))
 	}
 }
+
+// testQueryEachBulk: a bulk check's hop, hundreds of filters that each pin
+// one relationship to a different subject, read with shapes by resource id
+// and by subject id and a filter that overlaps them all, comes back as each
+// filter read alone would.
+func testQueryEachBulk(t *testing.T, b Backend) {
+	ds := open(t, b)
+	var ups []datastore.Update
+	add := func(k string) { ups = append(ups, datastore.Update{Op: datastore.Touch, Rel: rel(k)}) }
+	for i := range 300 {
+		add(fmt.Sprintf("doc:%04d#viewer@user:u%d", i, i))
+	}
+	for i := range 30 {
+		w, g := fmt.Sprintf("doc:w%05d", i), fmt.Sprintf("group:g%04d#member", i)
+		add(w + "#viewer@user:alice")
+		add(fmt.Sprintf("%s#viewer@team:t%d#member", w, i%3))
+		add(fmt.Sprintf("%s#parent@folder:f%04d", w, i))
+		add(fmt.Sprintf("team:t%d#member@%s", i%3, g))
+	}
+	write(t, ds, ups)
+	var fs []datastore.Filter
+	for i := range 300 {
+		fs = append(fs, datastore.Filter{ResourceType: "doc", ResourceID: fmt.Sprintf("%04d", i), Relation: "viewer",
+			Subject: &datastore.SubjectFilter{Type: "user", ID: fmt.Sprintf("u%d", (i*7)%300), Relation: new("")}})
+	}
+	fs = append(fs, WaveFilters(30)...)
+	fs = append(fs, WalkFilters(30)...)
+	fs = append(fs, datastore.Filter{ResourceType: "doc", Relation: "viewer"})
+	wantEach(t, ds.At(head(t, ds)), fs)
+}

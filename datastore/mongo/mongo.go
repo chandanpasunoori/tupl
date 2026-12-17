@@ -332,28 +332,77 @@ func readPipeline(f datastore.Filter, rev datastore.Revision, after string, n in
 	}
 }
 
-// eachPipeline reads, at rev, every version that matches a filter of a
-// batch from datastore.Coalesce, and the head document, in one
-// aggregation. The filters of a shape share one clause, with their resource
-// ids in $in. It doesn't sort, and read does: an $or sorted by _id leads
-// the planner to walk the _id index rather than search each clause's own.
-func eachPipeline(batch []datastore.Shape, rev datastore.Revision) mdb.Pipeline {
-	or := make(bson.A, len(batch))
-	for i, s := range batch {
-		q := match(s.Filter)
-		if len(s.IDs) > 0 {
-			key := "ri"
-			if s.BySubject {
-				key = "si"
-			}
-			q = append(q, bson.E{Key: key, Value: bson.D{{Key: "$in", Value: s.IDs}}})
+// eachRead is one aggregation of a batched read, and the index it is told
+// to use, by name, or "" for the planner to choose.
+type eachRead struct {
+	pipe mdb.Pipeline
+	hint string
+}
+
+// maxOneOr is how many clauses a batched read sends as one $or. A batch with
+// more is sent as one aggregation for each index, told to use it: the
+// planner plans every branch of a big $or against every index, which took
+// 2 s for the 4,000 branches of a bulk check's hop on 100,000
+// relationships, against 35 ms told to use _id.
+const maxOneOr = 16
+
+const (
+	idIndex       = "_id_"
+	resourceIndex = "rt_1_ri_1_rl_1_st_1_sr_1_si_1_d_1"
+	subjectIndex  = "st_1_si_1_rt_1_d_1"
+)
+
+// eachReads reads, at rev, every version that matches a filter of a batch
+// from datastore.Coalesce, and the head document: in one aggregation when
+// the batch has few clauses, else in one for each index. The filters of a
+// shape share one clause, with their resource or subject ids in $in. They
+// don't sort, and read does: an $or sorted by _id leads the planner to walk
+// the _id index rather than search each clause's own.
+func eachReads(batch []datastore.Shape, rev datastore.Revision) []eachRead {
+	clauses := map[string]bson.A{}
+	var order []string
+	for _, s := range batch {
+		q, idx := clause(s)
+		if len(batch) <= maxOneOr {
+			idx = ""
 		}
-		or[i] = q
+		if _, ok := clauses[idx]; !ok {
+			order = append(order, idx)
+		}
+		clauses[idx] = append(clauses[idx], q)
 	}
-	return mdb.Pipeline{
-		{{Key: "$match", Value: visibleAt(bson.D{{Key: "$or", Value: or}}, rev)}},
-		{{Key: "$unionWith", Value: headUnion}},
+	out := make([]eachRead, len(order))
+	for i, idx := range order {
+		out[i] = eachRead{pipe: mdb.Pipeline{
+			{{Key: "$match", Value: visibleAt(bson.D{{Key: "$or", Value: clauses[idx]}}, rev)}},
+			{{Key: "$unionWith", Value: headUnion}},
+		}, hint: idx}
 	}
+	return out
+}
+
+// clause is a shape's $or clause, and the index that serves it: _id for one
+// relationship, the resource index for resource ids, the subject index for
+// subject ids, else none in particular.
+func clause(s datastore.Shape) (bson.D, string) {
+	f, q := s.Filter, match(s.Filter)
+	if len(q) == 1 && q[0].Key == "_id" {
+		return q, idIndex
+	}
+	if len(s.IDs) > 0 {
+		key := "ri"
+		if s.BySubject {
+			key = "si"
+		}
+		q = append(q, bson.E{Key: key, Value: bson.D{{Key: "$in", Value: s.IDs}}})
+	}
+	switch {
+	case f.ResourceID != "" || len(s.IDs) > 0 && !s.BySubject:
+		return q, resourceIndex
+	case f.Subject != nil && f.Subject.ID != "" || len(s.IDs) > 0 && s.BySubject:
+		return q, subjectIndex
+	}
+	return q, ""
 }
 
 var headUnion = bson.D{
@@ -409,8 +458,9 @@ func (r *reader) Query(ctx context.Context, f datastore.Filter, p datastore.Page
 const eachSize = 4000
 
 // QueryEach reads for every filter in fs with as few aggregations as it
-// can: filters that differ only in their resource ids share a clause, with
-// the ids in $in, eachSize filters to an aggregation. An aggregation's
+// can: filters that differ only in their resource or subject ids share a
+// clause, with the ids in $in, eachSize filters to a batch, and a batch of
+// many clauses is one aggregation per index (eachReads). An aggregation's
 // cursor reads at one snapshot to its end, which the driver fetches in
 // batches.
 func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tuple.Relationship, error) {
@@ -422,14 +472,18 @@ func (r *reader) QueryEach(ctx context.Context, fs []datastore.Filter) ([][]tupl
 	}
 	batches := datastore.Coalesce(fs, eachSize)
 	var all []relDoc
+	reads := 0
 	for _, b := range batches {
-		docs, err := r.read(ctx, eachPipeline(b, r.rev))
-		if err != nil {
-			return nil, err
+		for _, e := range eachReads(b, r.rev) {
+			docs, err := r.readHinted(ctx, e.pipe, e.hint)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, docs...)
+			reads++
 		}
-		all = append(all, docs...)
 	}
-	if len(batches) > 1 {
+	if reads > 1 {
 		// Two aggregations may both find a version that matches filters of
 		// each.
 		slices.SortFunc(all, func(a, b relDoc) int { return strings.Compare(a.ID, b.ID) })
@@ -449,7 +503,17 @@ func (r *reader) batch(ctx context.Context, f datastore.Filter, after string, n 
 // read runs a pipeline that ends with the head document, checks the
 // reader's revision against it, and returns the versions in key order.
 func (r *reader) read(ctx context.Context, pipe mdb.Pipeline) ([]relDoc, error) {
-	cur, err := r.s.relsSnap.Aggregate(ctx, pipe)
+	return r.readHinted(ctx, pipe, "")
+}
+
+// readHinted is read, telling the planner to use the index named hint, if
+// any.
+func (r *reader) readHinted(ctx context.Context, pipe mdb.Pipeline, hint string) ([]relDoc, error) {
+	o := options.Aggregate()
+	if hint != "" {
+		o.SetHint(hint)
+	}
+	cur, err := r.s.relsSnap.Aggregate(ctx, pipe, o)
 	if err != nil {
 		return nil, err
 	}

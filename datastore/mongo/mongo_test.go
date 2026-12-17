@@ -166,11 +166,15 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 		node(datastore.SubjectFilter{Type: "user", ID: "*", Relation: new("")}),
 		node(datastore.SubjectFilter{Type: "team", Relation: new("member")}),
 	}
-	explain := func(pipe any) string {
+	explainHinted := func(pipe any, hint string) string {
 		t.Helper()
+		cmd := bson.D{{Key: "aggregate", Value: "relationships"}, {Key: "pipeline", Value: pipe}, {Key: "cursor", Value: bson.D{}}}
+		if hint != "" {
+			cmd = append(cmd, bson.E{Key: "hint", Value: hint})
+		}
 		var plan bson.Raw
 		err := s.rels.Database().RunCommand(context.Background(), bson.D{
-			{Key: "explain", Value: bson.D{{Key: "aggregate", Value: "relationships"}, {Key: "pipeline", Value: pipe}, {Key: "cursor", Value: bson.D{}}}},
+			{Key: "explain", Value: cmd},
 			{Key: "verbosity", Value: "queryPlanner"},
 		}).Decode(&plan)
 		if err != nil {
@@ -184,7 +188,16 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 		}
 		return text
 	}
-	text := explain(eachPipeline(datastore.Coalesce(fs, 100)[0], 1))
+	// One batch of few clauses is one aggregation, the planner choosing.
+	explain := func(batch []datastore.Shape) string {
+		t.Helper()
+		reads := eachReads(batch, 1)
+		if len(reads) != 1 || reads[0].hint != "" {
+			t.Fatalf("a batch of %d shapes was read as %d aggregations", len(batch), len(reads))
+		}
+		return explainHinted(reads[0].pipe, "")
+	}
+	text := explain(datastore.Coalesce(fs, 100)[0])
 	if !strings.Contains(text, `"indexName": "_id_"`) || !strings.Contains(text, `"indexName": "rt_1_ri_1_rl_1_st_1_sr_1_si_1_d_1"`) ||
 		!strings.Contains(text, "doc:1#viewer@user:alice!") || strings.Contains(text, "COLLSCAN") {
 		t.Errorf("the plan doesn't scan the _id and resource indexes:\n%s", text)
@@ -192,15 +205,42 @@ func TestBatchedReadUsesIndexes(t *testing.T) {
 	// A lookup's wave: $in for each shape. It must search the resource
 	// index, not walk the _id index.
 	wave := datastore.Coalesce(conformance.WaveFilters(50), 4000)
-	text = explain(eachPipeline(wave[0], 1))
+	text = explain(wave[0])
 	if !strings.Contains(text, `"indexName": "rt_1_ri_1_rl_1_st_1_sr_1_si_1_d_1"`) || strings.Contains(text, `"indexName": "_id_"`) || strings.Contains(text, "COLLSCAN") {
 		t.Errorf("the wave's plan doesn't scan only the resource index:\n%s", text)
 	}
 	// A walk's level: $in on subject ids. It must search the subject index.
 	walk := datastore.Coalesce(conformance.WalkFilters(50), 4000)
-	text = explain(eachPipeline(walk[0], 1))
+	text = explain(walk[0])
 	if !strings.Contains(text, `"indexName": "st_1_si_1_rt_1_d_1"`) || strings.Contains(text, `"indexName": "_id_"`) || strings.Contains(text, "COLLSCAN") {
 		t.Errorf("the walk's plan doesn't search the subject index:\n%s", text)
+	}
+
+	// A bulk check's hop: hundreds of exact filters, each its own clause,
+	// and shapes of both kinds. It is read as one aggregation per index,
+	// each told to use it, and none scans the collection.
+	var bulk []datastore.Filter
+	for i := range 300 {
+		bulk = append(bulk, datastore.Filter{ResourceType: "doc", ResourceID: fmt.Sprintf("d%d", i), Relation: "viewer",
+			Subject: &datastore.SubjectFilter{Type: "user", ID: fmt.Sprintf("u%d", i), Relation: new("")}})
+	}
+	bulk = append(bulk, conformance.WaveFilters(50)...)
+	bulk = append(bulk, conformance.WalkFilters(20)...)
+	batch := datastore.Coalesce(bulk, 4000)[0]
+	want := map[string]bool{idIndex: true, resourceIndex: true, subjectIndex: true}
+	reads := eachReads(batch, 1)
+	if len(reads) != len(want) {
+		t.Fatalf("a batch of %d shapes was read as %d aggregations, want one per index", len(batch), len(reads))
+	}
+	for _, rd := range reads {
+		if !want[rd.hint] {
+			t.Fatalf("an aggregation told to use %q", rd.hint)
+		}
+		delete(want, rd.hint)
+		text := explainHinted(rd.pipe, rd.hint)
+		if !strings.Contains(text, `"indexName": "`+rd.hint+`"`) || strings.Contains(text, "COLLSCAN") {
+			t.Errorf("the aggregation for %s doesn't search it:\n%s", rd.hint, text)
+		}
 	}
 }
 
@@ -335,6 +375,8 @@ func TestOneSnapshotPerRead(t *testing.T) {
 		name    string
 		batches int
 		read    func() error
+		// hinted says each aggregate tells the planner which index to use.
+		hinted bool
 	}{
 		{"exact query", 1, func() error {
 			for _, err := range watched.At(rev).Query(ctx, datastore.Filter{ResourceType: "doc", ResourceID: "0001", Relation: "viewer",
@@ -344,7 +386,7 @@ func TestOneSnapshotPerRead(t *testing.T) {
 				}
 			}
 			return nil
-		}},
+		}, false},
 		{"query of three batches", 3, func() error {
 			n := 0
 			for _, err := range watched.At(rev).Query(ctx, datastore.Filter{ResourceType: "doc"}, datastore.Page{}) {
@@ -357,7 +399,7 @@ func TestOneSnapshotPerRead(t *testing.T) {
 				return fmt.Errorf("%d rows", n)
 			}
 			return nil
-		}},
+		}, false},
 		{"paged query", 1, func() error {
 			for _, err := range watched.At(rev).Query(ctx, datastore.Filter{ResourceType: "doc"}, datastore.Page{After: "doc:0100#viewer@user:u", Limit: 10}) {
 				if err != nil {
@@ -365,11 +407,29 @@ func TestOneSnapshotPerRead(t *testing.T) {
 				}
 			}
 			return nil
-		}},
+		}, false},
 		{"schema read", 1, func() error {
 			_, err := watched.At(rev).Schema(ctx)
 			return err
-		}},
+		}, false},
+		{"bulk-sized batched read", 3, func() error {
+			var fs []datastore.Filter
+			for i := range 300 {
+				fs = append(fs, datastore.Filter{ResourceType: "doc", ResourceID: fmt.Sprintf("%04d", i), Relation: "viewer",
+					Subject: &datastore.SubjectFilter{Type: "user", ID: fmt.Sprintf("u%d", i), Relation: new("")}})
+			}
+			fs[0].Subject.ID = "u"
+			fs = append(fs, conformance.WaveFilters(20)...)
+			fs = append(fs, conformance.WalkFilters(20)...)
+			got, err := datastore.QueryEach(ctx, watched.At(rev), fs)
+			if err != nil {
+				return err
+			}
+			if len(got[0]) != 1 || len(got[1]) != 0 {
+				return fmt.Errorf("the exact filters found %d and %d, want 1 and 0", len(got[0]), len(got[1]))
+			}
+			return nil
+		}, true},
 	}
 	for _, r := range reads {
 		mu.Lock()
@@ -391,6 +451,9 @@ func TestOneSnapshotPerRead(t *testing.T) {
 				level, _ := c.Command.Lookup("readConcern", "level").StringValueOK()
 				if level != "snapshot" {
 					t.Errorf("%s: aggregate at read concern %q, want snapshot", r.name, level)
+				}
+				if _, err := c.Command.LookupErr("hint"); (err == nil) != r.hinted {
+					t.Errorf("%s: aggregate with a hint %v, want %v", r.name, err == nil, r.hinted)
 				}
 				text := c.Command.String()
 				if !strings.Contains(text, `"$unionWith"`) || !strings.Contains(text, `"coll": "meta"`) || !strings.Contains(text, `"_id": "head"`) {
