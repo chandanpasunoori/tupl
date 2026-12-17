@@ -42,6 +42,8 @@ The server's walk cache over the 20 lookups, and the slowest lookup taken apart:
 
 A lookup is now one walk and, page by page, a prefetch of the page's candidates' reads, a hop at a time, and their checks. On the slowest user's later pages, a page takes about 19 ms in memory, 76 ms on SQLite, 84 ms on PostgreSQL, 70 ms on MongoDB and 184 ms on Redis, against 17 ms, 150 ms, 0.4 s, 1.7 s and 0.7 s before. Memory doesn't prefetch: it has no round trips to save. Redis is now the slowest; there a hop is one pipeline, but of one script call per filter, which the server runs one after another. On MongoDB the walk is now half of a first page.
 
+**The walk, a level at a time** (commit 47e9880). The walk back from the user now reads each level in one batched read. Measured at afce556 on a busier machine (cold checks there were 10 to 50% slower than in the table above), the walk's p50 / p99 fell from 160 / 979 ms to 59 / 474 ms on MongoDB and from 80 / 417 ms to 37 / 225 ms on Redis, and MongoDB's first page from 216 ms to 123 ms at the median. On PostgreSQL, run back to back with the commit before it (44c4c08), twice each, the walk fell from 40–45 / 259–268 ms to 22–25 / 139–141 ms and the first page's p99 from 379–397 ms to 220–226 ms; whole lookups didn't change (p50 421–554 ms before, 529–535 ms after). That full run also showed a PostgreSQL lookup p99 of 6.1 s, which the back-to-back runs didn't repeat: it was the machine. Memory and SQLite gain nothing, having no round trips to save.
+
 ### Before page batching
 
 Measured 2026-12-16 at commit 832a471, on the same machine, before a lookup read its candidates' relationships a hop at a time (commit be321b8). Each check read what it needed as it went.
