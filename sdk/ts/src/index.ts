@@ -8,7 +8,7 @@
 // A check is allowed only when the server answers RESULT_HAS_PERMISSION; any
 // other answer, an unknown one included, is a denial.
 
-export const version = "0.0.0";
+export const version = "0.1.1";
 
 /** An opaque revision token: what a write returns. */
 export type Token = string;

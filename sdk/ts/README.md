@@ -2,7 +2,7 @@
 
 A client for a tupl server, over its HTTP/JSON API. No runtime dependencies: it uses the global `fetch`, so it runs on Node 20.3 and later, Bun, Deno and in browsers, where a page reaches tupl on its own origin (see [Browsers](#browsers)). It ships ESM and CommonJS builds with types.
 
-The package isn't published yet. It will be `tupl-client` on npm, where `tupl` is taken.
+Install it with `npm install tupl-client`: `tupl` is taken on npm.
 
 ```ts
 import { Client, atLeast, user, subjects, op, match } from "tupl-client";

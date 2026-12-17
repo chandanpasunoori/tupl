@@ -2,7 +2,7 @@
 
 A client for a tupl server, over its HTTP/JSON API: async ([`Client`]) and, with the `blocking` feature, blocking (`tupl::blocking::Client`). Built on reqwest; edition 2024.
 
-The crate isn't published yet (`publish = false`). It will be `tupl-client` on crates.io, where `tupl` is taken, and you import it as `tupl`.
+Add it with `cargo add tupl-client`, and import it as `tupl`: `tupl` is taken on crates.io.
 
 ```rust
 use tupl::{Client, Consistency, ensure, delete, match_, subjects, user};

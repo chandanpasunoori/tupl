@@ -176,12 +176,13 @@ test("a retry never waits past the deadline", async (t) => {
   const c = client(f.url, { retryBackoffMs: 2000 });
   // The first wait is uniform up to 2s, so about 1 call in 20 sleeps less than
   // the 100ms and tries again with almost no time left: then deadline_exceeded
-  // is as right as unavailable. What matters is the time, over five calls, as
-  // a wait slept anyway shows on most but not all of them.
-  for (let i = 0; i < 5; i++) {
+  // is as right as unavailable. What matters is the time, over eight calls: a
+  // wait slept anyway runs past 800ms on at least one of them 99.9% of the
+  // time, while a shared CI machine can stall a call for 500ms.
+  for (let i = 0; i < 8; i++) {
     const start = Date.now();
     await assert.rejects(c.check(aliceEdits, { deadline: Date.now() + 100 }), (e: TuplError) => e.code === "unavailable" || e.code === "deadline_exceeded");
-    assert.ok(Date.now() - start < 300, `call ${i} took ${Date.now() - start}ms`);
+    assert.ok(Date.now() - start < 800, `call ${i} took ${Date.now() - start}ms`);
   }
 });
 
@@ -282,10 +283,11 @@ test("a canceled call is canceled", async (t) => {
   await assert.rejects(client(f.url).check(aliceEdits, { signal: ctl.signal }), (e: TuplError) => e.code === "canceled");
 });
 
-test("user agent", async (t) => {
+test("user agent: the package's version", async (t) => {
   const f = await fake(t, () => ({ body: {} }));
   await client(f.url).check(aliceEdits);
-  assert.equal(f.requests[0]?.headers["user-agent"], "tupl-js/0.0.0");
+  const pkg = createRequire(import.meta.url)("../package.json") as { version: string };
+  assert.equal(f.requests[0]?.headers["user-agent"], `tupl-js/${pkg.version}`);
 });
 
 test("errors carry the code, reason and request id", async (t) => {
