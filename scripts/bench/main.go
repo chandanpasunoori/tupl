@@ -2,8 +2,9 @@
 // and writes a markdown report. For each datastore it loads the dataset,
 // starts a server in this process, and measures through the Go client over
 // loopback HTTP, as an application would: a fixed sample of checks asked
-// cold and then again from the server's cache, and every document a sample
-// of users can view, in pages of 1000. Then it times Compare in memory.
+// cold and then again from the server's cache, bulk checks of 1,000 other
+// checks, cold, and every document a sample of users can view, in pages of
+// 1000. Then it times Compare in memory.
 //
 // make bench runs it with throwaway PostgreSQL, MongoDB and Redis, named by
 // TUPL_TEST_POSTGRES, TUPL_TEST_MONGO and TUPL_TEST_REDIS as for the tests.
@@ -51,6 +52,7 @@ var (
 	out      = flag.String("out", "", "also write the report to this file")
 	checks   = flag.Int("checks", 2000, "distinct checks to ask")
 	lookups  = flag.Int("lookups", 50, "users whose documents to look up")
+	bulks    = flag.Int("bulks", 5, "bulk checks of 1,000 checks each to ask")
 	backends = flag.String("backends", "memory,sqlite,postgres,mongo,redis", "datastores to measure")
 	compare  = flag.Bool("compare", true, "time Compare too")
 )
@@ -68,6 +70,7 @@ type row struct {
 	name                     string
 	load                     time.Duration
 	cold, cached             []time.Duration
+	bulk                     []time.Duration
 	allowed, hitsBefore, hit int
 	lookup, firstPage, walk  []time.Duration
 	docs, pages              int
@@ -251,6 +254,27 @@ func measure(ctx context.Context, name string, rels []tuple.Relationship) (*row,
 	}
 	r.hit = hitsAfter - hitsCold
 
+	// Bulk checks of 1,000 other checks each, all cold: none may come from
+	// the cache.
+	for b := range *bulks {
+		batch := make([]tupl.CheckRequest, 1000)
+		for i := range batch {
+			n := b*len(batch) + i + 1
+			u, d := (n*104723+17)%workload.Target.Users, (n*7907+31)%workload.Target.Documents
+			batch[i] = tupl.User(fmt.Sprintf("u%d", u)).Can("view").On("document", fmt.Sprintf("d%d", d))
+		}
+		t := time.Now()
+		if _, err := c.CheckAll(ctx, batch...); err != nil {
+			return nil, err
+		}
+		r.bulk = append(r.bulk, time.Since(t))
+	}
+	if hitsBulk, err := cacheHits(admin.URL); err != nil {
+		return nil, err
+	} else if hitsBulk != hitsAfter {
+		return nil, fmt.Errorf("%d checks of the bulk checks came from the cache", hitsBulk-hitsAfter)
+	}
+
 	// Lookups, whole, and their first page; and the walk alone, which
 	// every page repeats.
 	s, err := schema.Load(workload.Schema)
@@ -421,10 +445,11 @@ func ms(d time.Duration) string {
 // line is a row of the table.
 func line(r *row) string {
 	if r.err != nil {
-		return fmt.Sprintf("| %s | failed: %v | | | | | |\n", r.name, r.err)
+		return fmt.Sprintf("| %s | failed: %v | | | | | | |\n", r.name, r.err)
 	}
-	return fmt.Sprintf("| %s | %s | %s / %s | %s / %s | %s / %s | %s / %s | %s / %s |\n", r.name, ms(r.load),
+	return fmt.Sprintf("| %s | %s | %s / %s | %s / %s | %s / %s | %s / %s | %s / %s | %s / %s |\n", r.name, ms(r.load),
 		ms(pct(r.cold, 50)), ms(pct(r.cold, 99)), ms(pct(r.cached, 50)), ms(pct(r.cached, 99)),
+		ms(pct(r.bulk, 50)), ms(pct(r.bulk, 99)),
 		ms(pct(r.lookup, 50)), ms(pct(r.lookup, 99)), ms(pct(r.firstPage, 50)), ms(pct(r.firstPage, 99)),
 		ms(pct(r.walk, 50)), ms(pct(r.walk, 99)))
 }
@@ -445,8 +470,8 @@ func write(rows []*row, rels int, cmpLine string) string {
 		runtime.NumCPU(), memGB/(1<<30), runtime.GOOS, runtime.GOARCH, runtime.Version())
 	fmt.Fprintf(&b, "Dataset: internal/workload at the target size, %d relationships: %d users, %d groups, %d folders and %d documents.\n\n",
 		rels, workload.Target.Users, workload.Target.Groups, workload.Target.Folders, workload.Target.Documents)
-	b.WriteString("| Datastore | Load | Check, cold p50 / p99 | Check, cached p50 / p99 | Lookup p50 / p99 | First page p50 / p99 | Walk p50 / p99 |\n")
-	b.WriteString("| :-- | --: | --: | --: | --: | --: | --: |\n")
+	b.WriteString("| Datastore | Load | Check, cold p50 / p99 | Check, cached p50 / p99 | Bulk check of 1,000, cold p50 / max | Lookup p50 / p99 | First page p50 / p99 | Walk p50 / p99 |\n")
+	b.WriteString("| :-- | --: | --: | --: | --: | --: | --: | --: |\n")
 	for _, r := range rows {
 		b.WriteString(line(r))
 	}
