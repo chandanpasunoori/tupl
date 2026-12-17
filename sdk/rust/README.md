@@ -48,7 +48,7 @@ z.write(&[delete(&[user("alice").as_("owner").on("document", "readme")]), ensure
 
 ## Comparing with another system
 
-While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](../../docs/server.md#comparing-with-another-system)).
+While another system still decides access, send its decision with each check. tupl's answer doesn't change: the server compares the two, counts the outcome and logs a disagreement ([server docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/server.md#comparing-with-another-system)).
 
 ```rust
 let ok = z.check(&user("alice").can("edit").on("document", "readme").compared_with(legacy_allowed)).await?;
@@ -58,7 +58,7 @@ let ok = z.check(&user("alice").can("edit").on("document", "readme").compared_wi
 
 ## Expiring relationships
 
-A relationship can stop counting at a set time, on a relation whose schema lists the subject type `with expiration` ([schema docs](../../docs/schema.md#expiring-relationships)):
+A relationship can stop counting at a set time, on a relation whose schema lists the subject type `with expiration` ([schema docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/schema.md#expiring-relationships)):
 
 ```rust
 use std::time::{Duration, UNIX_EPOCH};
@@ -73,7 +73,7 @@ It is the relationship's `expires_at`, an `Option<SystemTime>`; `None` never exp
 
 ## Caveats
 
-A relationship can hold only under a condition: a caveat the schema declares in CEL and allows on the subject type `with` its name ([schema docs](../../docs/schema.md#caveats)). `caveated` takes the caveat's name and a context stored with it, some of its parameters, or an empty one for none. A check gives the rest with `with`. A context is a `tupl::Context`, serde_json's `Map<String, Value>`:
+A relationship can hold only under a condition: a caveat the schema declares in CEL and allows on the subject type `with` its name ([schema docs](https://github.com/chandanpasunoori/tupl/blob/main/docs/schema.md#caveats)). `caveated` takes the caveat's name and a context stored with it, some of its parameters, or an empty one for none. A check gives the rest with `with`. A context is a `tupl::Context`, serde_json's `Map<String, Value>`:
 
 ```rust
 use serde_json::json;

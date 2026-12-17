@@ -1,11 +1,18 @@
 [package]
 name = "tupl-client"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 description = "Rust client for tupl, a relationship-based access control server"
 license = "Apache-2.0"
-# Nothing is published yet.
-publish = false
+repository = "https://github.com/chandanpasunoori/tupl"
+homepage = "https://chandanpasunoori.github.io/tupl/"
+documentation = "https://docs.rs/tupl-client"
+readme = "README.md"
+keywords = ["authorization", "access-control", "rebac", "zanzibar", "permissions"]
+categories = ["authentication", "api-bindings", "web-programming::http-client"]
+# The tests need the repository: they build the server and its conformance
+# test server with Go.
+include = ["src/**", "examples/**", "README.md", "LICENSE", "NOTICE"]
 
 
 # Published as tupl-client, since tupl is taken on crates.io; imported as tupl.
